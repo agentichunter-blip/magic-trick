@@ -422,5 +422,26 @@ class UsbCardCheckTest(unittest.TestCase):
         self.assertEqual([p[0] for p in chromatic.sent], [1, 2, 4])
 
 
+class TargetListingTest(unittest.TestCase):
+    def test_write_keeps_the_folder_listing_cached(self):
+        # Over Wi-Fi every listing is a slow read from the Chromatic: writing many covers
+        # into one folder must not re-list it after each file.
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'CHROMAGIC' / 'ART' / 'GB').mkdir(parents=True)
+            target = library.FolderTarget(tmp)
+            calls = []
+            real = target._list
+            target._list = lambda rel: calls.append(rel) or real(rel)
+            target.list('CHROMAGIC/ART/GB')
+            for i in range(50):
+                target.write('CHROMAGIC/ART/GB/Game %02d.gb.cma' % i, b'x' * (i + 1))
+            target.write('CHROMAGIC/ART/GB/game 07.GB.CMA', b'new', replace=True)   # FAT names ignore case
+            listing = target.list('CHROMAGIC/ART/GB')
+            self.assertEqual(calls.count('CHROMAGIC/ART/GB'), 1)
+            self.assertEqual(len(listing), 50)
+            self.assertIn(('game 07.GB.CMA', False, 3), listing)
+            self.assertIn(('Game 49.gb.cma', False, 50), listing)
+
+
 if __name__ == '__main__':
     unittest.main()
