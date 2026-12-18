@@ -1247,7 +1247,7 @@ class App:
                     library.emit('plan', steps=[key for key in PLANS['cart_read'] if key != 'cart_read_save'])
                 library.emit('step', key='cart_read_rom')
                 # Blocks unchanged since an earlier backup of this cart come from that backup (checked by CRC
-                # on the cart), so reading a cart again soon after takes about half as long.
+                # on the cart), so reading a cart again over USB takes about half as long. Wi-Fi reads it all.
                 image, earlier, _ = cart.read_reusing(
                     cart_backups.cart_images(CART_BACKUPS, cart.capacity),
                     lambda done, total: library.progress(done // 1024, total // 1024, 'KB read'))

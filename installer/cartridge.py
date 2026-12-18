@@ -728,12 +728,25 @@ class CartAccess:
     run_limit = BLOCK            # bytes per program request
 
     REUSE_GIVE_UP = 8   # blocks checked in a row with none unchanged: the earlier backup is another cart
+    crc_saves_time = True   # False where a CRC costs as much as reading the block (Wi-Fi)
 
     def read_reusing(self, earlier, progress=None, log=print):
         """Read the whole cart, taking each 64 KiB block whose CRC on the cart matches an earlier backup
-        from that backup instead of moving it over the link (a CRC costs about half a read).
+        from that backup instead of moving it over the link (over USB a CRC costs about half a read).
         earlier: paths of earlier whole-cart backups, newest first. Block 0 is always read; the backup
-        whose block 0 is the same is preferred. Returns (image, backup used or None, bytes reused)."""
+        whose block 0 is the same is preferred. Returns (image, backup used or None, bytes reused).
+        Where CRCs save nothing, the cart is read plainly and only an identical earlier backup is named."""
+        if not self.crc_saves_time:
+            image = self.read(progress)
+            for path in earlier:
+                try:
+                    same = Path(path).read_bytes() == image
+                except OSError:
+                    continue
+                if same:
+                    log('The cart is unchanged since the backup %s.' % Path(path).name)
+                    return image, path, len(image)
+            return image, None, 0
         first = self.read_range(0, min(ERASE_BLOCK, self.capacity))
         chosen, old = None, b''
         for path in earlier:
@@ -950,6 +963,7 @@ class CartUsb(CartAccess):
 class CartWifi(CartAccess):
     """Over Wi-Fi Files (MCU with /api/cart), through library.WifiTarget's session."""
     run_limit = 32 * BLOCK
+    crc_saves_time = False   # measured: 32 CRCs of a 2 MB cart 99.8 s, a whole read 102 s
 
     def __init__(self, wifi):
         import json

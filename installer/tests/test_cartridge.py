@@ -366,6 +366,12 @@ class FakeCart(c.CartAccess):
         self.crcs.append(offset); return c.crc32(self.image[offset:offset + length])
 
 
+class FakeWifiCart(FakeCart):
+    crc_saves_time = False
+    def read(self, progress=None):
+        self.reads.append('all'); return self.image
+
+
 class CartReuseTest(unittest.TestCase):
     def setUp(self):
         import random
@@ -394,6 +400,19 @@ class CartReuseTest(unittest.TestCase):
         cart = FakeCart(self.image)
         got, used, _ = cart.read_reusing([other, mine], log=lambda *a: None)
         self.assertEqual((got, used, cart.reads), (self.image, mine, [0]))
+
+    def test_wifi_reads_plainly_and_names_only_an_identical_backup(self):
+        changed = bytearray(self.image); changed[0x50000] ^= 1
+        older = self.backup('older.bin', self.image)
+        newer = self.backup('newer.bin', bytes(changed))
+        cart = FakeWifiCart(self.image)
+        said = []
+        got, used, reused = cart.read_reusing([newer, older], log=said.append)
+        self.assertEqual((got, used, reused), (self.image, older, len(self.image)))
+        self.assertEqual((cart.reads, cart.crcs), (['all'], []))
+        self.assertIn('older.bin', said[0])
+        cart = FakeWifiCart(self.image)
+        self.assertEqual(cart.read_reusing([newer], log=said.append), (self.image, None, 0))
 
     def test_another_cart_stops_the_checks(self):
         other = bytearray(len(self.image)); other[:c.ERASE_BLOCK] = self.image[:c.ERASE_BLOCK]   # same header only
