@@ -353,25 +353,31 @@ READ_CHUNK = 0x10000      # 64 KiB per read; a failed chunk is re-read on a fres
 READ_ATTEMPTS = 6
 
 
-def read_flash(port, offset, size, path, log):
+def read_flash(port, offset, size, path, log, reuse=None):
     """Read flash into path through the resilient reader child. Over Windows USB serial the
     Chromatic's link drops the odd byte during long reads, so a single esptool read_flash of
-    4 MiB fails at a random point; reading in chunks and retrying a failed one fixes that."""
+    4 MiB fails at a random point; reading in chunks and retrying a failed one fixes that.
+    reuse: an earlier full-flash image; chunks whose MD5 on the device matches it are taken from it."""
     path = Path(path)
     if path.exists():
         path.unlink()
-    run_child(reader_command() + [port, hex(offset), hex(size), str(path)])
+    run_child(reader_command() + [port, hex(offset), hex(size), str(path)] + ([str(reuse)] if reuse else []))
     if not path.is_file() or path.stat().st_size != size:
         raise ValueError('Reading the MCU flash did not complete. Nothing was written.')
 
 
-def read_flash_session(port, offset, size, out, chunk=READ_CHUNK, attempts=READ_ATTEMPTS, baud=115200):
+def read_flash_session(port, offset, size, out, chunk=READ_CHUNK, attempts=READ_ATTEMPTS, baud=115200, reuse=None):
     """Runs in the child process: connect once, read chunk by chunk, reconnect and re-read a chunk
-    that fails. Writes out only when every byte has been read."""
+    that fails. Writes out only when every byte has been read.
+    reuse: path of an earlier image of the whole flash (from address 0). For each chunk the device
+    computes an MD5 of its flash; when that matches the same bytes of the earlier image they are
+    taken from it instead of read over USB (about 0.1 s instead of 6 s per 64 KiB)."""
     import serial
     from esptool.cmds import detect_chip
     from esptool.util import FatalError
     esp, data, pos, end = None, bytearray(), offset, offset + size
+    earlier = Path(reuse).read_bytes() if reuse else b''
+    reused = 0
 
     def connect():
         # run_stub() attaches the ESP32-U4WDH embedded flash using its eFuse SPI pad config;
@@ -393,7 +399,12 @@ def read_flash_session(port, offset, size, out, chunk=READ_CHUNK, attempts=READ_
                 try:
                     if esp is None:
                         esp = connect()
-                    block = esp.read_flash(pos, n)
+                    block = None
+                    if len(earlier) >= pos + n and esp.flash_md5sum(pos, n) == hashlib.md5(earlier[pos:pos + n]).hexdigest():
+                        block = earlier[pos:pos + n]
+                        reused += n
+                    else:
+                        block = esp.read_flash(pos, n)
                     if len(block) != n:
                         raise FatalError(f'short read ({len(block)} of {n} bytes)')
                     break
@@ -409,6 +420,9 @@ def read_flash_session(port, offset, size, out, chunk=READ_CHUNK, attempts=READ_
             data += block
             pos += n
             print(f'Read {round(100 * (pos - offset) / size)}% of the MCU flash.', flush=True)
+        if reuse:
+            print(f'Took {reused // 1024} KiB unchanged from the earlier backup and read {(size - reused) // 1024} KiB.',
+                  flush=True)
         Path(out).write_bytes(bytes(data))
     finally:
         if esp is not None:
@@ -490,6 +504,21 @@ def reconnect_after_fpga(log, sleep):
     return wait_for_device(log, sleep)
 
 
+def earlier_backup(folder):
+    """The newest earlier full MCU backup next to this run's backup folder, or None. Its chunks are only
+    reused where the device's flash still matches them (MD5 per chunk), and the finished backup is
+    verified against the whole flash as always, so an old or damaged file can only make it slower."""
+    folder = Path(folder)
+    found = []
+    for path in folder.parent.glob('Magic-Trick-backup-*/mcu-backup.bin'):
+        try:
+            if path.parent != folder and path.stat().st_size == 0x400000:
+                found.append((path.stat().st_mtime, path))
+        except OSError:
+            pass
+    return max(found)[1] if found else None
+
+
 BACKUP_ROUNDS = 3
 BACKUP_SETTLE = 60   # seconds
 NOT_PROGRAMMABLE = ('The Chromatic did not enter its programming mode, so the backup could not be read. Nothing was '
@@ -512,10 +541,14 @@ class Session:
         emit('step', key='backup')
         self.folder.mkdir(parents=True, exist_ok=False)
         path = self.folder / 'mcu-backup.bin'
+        earlier = earlier_backup(self.folder)
         self.log('Backing up the 4 MiB MCU flash. Keep USB and power connected.')
+        if earlier:
+            self.log(f'Found an earlier backup ({earlier.parent.name}): only the parts of the flash that changed '
+                     'since then are read, so this is much faster. The new backup is complete on its own.')
         for round_ in range(1, BACKUP_ROUNDS + 1):
             try:
-                read_flash(self.port, 0, 0x400000, path, self.log)
+                read_flash(self.port, 0, 0x400000, path, self.log, reuse=earlier)
                 break
             except ValueError as exc:
                 text = str(exc).lower()
@@ -533,7 +566,8 @@ class Session:
         layout, app = validate_backup(data)
         run_tool(self.port, ['verify_flash', '0x0', str(path)])
         (self.folder / 'backup.json').write_text(json.dumps(
-            {'sha256': hashlib.sha256(data).hexdigest(), 'layout': layout, 'app': app}, indent=2))
+            {'sha256': hashlib.sha256(data).hexdigest(), 'layout': layout, 'app': app,
+             **({'unchanged_parts_from': earlier.parent.name} if earlier else {})}, indent=2))
         self.checkpoint('backup_verified', layout=layout, previous_app=app)
         self.log(f'Backup verified ({layout} layout, MCU {app}).')
         return data, layout, app

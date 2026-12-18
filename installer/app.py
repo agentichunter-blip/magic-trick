@@ -1246,7 +1246,11 @@ class App:
                 if not cart.save_size:
                     library.emit('plan', steps=[key for key in PLANS['cart_read'] if key != 'cart_read_save'])
                 library.emit('step', key='cart_read_rom')
-                image = cart.read(lambda done, total: library.progress(done // 1024, total // 1024, 'KB read'))
+                # Blocks unchanged since an earlier backup of this cart come from that backup (checked by CRC
+                # on the cart), so reading a cart again soon after takes about half as long.
+                image, earlier, _ = cart.read_reusing(
+                    cart_backups.cart_images(CART_BACKUPS, cart.capacity),
+                    lambda done, total: library.progress(done // 1024, total // 1024, 'KB read'))
                 save = b''
                 if cart.save_size:
                     library.emit('step', key='cart_read_save')
@@ -1258,8 +1262,12 @@ class App:
             library.emit('step', key='cart_backup')
             info = cartridge.parse(image)
             title = info.own_title or ('Magic-Trick-cart' if info.dedicated else 'cart')
-            path = cart_backups.create_snapshot(CART_BACKUPS, image, save, title=title)
-            print('Backup saved: %s%s' % (path, ' (+ %d KB save memory)' % (len(save) // 1024) if save else ''))
+            if earlier and cart_backups.same_backup(earlier, image, save):
+                path = earlier   # no second copy of the same cart
+                print('The cart hasn\'t changed since its backup %s, so no new copy was saved.' % path)
+            else:
+                path = cart_backups.create_snapshot(CART_BACKUPS, image, save, title=title)
+                print('Backup saved: %s%s' % (path, ' (+ %d KB save memory)' % (len(save) // 1024) if save else ''))
             library.emit('step', key='cart_editor')
             self.cart_loaded = {'image': image, 'info': info, 'backup': path, 'port': port, 'save': save,
                                 'games': list(info.games), 'mode': self.cart_mode_of(info), 'own_art': info.own_art}
@@ -2348,11 +2356,12 @@ if __name__ == '__main__':
         app.root.mainloop()
     elif len(sys.argv) > 1 and sys.argv[1] == '--esptool':
         run_esptool(sys.argv[2:])
-    elif len(sys.argv) == 6 and sys.argv[1] == '--read-flash':
-        # Child process used by core.read_flash: --read-flash PORT OFFSET SIZE OUT
+    elif len(sys.argv) in (6, 7) and sys.argv[1] == '--read-flash':
+        # Child process used by core.read_flash: --read-flash PORT OFFSET SIZE OUT [EARLIER-IMAGE]
         code = 0
         try:
-            core.read_flash_session(sys.argv[2], int(sys.argv[3], 16), int(sys.argv[4], 16), sys.argv[5])
+            core.read_flash_session(sys.argv[2], int(sys.argv[3], 16), int(sys.argv[4], 16), sys.argv[5],
+                                    reuse=sys.argv[6] if len(sys.argv) == 7 else None)
         except BaseException as exc:
             print('A fatal error occurred: ' + str(exc), flush=True)
             code = 2

@@ -727,6 +727,53 @@ class CartAccess:
     save_size = 0                # cartridge save memory (battery RAM / FRAM)
     run_limit = BLOCK            # bytes per program request
 
+    REUSE_GIVE_UP = 8   # blocks checked in a row with none unchanged: the earlier backup is another cart
+
+    def read_reusing(self, earlier, progress=None, log=print):
+        """Read the whole cart, taking each 64 KiB block whose CRC on the cart matches an earlier backup
+        from that backup instead of moving it over the link (a CRC costs about half a read).
+        earlier: paths of earlier whole-cart backups, newest first. Block 0 is always read; the backup
+        whose block 0 is the same is preferred. Returns (image, backup used or None, bytes reused)."""
+        first = self.read_range(0, min(ERASE_BLOCK, self.capacity))
+        chosen, old = None, b''
+        for path in earlier:
+            try:
+                data = Path(path).read_bytes()
+            except OSError:
+                continue
+            if len(data) != self.capacity:
+                continue
+            if data[:len(first)] == first:
+                chosen, old = path, data
+                break
+            if chosen is None:
+                chosen, old = path, data
+        out = bytearray(self.capacity)
+        out[:len(first)] = first
+        reused = len(first) if old[:len(first)] == first else 0
+        hits = misses = 0   # blocks after block 0 (a header alone says little)
+        if progress:
+            progress(len(first), self.capacity)
+        for o in range(len(first), self.capacity, ERASE_BLOCK):
+            n = min(ERASE_BLOCK, self.capacity - o)
+            if old and self.crc(o, n) == crc32(old[o:o + n]):
+                out[o:o + n] = old[o:o + n]
+                reused, hits = reused + n, hits + 1
+            else:
+                out[o:o + n] = self.read_range(o, n)
+                misses += 1
+                if old and not hits and misses >= self.REUSE_GIVE_UP:
+                    log('The cart doesn\'t match its last backup here, so it is read in full.')
+                    old = b''
+            if progress:
+                progress(o + n, self.capacity)
+        if chosen is not None and reused == self.capacity:
+            log('The cart is unchanged since the backup %s, so only its checksums were read.' % Path(chosen).name)
+        elif chosen is not None and reused:
+            log('%d of %d KB were unchanged since the backup %s, so only the rest was read.'
+                % (reused // 1024, self.capacity // 1024, Path(chosen).name))
+        return bytes(out), (chosen if reused else None), reused
+
     def matches(self, image, offsets):
         """Whether the cart holds image's bytes in these 64 KiB blocks."""
         return all(self.crc(o, ERASE_BLOCK) == crc32(image[o:o + ERASE_BLOCK]) for o in offsets)
@@ -801,12 +848,16 @@ class CartUsb(CartAccess):
     def read(self, progress=None):
         return self._read(0x21, self.capacity, 64, progress)
 
-    def _read(self, op, total, per, progress=None):
-        """Read total bytes, per 1 KiB blocks to a request. Some USB serial links (seen on a Windows PC) drop
-        a byte now and then: a block whose line arrives damaged, or not at all, is asked for again."""
-        out = bytearray(total)
-        for o in range(0, total, per * BLOCK):
-            want, stuck = set(range(o, min(o + per * BLOCK, total), BLOCK)), 0
+    def read_range(self, offset, length):
+        return self._read(0x21, length, 64, start=offset)
+
+    def _read(self, op, total, per, progress=None, start=0):
+        """Read total bytes from start, per 1 KiB blocks to a request. Some USB serial links (seen on a Windows PC)
+        drop a byte now and then: a block whose line arrives damaged, or not at all, is asked for again."""
+        out = bytearray(start + total)
+        end = start + total
+        for o in range(start, end, per * BLOCK):
+            want, stuck = set(range(o, min(o + per * BLOCK, end), BLOCK)), 0
             while want:
                 lo, hi = min(want), max(want) + BLOCK
                 got = self._request(op, lo, (hi - lo) // BLOCK, want, out)
@@ -818,8 +869,8 @@ class CartUsb(CartAccess):
                 if want:
                     print('USB: %d KB arrived damaged near 0x%x; reading it again' % (len(want), lo), flush=True)
             if progress:
-                progress(min(o + per * BLOCK, total), total)
-        return bytes(out)
+                progress(min(o + per * BLOCK, end) - start, total)
+        return bytes(out[start:])
 
     def _request(self, op, offset, n, want, out):
         """One read request: store the good blocks among want in out and return their offsets. Damaged lines
@@ -920,6 +971,12 @@ class CartWifi(CartAccess):
             if getattr(exc, 'status', None) == 409:
                 raise CartError(GB_SIDE_ONLY) from None
             raise CartError(str(exc)) from None
+
+    def read_range(self, offset, length):
+        data = self._call('GET', 'cart/read?offset=%d&length=%d' % (offset, length))
+        if len(data) != length:
+            raise CartError('The Chromatic sent %d of %d bytes at 0x%x.' % (len(data), length, offset))
+        return data
 
     def read(self, progress=None):
         out = bytearray(self.capacity)

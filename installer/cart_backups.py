@@ -107,6 +107,33 @@ def list_save_snapshots(directory):
     return sorted(rows, key=lambda entry: (entry.modified_ns, str(entry.path)), reverse=True)
 
 
+def cart_images(directory, size, limit=10):
+    """Whole-cart backups of this size, newest first (snapshot folders and older flat files)."""
+    directory = Path(directory)
+    if not directory.is_dir():
+        return []
+    found = []
+    for path in list(directory.glob('*.bin')) + list(directory.glob(_SNAPSHOT_PREFIXES[0] + '*/*.bin')):
+        try:
+            info = path.stat()
+        except OSError:
+            continue
+        if not path.is_symlink() and path.is_file() and info.st_size == size:
+            found.append((info.st_mtime_ns, str(path), path))
+    return [path for _, _, path in sorted(found, reverse=True)[:limit]]
+
+
+def same_backup(image_path, image, save):
+    """Whether a backup holds exactly this image and save memory (no .sav when there is none)."""
+    try:
+        if Path(image_path).read_bytes() != image:
+            return False
+        sav = Path(image_path).with_suffix('.sav')
+        return sav.read_bytes() == save if save else not sav.exists()
+    except OSError:
+        return False
+
+
 def export_save(snapshot, destination):
     """Export just the chosen save, preserving any existing destination file."""
     _write_new(Path(destination), snapshot.path.read_bytes())

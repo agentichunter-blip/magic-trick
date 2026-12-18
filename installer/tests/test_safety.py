@@ -211,7 +211,7 @@ class Flows(unittest.TestCase):
                 fw_patch = patch.object(core, 'FIRMWARE_DIR', tmpfw)
             with fw_patch, patch.object(core, 'device_ports', return_value=['test'] if ports is None else ports), \
                     patch.object(core, 'version', side_effect=version), patch.object(core, 'run_tool', side_effect=tool), \
-                    patch.object(core, 'read_flash', side_effect=lambda port, off, size, path, log: tool(port, ['read_flash', hex(off), hex(size), str(path)])), \
+                    patch.object(core, 'read_flash', side_effect=lambda port, off, size, path, log, reuse=None: tool(port, ['read_flash', hex(off), hex(size), str(path)])), \
                     patch.object(fpga, 'preflight'), patch.object(fpga, 'flash', side_effect=flash), \
                     patch.object(fpga, 'reset', side_effect=lambda log: events.append('reset')):
                 error = None
@@ -431,7 +431,7 @@ class Restore(unittest.TestCase):
             with patch.object(core, 'FIRMWARE_DIR', FW), \
                     patch.object(core, 'device_ports', side_effect=lambda: seq.pop(0) if seq else ['test']), \
                     patch.object(core, 'version', side_effect=version), patch.object(core, 'run_tool', side_effect=tool), \
-                    patch.object(core, 'read_flash', side_effect=lambda port, off, size, path, log: tool(port, ['read_flash', hex(off), hex(size), str(path)])), \
+                    patch.object(core, 'read_flash', side_effect=lambda port, off, size, path, log, reuse=None: tool(port, ['read_flash', hex(off), hex(size), str(path)])), \
                     patch.object(fpga, 'preflight'), patch.object(fpga, 'flash', side_effect=flash), \
                     patch.object(fpga, 'reset', side_effect=lambda log: events.append('reset')):
                 error = None
@@ -503,6 +503,75 @@ class CloudFolders(unittest.TestCase):
         for path in [r'C:\MagicTrickTest\backups', '/Users/a/Documents/chromatic', '/Volumes/USB/backup',
                      '/home/a/megamix/backups']:
             self.assertIsNone(core.cloud_service(path), path)
+
+
+class BackupReuse(unittest.TestCase):
+    """The backup takes 64 KiB chunks whose MD5 on the device matches an earlier backup from that file."""
+    def session(self, earlier):
+        import io, contextlib, hashlib
+        data = bytes(range(256)) * (0x400000 // 256)
+        reads, sums = [], []
+        class Esp:
+            _port = type('P', (), {'close': lambda self: None})()
+            def run_stub(self): return self
+            def flash_set_parameters(self, n): pass
+            def hard_reset(self): pass
+            def flash_md5sum(self, pos, n):
+                sums.append(pos); return hashlib.md5(data[pos:pos + n]).hexdigest()
+            def read_flash(self, pos, n):
+                reads.append(pos); return data[pos:pos + n]
+        with tempfile.TemporaryDirectory() as tmp, patch('esptool.cmds.detect_chip', return_value=Esp()), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            old = Path(tmp) / 'old.bin'; old.write_bytes(earlier(data))
+            out = Path(tmp) / 'b.bin'
+            core.read_flash_session('COM3', 0, 0x400000, out, reuse=old)
+            return data, out.read_bytes(), reads, sums, printed.getvalue()
+
+    def test_only_changed_chunks_are_read(self):
+        def earlier(data):
+            old = bytearray(data); old[0x9000] ^= 1; old[0x3F0010] ^= 0xFF   # settings changed since
+            return bytes(old)
+        data, got, reads, sums, printed = self.session(earlier)
+        self.assertEqual(got, data)
+        self.assertEqual(reads, [0x0, 0x3F0000])
+        self.assertEqual(len(sums), 64)
+        self.assertIn('Took 3968 KiB unchanged', printed)
+
+    def test_a_short_or_unrelated_earlier_file_only_costs_time(self):
+        # A file holding only the first chunk reuses that one; a file of zeros matches nothing.
+        for earlier, read in ((lambda d: d[:0x10000], 63), (lambda d: bytes(len(d)), 64)):
+            data, got, reads, _, _ = self.session(earlier)
+            self.assertEqual(got, data)
+            self.assertEqual(len(reads), read)
+
+    def test_newest_earlier_backup_next_to_this_one(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def make(name, size, age):
+                f = root / name / 'mcu-backup.bin'; f.parent.mkdir(); f.write_bytes(bytes(size))
+                os.utime(f, (age, age)); return f
+            self.assertIsNone(core.earlier_backup(root / 'Magic-Trick-backup-new'))
+            older = make('Magic-Trick-backup-1', 0x400000, 1000)
+            newer = make('Magic-Trick-backup-2', 0x400000, 2000)
+            make('Magic-Trick-backup-3', 0x1000, 3000)          # incomplete
+            make('Magic-Trick-restore-4', 0x400000, 4000)       # not a backup folder
+            this = make('Magic-Trick-backup-5', 0x400000, 5000)  # this run's own folder
+            self.assertEqual(core.earlier_backup(this.parent), newer)
+            newer.unlink()
+            self.assertEqual(core.earlier_backup(this.parent), older)
+
+    def test_reader_child_gets_the_earlier_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'b.bin'
+            seen = []
+            def child(cmd, t=None):
+                seen.append(cmd); Path(cmd[cmd.index(str(out))]).write_bytes(bytes(0x400000))
+            with patch.object(core, 'run_child', side_effect=child):
+                core.read_flash('COM3', 0, 0x400000, out, print, reuse=Path(tmp) / 'old.bin')
+                core.read_flash('COM3', 0, 0x400000, out, print)
+            self.assertEqual(seen[0][-1], str(Path(tmp) / 'old.bin'))
+            self.assertEqual(seen[1][-1], str(out))
 
 
 class UsbIds(unittest.TestCase):
@@ -699,7 +768,7 @@ class BackupWaitsOutProgrammingModeFailures(unittest.TestCase):
 
     def test_waits_and_retries_on_the_new_port_without_restarting_fpga(self):
         calls, slept = [], []
-        def read(port, offset, size, path, log):
+        def read(port, offset, size, path, log, reuse=None):
             calls.append(port)
             if len(calls) == 1:
                 raise self.BOOT_MODE

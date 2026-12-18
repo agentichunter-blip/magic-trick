@@ -1,4 +1,5 @@
-import struct, time, unittest
+import struct, tempfile, time, unittest
+from pathlib import Path
 import cartridge as c
 
 CAP = 2 << 20
@@ -353,3 +354,77 @@ class CartUsbReadTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FakeCart(c.CartAccess):
+    def __init__(self, image):
+        self.image, self.capacity, self.save_size = image, len(image), 0
+        self.reads, self.crcs = [], []
+    def read_range(self, offset, length):
+        self.reads.append(offset); return self.image[offset:offset + length]
+    def crc(self, offset, length):
+        self.crcs.append(offset); return c.crc32(self.image[offset:offset + length])
+
+
+class CartReuseTest(unittest.TestCase):
+    def setUp(self):
+        import random
+        self.tmp = tempfile.TemporaryDirectory()
+        self.image = random.Random(7).randbytes(2 << 20)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def backup(self, name, data):
+        path = Path(self.tmp.name) / name; path.write_bytes(data); return path
+
+    def test_unchanged_blocks_come_from_the_backup(self):
+        old = bytearray(self.image); old[0x50000] ^= 1; old[0x1F0000:0x1F0004] = b'\xff' * 4
+        path = self.backup('a.bin', bytes(old))
+        cart = FakeCart(self.image)
+        got, used, reused = cart.read_reusing([path], log=lambda *a: None)
+        self.assertEqual(got, self.image)
+        self.assertEqual(used, path)
+        self.assertEqual(cart.reads, [0x0, 0x50000, 0x1F0000])
+        self.assertEqual(reused, len(self.image) - 2 * c.ERASE_BLOCK)
+
+    def test_backup_with_the_same_first_block_is_preferred(self):
+        other = self.backup('other.bin', bytes(len(self.image)))
+        mine = self.backup('mine.bin', self.image)
+        cart = FakeCart(self.image)
+        got, used, _ = cart.read_reusing([other, mine], log=lambda *a: None)
+        self.assertEqual((got, used, cart.reads), (self.image, mine, [0]))
+
+    def test_another_cart_stops_the_checks(self):
+        other = bytearray(len(self.image)); other[:c.ERASE_BLOCK] = self.image[:c.ERASE_BLOCK]   # same header only
+        cart = FakeCart(self.image)
+        said = []
+        got, used, _ = cart.read_reusing([self.backup('o.bin', bytes(other))], log=said.append)
+        self.assertEqual(got, self.image)
+        self.assertEqual(len(cart.crcs), c.CartAccess.REUSE_GIVE_UP)
+        self.assertEqual(len(cart.reads), len(self.image) // c.ERASE_BLOCK)
+        other2 = bytes(len(self.image))
+        cart = FakeCart(self.image)
+        got, used, _ = cart.read_reusing([self.backup('z.bin', other2)], log=said.append)
+        self.assertEqual((got, used), (self.image, None))
+        self.assertEqual(len(cart.crcs), c.CartAccess.REUSE_GIVE_UP)
+        self.assertTrue(any('read in full' in s for s in said))
+
+    def test_no_backups_or_wrong_size_reads_everything(self):
+        for earlier in ([], [self.backup('s.bin', self.image[:1 << 20])]):
+            cart = FakeCart(self.image)
+            got, used, reused = cart.read_reusing(earlier, log=lambda *a: None)
+            self.assertEqual((got, used, reused, cart.crcs), (self.image, None, 0, []))
+
+    def test_usb_range_read(self):
+        import random, time, library
+        rng = random.Random(3)
+        image, save = rng.randbytes(256 << 10), rng.randbytes(8 << 10)
+        usb = object.__new__(library.UsbTarget)
+        library.Target.__init__(usb)
+        usb.port, usb.seq, usb._buf, usb.deadline = LossyChromatic(image, save, 0, 3, ()), 0, b'', 0
+        usb._timeout = lambda seconds: setattr(usb, 'deadline', time.time() + seconds * SCALE)
+        cart = c.CartUsb(usb)
+        self.assertEqual(cart.read_range(0x10000, 0x10000), image[0x10000:0x20000])
+        self.assertEqual(cart.read_range(0x30000, 0x400), image[0x30000:0x30400])
+        cart.close()

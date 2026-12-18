@@ -87,5 +87,26 @@ class CartridgeBackupsTest(unittest.TestCase):
         self.assertEqual(list(self.folder.iterdir()), [])
 
 
+
+class CartImagesTest(unittest.TestCase):
+    def test_newest_same_size_backups_and_identical_check(self):
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first = backups.create_snapshot(root, b'a' * 4096, b'')
+            time.sleep(0.01)
+            second = backups.create_snapshot(root, b'b' * 4096, b's' * 8)
+            backups.create_snapshot(root, b'c' * 100)
+            (root / 'legacy.bin').write_bytes(b'd' * 4096)
+            os.utime(root / 'legacy.bin', (1, 1))
+            self.assertEqual(backups.cart_images(root, 4096), [second, first, root / 'legacy.bin'])
+            self.assertEqual(backups.cart_images(root / 'none', 4096), [])
+            self.assertTrue(backups.same_backup(second, b'b' * 4096, b's' * 8))
+            self.assertFalse(backups.same_backup(second, b'b' * 4096, b'x' * 8))
+            self.assertFalse(backups.same_backup(second, b'b' * 4096, b''))
+            self.assertTrue(backups.same_backup(first, b'a' * 4096, b''))
+            self.assertFalse(backups.same_backup(first, b'a' * 4096, b's'))
+
+
 if __name__ == '__main__':
     unittest.main()
