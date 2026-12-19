@@ -406,7 +406,8 @@ static esp_err_t CartRequest(size_t Size)
         if (Result == ESP_OK)
         {
             CartOpen = true;
-            printf("PCSD CART capacity=%lu save=%lu\n", (unsigned long)Capacity, (unsigned long)CartStore_FlashSaveSize());
+            printf("PCSD CART capacity=%lu save=%lu sector=%lu\n", (unsigned long)Capacity,
+                   (unsigned long)CartStore_FlashSaveSize(), (unsigned long)CartStore_FlashSectorSize());
         }
         return Result;
     }
@@ -439,7 +440,9 @@ static esp_err_t CartRequest(size_t Size)
             free(pData);
             return Result;
         }
-        case 0x22: return Size == 5 ? CartStore_FlashErase(LE32(Payload + 1)) : ESP_ERR_INVALID_ARG;
+        case 0x22:   /* erase: offset[, length] (64 KiB when not given) */
+            if (Size == 5) return CartStore_FlashErase(LE32(Payload + 1), 64u * 1024u);
+            return Size == 9 ? CartStore_FlashErase(LE32(Payload + 1), LE32(Payload + 5)) : ESP_ERR_INVALID_ARG;
         case 0x26:   /* save memory read: offset, blocks <= 32 */
         {
             if (Size != 9) return ESP_ERR_INVALID_ARG;

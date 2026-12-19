@@ -135,7 +135,11 @@ esp_err_t CartStore_FlashRead(uint32_t Offset, uint8_t *pData, uint32_t Blocks);
 /* Reads up to *pBlocks (lowered to what fits) into the session's own buffer,
  * valid until the next call: no extra RAM (Wi-Fi Files has little). */
 esp_err_t CartStore_FlashReadShared(uint32_t Offset, uint32_t *pBlocks, const uint8_t **ppData);
-esp_err_t CartStore_FlashErase(uint32_t Offset);
+/* Erase Length bytes (64 KiB multiples, at most 256 KiB) at a 64 KiB
+ * boundary. Chips with bigger sectors (CartStore_FlashSectorSize) refuse a
+ * range that would also clear data outside it (ESP_ERR_INVALID_SIZE). */
+esp_err_t CartStore_FlashErase(uint32_t Offset, uint32_t Length);
+uint32_t CartStore_FlashSectorSize(void);
 esp_err_t CartStore_FlashProgram(uint32_t Offset, const uint8_t *pData);
 esp_err_t CartStore_FlashCrc(uint32_t Offset, uint32_t Length, uint32_t *pCrc);
 /* The cartridge's save memory (battery RAM / FRAM), 1 KiB at a time; the
@@ -200,7 +204,8 @@ static inline void CartStore_BootSync(void) {}
 static inline esp_err_t CartStore_FlashBegin(uint32_t *pCapacity) { (void)pCapacity; return ESP_ERR_NOT_SUPPORTED; }
 static inline esp_err_t CartStore_FlashRead(uint32_t Offset, uint8_t *pData, uint32_t Blocks)
 { (void)Offset; (void)pData; (void)Blocks; return ESP_ERR_NOT_SUPPORTED; }
-static inline esp_err_t CartStore_FlashErase(uint32_t Offset) { (void)Offset; return ESP_ERR_NOT_SUPPORTED; }
+static inline esp_err_t CartStore_FlashErase(uint32_t Offset, uint32_t Length) { (void)Offset; (void)Length; return ESP_ERR_NOT_SUPPORTED; }
+static inline uint32_t CartStore_FlashSectorSize(void) { return 0; }
 static inline esp_err_t CartStore_FlashReadShared(uint32_t Offset, uint32_t *pBlocks, const uint8_t **ppData)
 { (void)Offset; (void)pBlocks; (void)ppData; return ESP_ERR_NOT_SUPPORTED; }
 static inline esp_err_t CartStore_FlashProgram(uint32_t Offset, const uint8_t *pData)

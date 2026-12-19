@@ -11,9 +11,10 @@ card, then the games). The directory format matches mcu/main/cart_store.h:
   offset, art size, art CRC, 72-byte name. No fixed game limit.
   version 1 (read only): 10 slots of 96 bytes, written by the console's cartadd.
 
-Writing: the cart is changed 64 KiB block by block (every supported chip's
-erase sectors fit inside one), and a block that already holds the wanted
-bytes is never touched, so a kept game stays exactly as it was.
+Writing: the cart is changed 64 KiB block by block (128 KiB on chips whose
+erase sectors are that big, as the firmware reports), and a block that
+already holds the wanted bytes is never touched, so a kept game stays
+exactly as it was.
 """
 import struct
 import zlib
@@ -396,23 +397,34 @@ def build(capacity, games, own_image=None, dedicated=False, own_art=None):
     return bytes(image)
 
 
-def plan(current, target):
-    """Per 64 KiB block: ('keep', o), ('program', o, [1 KiB offsets]) or
+def plan(current, target, erase_block=ERASE_BLOCK):
+    """Per erase block (64 KiB, or the chip's bigger sector): ('keep', o), ('program', o, [1 KiB offsets]) or
     ('erase', o, [1 KiB offsets to program after the erase])."""
     steps = []
-    for o in range(0, len(target), ERASE_BLOCK):
-        cur, want = current[o:o + ERASE_BLOCK], target[o:o + ERASE_BLOCK]
+    for o in range(0, len(target), erase_block):
+        cur, want = current[o:o + erase_block], target[o:o + erase_block]
         if cur == want:
             steps.append(('keep', o))
             continue
         clears_only = all((w & ~c) & 0xff == 0 for c, w in zip(cur, want))
         if clears_only:
-            blocks = [o + b for b in range(0, ERASE_BLOCK, BLOCK) if cur[b:b + BLOCK] != want[b:b + BLOCK]]
+            blocks = [o + b for b in range(0, len(want), BLOCK) if cur[b:b + BLOCK] != want[b:b + BLOCK]]
             steps.append(('program', o, blocks))
         else:
-            blocks = [o + b for b in range(0, ERASE_BLOCK, BLOCK) if want[b:b + BLOCK] != b'\xff' * BLOCK]
+            blocks = [o + b for b in range(0, len(want), BLOCK) if want[b:b + BLOCK] != b'\xff' * BLOCK]
             steps.append(('erase', o, blocks))
     return steps
+
+
+def erase_block_for(sector):
+    """The erase block for a chip whose largest sector the firmware reports (0 or absent: older firmware,
+    whose chips all have 64 KiB or smaller sectors)."""
+    sector = int(sector or 0)
+    if sector <= ERASE_BLOCK:
+        return ERASE_BLOCK
+    if sector & (sector - 1) or sector > 4 * ERASE_BLOCK:
+        raise CartError('This cart\'s flash erases %d KB at a time, which Magic Trick can\'t handle.' % (sector // 1024))
+    return sector
 
 
 def plan_bytes(steps):
@@ -725,6 +737,7 @@ class CartAccess:
     program, CRC. Subclasses move the bytes (USB console or Wi-Fi Files)."""
     capacity = 0
     save_size = 0                # cartridge save memory (battery RAM / FRAM)
+    erase_block = ERASE_BLOCK    # what one erase clears: 64 KiB, or the chip's bigger sector (firmware's "sector")
     run_limit = BLOCK            # bytes per program request
 
     REUSE_GIVE_UP = 8   # blocks checked in a row with none unchanged: the earlier backup is another cart
@@ -788,8 +801,9 @@ class CartAccess:
         return bytes(out), (chosen if reused else None), reused
 
     def matches(self, image, offsets):
-        """Whether the cart holds image's bytes in these 64 KiB blocks."""
-        return all(self.crc(o, ERASE_BLOCK) == crc32(image[o:o + ERASE_BLOCK]) for o in offsets)
+        """Whether the cart holds image's bytes in these erase blocks."""
+        n = self.erase_block
+        return all(self.crc(o, min(n, len(image) - o)) == crc32(image[o:o + n]) for o in offsets)
 
     def program_blocks(self, target, offsets, progress=None, done=0, total=None):
         """Program these 1 KiB blocks of target, contiguous ones together."""
@@ -813,7 +827,7 @@ class CartAccess:
         Only the blocks that change (and block 0, the cart's identity) are
         checked before and after: every programmed 1 KiB is read back by the
         firmware as it goes. Returns the plan's steps."""
-        steps = plan(current, target)
+        steps = plan(current, target, self.erase_block)
         touched = [s[1] for s in steps if s[0] != 'keep']
         if not self.matches(current, sorted(set([0] + touched))):
             raise CartError('The cart isn\'t the one that was read (or it changed since). Nothing was written.')
@@ -842,6 +856,7 @@ class CartUsb(CartAccess):
             raise CartError('The Chromatic did not open the cart (%r).' % rec)
         fields = dict(f.split('=', 1) for f in rec.split()[1:])
         self.capacity, self.save_size = int(fields['capacity']), int(fields.get('save', 0))
+        self.erase_block = erase_block_for(fields.get('sector', 0))
         self._end_request()
 
     def _end_request(self):
@@ -934,7 +949,8 @@ class CartUsb(CartAccess):
         return int(rec[9:], 16)
 
     def erase(self, offset):
-        self.usb._exchange(b'\x22' + struct.pack('<I', offset), seconds=180)
+        length = b'' if self.erase_block == ERASE_BLOCK else struct.pack('<I', self.erase_block)
+        self.usb._exchange(b'\x22' + struct.pack('<I', offset) + length, seconds=180)
 
     def program(self, offset, data):
         for at in range(0, len(data), BLOCK):
@@ -976,6 +992,7 @@ class CartWifi(CartAccess):
                                 'Trick, or use USB.') from None
             raise
         self.capacity, self.save_size = int(reply['capacity']), int(reply.get('save', 0))
+        self.erase_block = erase_block_for(reply.get('sector', 0))
 
     def _call(self, method, route, body=None, timeout=120):
         try:
@@ -1009,7 +1026,8 @@ class CartWifi(CartAccess):
         return int(self.json.loads(self._call('GET', 'cart/crc?offset=%d&length=%d' % (offset, length)))['crc32'], 16)
 
     def erase(self, offset):
-        self._call('POST', 'cart/erase?offset=%d' % offset, timeout=180)
+        length = '' if self.erase_block == ERASE_BLOCK else '&length=%d' % self.erase_block
+        self._call('POST', 'cart/erase?offset=%d%s' % (offset, length), timeout=180)
 
     def program(self, offset, data):
         self._call('PUT', 'cart/write?offset=%d' % offset, body=bytes(data))

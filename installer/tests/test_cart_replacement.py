@@ -85,7 +85,7 @@ class ReplaceRom(TestCase):
         current = self.editor.cart['image']
         new_own = self.own[:-1] + b'\x83'
         target = cartridge.build(CAP, [self.game], own_image=new_own)
-        cart = Mock(capacity=CAP, save_size=32768)
+        cart = Mock(capacity=CAP, save_size=32768, erase_block=cartridge.ERASE_BLOCK)
         cart.matches.side_effect = lambda image, blocks: 0x100000 not in blocks
         finish = Mock()
         self.editor.cart_open = Mock(return_value=(finish, cart))
@@ -102,7 +102,7 @@ class ReplaceRom(TestCase):
         current = self.editor.cart['image']
         target, error = self.editor.cart_target()
         self.assertEqual(error, '')
-        cart = Mock(capacity=CAP, save_size=0)
+        cart = Mock(capacity=CAP, save_size=0, erase_block=cartridge.ERASE_BLOCK)
         cart.program_blocks.return_value = 1
 
         def matches(image, offsets):

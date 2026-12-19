@@ -1330,9 +1330,11 @@ static const uint16_t kIdentify[][2] = {{0x0aaa, 0xaa}, {0x0555, 0x55}, {0x0aaa,
 static const uint16_t kCfi[][2] = {{0x00aa, 0x98}};
 
 /* AMD-command flash chips: the ones on ModRetro carts (the ChroMagician/
- * FlashGBX "modretro" profiles) by ID, others by CFI. Capacity and the cart
- * engine's program mode (0x82 byte, 0x83 32-byte buffer, 0x85 256-byte). */
-static esp_err_t IdentifyChip(uint32_t *pCapacity, uint8_t *pMode, uint8_t *pBlock)
+ * FlashGBX "modretro" profiles) by ID, others by CFI. Capacity, the cart
+ * engine's program mode (0x82 byte, 0x83 32-byte buffer, 0x85 256-byte) and
+ * the largest erase sector (64 KiB on ModRetro carts; 128 KiB on 32 MB
+ * chips such as the ChisFlash-MBC5 MAX's S29GL256N). */
+static esp_err_t IdentifyChip(uint32_t *pCapacity, uint8_t *pMode, uint32_t *pSector, uint8_t *pBlock)
 {
     ESP_RETURN_ON_ERROR(CartBulk_CartWrite(0x2000, 0), TAG, "bank 0");
     ESP_RETURN_ON_ERROR(CartBulk_CartWrite(0x3000, 0), TAG, "bank 0 high");
@@ -1348,36 +1350,46 @@ static esp_err_t IdentifyChip(uint32_t *pCapacity, uint8_t *pMode, uint8_t *pBlo
     if (Result != ESP_OK) return Result;
     printf("CARTADD chip_id=%02x%02x%02x%02x\n", Id[0], Id[1], Id[2], Id[3]);
     if (memcmp(Id, Original, 4) == 0) return ESP_ERR_NOT_SUPPORTED; /* not in ID mode: not flash */
+    *pSector = 64u << 10;
     if (Id[0] == 0xbf && (Id[1] == 0xc8 || Id[1] == 0xc9))
     {
         *pCapacity = 2u << 20; *pMode = 0x82; /* SST 39VF1681/1682 */
         return ESP_OK;
     }
-    static const uint8_t Is29[2][4] = {{0x01, 0x01, 0x7e, 0x7e}, {0x9d, 0x9d, 0x7e, 0x7e}};
-    if (!memcmp(Id, Is29[0], 4) || !memcmp(Id, Is29[1], 4))
-    {
-        ESP_RETURN_ON_ERROR(Writes(kCfi, 1), TAG, "CFI");
-        Result = CartBulk_ReadBlock(0, pBlock);
-        (void)Writes(kReset, 1);
-        if (Result != ESP_OK) return Result;
-        if (pBlock[0x20] != 'Q' || pBlock[0x22] != 'R' || pBlock[0x24] != 'Y' || pBlock[0x4e] != 22)
-            return ESP_ERR_NOT_SUPPORTED;
-        *pCapacity = 4u << 20; *pMode = pBlock[0x54] >= 8 ? 0x85 : 0x83; /* IS29GL032 / S29GL032 */
-        return ESP_OK;
-    }
-    /* Any other flash cart whose chip takes the same AMD commands at the same
-     * addresses (0xAAA/0x555, as the cart engine sends them): ask it for its
-     * size and write buffer (CFI). Anything else is refused untouched. */
+    /* Any other chip, including the 0x01/0x9D 0x7E family of ModRetro's 4 MB
+     * carts and its bigger members, must take the same AMD commands at the
+     * same addresses (0xAAA/0x555, as the cart engine sends them): ask it for
+     * its size, write buffer and erase sectors (CFI). Anything else is
+     * refused untouched. */
     ESP_RETURN_ON_ERROR(Writes(kCfi, 1), TAG, "CFI");
     Result = CartBulk_ReadBlock(0, pBlock);
     (void)Writes(kReset, 1);
     if (Result != ESP_OK) return Result;
     const bool Cfi = pBlock[0x20] == 'Q' && pBlock[0x22] == 'R' && pBlock[0x24] == 'Y';
     const unsigned Algorithm = pBlock[0x26] | (pBlock[0x28] << 8), SizeLog = pBlock[0x4e], BufferLog = pBlock[0x54];
-    printf("CARTADD cfi=%u algorithm=%u size_log=%u buffer_log=%u\n", Cfi ? 1u : 0u, Algorithm, SizeLog, BufferLog);
+    /* Erase block regions: count at 0x2C, then per region sectors-1 (16 bits)
+     * and sector size / 256 (16 bits; 0 = 128 bytes), byte-mode addresses. */
+    const unsigned Regions = pBlock[0x58];
+    uint32_t Sector = 0;
+    for (unsigned r = 0; r < Regions && r < 4; ++r)
+    {
+        const uint8_t *pRegion = pBlock + 0x5a + 8 * r;
+        const uint32_t Units = pRegion[4] | (pRegion[6] << 8);
+        const uint32_t Size = Units ? Units * 256u : 128u;
+        if (Size > Sector) Sector = Size;
+    }
+    printf("CARTADD cfi=%u algorithm=%u size_log=%u buffer_log=%u regions=%u sector=%lu\n", Cfi ? 1u : 0u, Algorithm,
+           SizeLog, BufferLog, Regions, (unsigned long)Sector);
     if (!Cfi || (Algorithm != 2 && Algorithm != 4) || SizeLog < 17 || SizeLog > 26) return ESP_ERR_NOT_SUPPORTED;
+    /* Erases go by whole sectors of at most 256 KiB, each a power of two
+     * (a chip that lists none is taken to have 64 KiB ones, as before). */
+    if (Sector > (256u << 10) || (Sector & (Sector - 1u))) return ESP_ERR_NOT_SUPPORTED;
+    if (Sector > *pSector) *pSector = Sector;
     *pCapacity = SizeLog > 23 ? 8u << 20 : 1u << SizeLog; /* MBC5 reaches 8 MiB */
     *pMode = BufferLog >= 8 ? 0x85 : BufferLog >= 5 ? 0x83 : 0x82;
+    static const uint8_t Is29[2][4] = {{0x01, 0x01, 0x7e, 0x7e}, {0x9d, 0x9d, 0x7e, 0x7e}};
+    if ((!memcmp(Id, Is29[0], 4) || !memcmp(Id, Is29[1], 4)) && SizeLog == 22)
+        *pMode = BufferLog >= 8 ? 0x85 : 0x83; /* IS29GL032 / S29GL032, as always */
     return ESP_OK;
 }
 
@@ -1499,7 +1511,8 @@ static esp_err_t AddFn(void *pContext)
     esp_err_t Result = pBlock && pDir ? ESP_OK : ESP_ERR_NO_MEM;
     uint32_t Capacity = 0;
     uint8_t Mode = 0;
-    if (Result == ESP_OK) Result = IdentifyChip(&Capacity, &Mode, pBlock);
+    uint32_t Sector = 0;
+    if (Result == ESP_OK) Result = IdentifyChip(&Capacity, &Mode, &Sector, pBlock);
     if (Result != ESP_OK) printf("CARTADD FAIL stage=identify error=%s\n", esp_err_to_name(Result));
 
     /* Find the directory, or where a new one goes. */
@@ -1688,7 +1701,8 @@ static esp_err_t DumpFn(void *pContext)
     if (!pBlock) return ESP_ERR_NO_MEM;
     uint32_t Capacity = 0;
     uint8_t Mode = 0;
-    esp_err_t Result = IdentifyChip(&Capacity, &Mode, pBlock);
+    uint32_t Sector = 0;
+    esp_err_t Result = IdentifyChip(&Capacity, &Mode, &Sector, pBlock);
     if (Result != ESP_OK) { free(pBlock); return Result; }
     const uint32_t Total = Capacity / kBlock;
     if (p->Start >= Total) { free(pBlock); return ESP_ERR_INVALID_ARG; }
@@ -1746,14 +1760,16 @@ static esp_err_t EraseFn(void *pContext)
     if (!pBlock) return ESP_ERR_NO_MEM;
     uint32_t Capacity = 0;
     uint8_t Mode = 0;
-    esp_err_t Result = IdentifyChip(&Capacity, &Mode, pBlock);
+    uint32_t Sector = 0;
+    esp_err_t Result = IdentifyChip(&Capacity, &Mode, &Sector, pBlock);
     if (Result == ESP_OK)
     {
         printf("CARTERASE capacity=%lu\n", (unsigned long)Capacity);
         Result = Writes(kChipErase, sizeof(kChipErase) / sizeof(kChipErase[0]));
     }
     /* Busy until DQ7 polling reads 1 (data 0xFF) twice in a row; IS29 chips
-     * take up to about a minute, SST ones well under a second. */
+     * take up to about a minute, SST ones well under a second, 32 MB chips
+     * several minutes. */
     const int64_t Start = esp_timer_get_time();
     unsigned Settled = 0;
     while (Result == ESP_OK && Settled < 2)
@@ -1762,7 +1778,7 @@ static esp_err_t EraseFn(void *pContext)
         Result = CartBulk_ReadBlock(0, pBlock);
         if (Result != ESP_OK) break;
         Settled = pBlock[0] == 0xff ? Settled + 1 : 0;
-        if (esp_timer_get_time() - Start > 120000000) Result = ESP_ERR_TIMEOUT;
+        if (esp_timer_get_time() - Start > 600000000) Result = ESP_ERR_TIMEOUT;
     }
     (void)Writes(kReset, 1);
     if (Result == ESP_OK)
@@ -1798,7 +1814,8 @@ static esp_err_t WriteFn(void *pContext)
     if (!pBlock) return ESP_ERR_NO_MEM;
     uint32_t Capacity = 0;
     uint8_t Mode = 0;
-    esp_err_t Result = IdentifyChip(&Capacity, &Mode, pBlock);
+    uint32_t Sector = 0;
+    esp_err_t Result = IdentifyChip(&Capacity, &Mode, &Sector, pBlock);
     FILE *pFile = Result == ESP_OK ? fopen(pPath, "rb") : NULL;
     if (Result == ESP_OK && !pFile) Result = ESP_ERR_NOT_FOUND;
     struct stat Stat;
@@ -1848,6 +1865,7 @@ static bool FlashRestorePCMode;
 bool CartStore_FlashIsOpen(void) { return FlashWanted; }
 static uint8_t FlashMode;
 static uint32_t FlashCapacity;
+static uint32_t FlashSector; /* largest erase sector: 64 KiB or more */
 static uint32_t FlashSaveSize; /* cartridge save memory (MBC5 banks of 8 KiB) */
 static uint8_t *pFlashScratch;
 static const uint16_t kEraseUnlock[][2] = {{0x0aaa, 0xaa}, {0x0555, 0x55}, {0x0aaa, 0x80},
@@ -1882,7 +1900,7 @@ esp_err_t CartStore_FlashBegin(uint32_t *pCapacity)
     const bool Bulk = Result == ESP_OK;
     if (Result == ESP_OK) Result = CartBulk_CartEnter(NULL);
     const bool Entered = Result == ESP_OK;
-    if (Result == ESP_OK) Result = IdentifyChip(&FlashCapacity, &FlashMode, pFlashScratch);
+    if (Result == ESP_OK) Result = IdentifyChip(&FlashCapacity, &FlashMode, &FlashSector, pFlashScratch);
     /* Save memory size from the cart's header; ModRetro carts have 32 KiB,
      * and a header without RAM (e.g. a Magic Trick cart) still has the chip. */
     if (Result == ESP_OK && CartBulk_ReadBlock(0, pFlashScratch) == ESP_OK)
@@ -1903,8 +1921,8 @@ esp_err_t CartStore_FlashBegin(uint32_t *pCapacity)
     }
     FlashOpen = true;
     if (pCapacity) *pCapacity = FlashCapacity;
-    printf("CARTFLASH open capacity=%lu mode=0x%02x scratch=%lu\n", (unsigned long)FlashCapacity, FlashMode,
-           (unsigned long)FlashScratchBlocks);
+    printf("CARTFLASH open capacity=%lu mode=0x%02x sector=%lu scratch=%lu\n", (unsigned long)FlashCapacity, FlashMode,
+           (unsigned long)FlashSector, (unsigned long)FlashScratchBlocks);
     return ESP_OK;
 }
 
@@ -1953,31 +1971,59 @@ static esp_err_t EraseSector(uint32_t Offset)
     return Result;
 }
 
-/* Erase the 64 KiB block at Offset (64 KiB aligned): every chip's sectors
- * are 64 KiB or smaller and aligned, so nothing outside it is touched.
- * Erases wherever it doesn't read blank yet (one command for a 64 KiB
+/* Whether Length bytes at At read 0xFF. */
+static esp_err_t ReadsBlank(uint32_t At, uint32_t Length, bool *pBlank)
+{
+    esp_err_t Result = ESP_OK;
+    *pBlank = true;
+    for (uint32_t Done = 0; Result == ESP_OK && *pBlank && Done < Length; )
+    {
+        const uint32_t Blocks = (Length - Done) / kBlock < FlashScratchBlocks ? (Length - Done) / kBlock : FlashScratchBlocks;
+        Result = CartBulk_ReadCart(At + Done, pFlashScratch, Blocks);
+        for (size_t j = 0; Result == ESP_OK && *pBlank && j < Blocks * kBlock; ++j) *pBlank = pFlashScratch[j] == 0xff;
+        Done += Blocks * kBlock;
+    }
+    return Result;
+}
+
+uint32_t CartStore_FlashSectorSize(void) { return FlashOpen ? FlashSector : 0; }
+
+/* Erase Length bytes at Offset (both multiples of 64 KiB). A chip's sector
+ * erase also clears the rest of its sector: on a chip with sectors bigger
+ * than the range (128 KiB ones, CartStore_FlashSectorSize), the parts of
+ * those sectors outside the range must already read blank, or nothing is
+ * erased (ESP_ERR_INVALID_SIZE: an installer that plans by 64 KiB would lose
+ * them). Erases wherever it doesn't read blank yet (one command for a 64 KiB
  * sector, several for 4 or 8 KiB ones), then checks it all reads 0xFF. */
-esp_err_t CartStore_FlashErase(uint32_t Offset)
+esp_err_t CartStore_FlashErase(uint32_t Offset, uint32_t Length)
 {
     enum { kEraseBlock = 64 * 1024, kChunk = 4 * 1024 };
-    if ((Offset & (kEraseBlock - 1u)) || !FlashRange(Offset, kEraseBlock)) return ESP_ERR_INVALID_ARG;
+    if ((Offset & (kEraseBlock - 1u)) || !Length || (Length & (kEraseBlock - 1u)) || Length > 4u * kEraseBlock ||
+        !FlashRange(Offset, Length))
+        return ESP_ERR_INVALID_ARG;
     esp_err_t Result = ESP_OK;
-    unsigned Erases = 0;
-    for (uint32_t At = Offset; Result == ESP_OK && At < Offset + kEraseBlock; )
+    const uint32_t Sector = FlashSector > kEraseBlock ? FlashSector : kEraseBlock;
+    const uint32_t First = Offset & ~(Sector - 1u), Last = (Offset + Length + Sector - 1u) & ~(Sector - 1u);
+    bool Blank = true;
+    if (First < Offset) Result = ReadsBlank(First, Offset - First, &Blank);
+    if (Result == ESP_OK && Blank && Offset + Length < Last) Result = ReadsBlank(Offset + Length, Last - Offset - Length, &Blank);
+    if (Result == ESP_OK && !Blank)
     {
-        bool Blank = true;
-        const uint32_t Step = FlashScratchBlocks < kChunk / kBlock ? FlashScratchBlocks : kChunk / kBlock;
-        for (uint32_t b = 0; Result == ESP_OK && Blank && b < kChunk / kBlock; b += Step)
-        {
-            Result = CartBulk_ReadCart(At + b * kBlock, pFlashScratch, Step);
-            for (size_t j = 0; Result == ESP_OK && Blank && j < Step * kBlock; ++j) Blank = pFlashScratch[j] == 0xff;
-        }
+        printf("CARTFLASH erase offset=0x%lx length=0x%lx refused: sector=0x%lx holds data outside it\n",
+               (unsigned long)Offset, (unsigned long)Length, (unsigned long)Sector);
+        return ESP_ERR_INVALID_SIZE;
+    }
+    unsigned Erases = 0;
+    for (uint32_t At = Offset; Result == ESP_OK && At < Offset + Length; )
+    {
+        Result = ReadsBlank(At, kChunk, &Blank);
         if (Result != ESP_OK) break;
         if (Blank) { At += kChunk; continue; }
-        if (++Erases > 24) { Result = ESP_ERR_INVALID_STATE; break; }
+        if (++Erases > 24u * (Length / kEraseBlock)) { Result = ESP_ERR_INVALID_STATE; break; }
         Result = EraseSector(At);
     }
-    printf("CARTFLASH erase offset=0x%lx sectors=%u result=%s\n", (unsigned long)Offset, Erases, esp_err_to_name(Result));
+    printf("CARTFLASH erase offset=0x%lx length=0x%lx sectors=%u result=%s\n", (unsigned long)Offset,
+           (unsigned long)Length, Erases, esp_err_to_name(Result));
     return Result;
 }
 

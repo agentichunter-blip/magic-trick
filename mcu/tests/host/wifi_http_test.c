@@ -136,6 +136,9 @@ int main(void) {
       httpd_req_t Rd2={.uri="/api/cart/read?offset=0&length=1024"}; Reset(); assert(CartRead(&Rd2)==ESP_FAIL && !strcmp(Code,"422 Unprocessable Content"));
       httpd_req_t W={.uri="/api/cart/write?offset=0",.content_len=1000}; Reset(); assert(CartWrite(&W)==ESP_FAIL && !strcmp(Code,"400 Bad Request"));
       httpd_req_t E={.uri="/api/cart/erase?offset=x"}; Reset(); assert(CartErase(&E)==ESP_FAIL && !strcmp(Code,"400 Bad Request"));
+      httpd_req_t E2={.uri="/api/cart/erase?offset=0&length=x"}; Reset(); assert(CartErase(&E2)==ESP_FAIL && !strcmp(Code,"400 Bad Request"));
+      httpd_req_t E3={.uri="/api/cart/erase?offset=0&length=131072"}; Reset(); assert(CartErase(&E3)==ESP_FAIL && !strcmp(Code,"422 Unprocessable Content"));
+      httpd_req_t E4={.uri="/api/cart/erase?offset=0"}; Reset(); assert(CartErase(&E4)==ESP_FAIL && !strcmp(Code,"422 Unprocessable Content"));
       httpd_req_t Cl={.uri="/api/cart/close"}; Reset(); assert(CartClose(&Cl)==ESP_OK && strstr(Response,"\"games\":0")); }
     puts("PASS: Wi-Fi cartridge routes");
     puts("PASS: HTTP authorization, origin/host checks, traversal, disconnect/cancel, receive stalls, binary upload/download, collision, list, mkdir");

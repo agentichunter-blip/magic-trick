@@ -458,6 +458,7 @@ static esp_err_t CartFailed(httpd_req_t *Req, esp_err_t Result)
     if (Result == ESP_ERR_NOT_SUPPORTED) return Error(Req, "422 Unprocessable Content", "This cartridge's flash chip isn't supported.");
     if (Result == ESP_ERR_NOT_FOUND) return Error(Req, "404 Not Found", "No cartridge answered.");
     if (Result == ESP_ERR_INVALID_ARG) return Error(Req, "400 Bad Request", "Invalid cartridge range.");
+    if (Result == ESP_ERR_INVALID_SIZE) return Error(Req, "422 Unprocessable Content", "This cart's flash erases 128 KB at a time: update the Magic Trick installer.");
     if (Result == ESP_ERR_NO_MEM) return Error(Req, "503 Service Unavailable", "Not enough memory.");
     char Text[64]; snprintf(Text, sizeof(Text), "Cartridge error %s.", esp_err_to_name(Result));
     return Error(Req, "500 Internal Server Error", Text);
@@ -469,7 +470,12 @@ static esp_err_t CartOpen(httpd_req_t *Req)
     const esp_err_t Result = CartStore_FlashBegin(&Capacity);
     if (Result != ESP_OK) return CartFailed(Req, Result);
     cJSON *Reply = cJSON_CreateObject();
-    if (Reply) { cJSON_AddNumberToObject(Reply, "capacity", Capacity); cJSON_AddNumberToObject(Reply, "save", CartStore_FlashSaveSize()); }
+    if (Reply)
+    {
+        cJSON_AddNumberToObject(Reply, "capacity", Capacity);
+        cJSON_AddNumberToObject(Reply, "save", CartStore_FlashSaveSize());
+        cJSON_AddNumberToObject(Reply, "sector", CartStore_FlashSectorSize());
+    }
     return Json(Req, Reply);
 }
 static esp_err_t CartRead(httpd_req_t *Req)
@@ -497,9 +503,14 @@ static esp_err_t CartRead(httpd_req_t *Req)
 static esp_err_t CartErase(httpd_req_t *Req)
 {
     if (!Authorized(Req)) return Error(Req, "401 Unauthorized", "Pair with the Chromatic first.");
-    uint32_t Offset;
-    if (!CartQuery(Req, &Offset, NULL) || Req->content_len) return Error(Req, "400 Bad Request", "Invalid cartridge range.");
-    const esp_err_t Result = CartStore_FlashErase(Offset);
+    uint32_t Offset, Length = 64u * 1024u;   /* length is optional (installers before 128 KiB sectors) */
+    char Query[96], Value[16];
+    bool Valid = CartQuery(Req, &Offset, NULL) && !Req->content_len;
+    if (Valid && httpd_req_get_url_query_str(Req, Query, sizeof(Query)) == ESP_OK &&
+        httpd_query_key_value(Query, "length", Value, sizeof(Value)) == ESP_OK)
+    { char *End; Length = strtoul(Value, &End, 10); Valid = !*End && *Value; }
+    if (!Valid) return Error(Req, "400 Bad Request", "Invalid cartridge range.");
+    const esp_err_t Result = CartStore_FlashErase(Offset, Length);
     Touch();
     if (Result != ESP_OK) return CartFailed(Req, Result);
     httpd_resp_set_type(Req, "application/json");

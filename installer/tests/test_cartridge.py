@@ -184,9 +184,10 @@ class OwnArtTest(unittest.TestCase):
 
 class FakeWifi:
     """Wi-Fi Files' /api/cart routes over a bytearray cart."""
-    def __init__(self, image):
+    def __init__(self, image, sector=None):
         self.cart, self.calls = bytearray(image), []
         self.save = bytearray(b'\x5a' * 32768)
+        self.sector = sector   # None: firmware before "sector"; else the chip's largest erase sector
 
     def _request(self, method, route, body=None, headers=None, timeout=None):
         import json, urllib.parse
@@ -194,7 +195,10 @@ class FakeWifi:
         q = {k: int(v[0]) for k, v in urllib.parse.parse_qs(query).items()}
         self.calls.append((method, path, q.get('offset'), len(body or b'')))
         if path == 'cart/open':
-            return json.dumps({'capacity': len(self.cart), 'save': len(self.save)}).encode()
+            reply = {'capacity': len(self.cart), 'save': len(self.save)}
+            if self.sector is not None:
+                reply['sector'] = self.sector
+            return json.dumps(reply).encode()
         if path == 'cart/save' and method == 'GET':
             return bytes(self.save[q['offset']:q['offset'] + q['length']])
         if path == 'cart/save' and method == 'PUT':
@@ -204,8 +208,13 @@ class FakeWifi:
             return bytes(self.cart[q['offset']:q['offset'] + q['length']])
         if path == 'cart/crc':
             return json.dumps({'crc32': '%08x' % c.crc32(bytes(self.cart[q['offset']:q['offset'] + q['length']]))}).encode()
-        if path == 'cart/erase':
-            self.cart[q['offset']:q['offset'] + c.ERASE_BLOCK] = b'\xff' * c.ERASE_BLOCK
+        if path == 'cart/erase':   # as CartStore_FlashErase: whole sectors, refused if they'd clear data outside
+            o, n = q['offset'], q.get('length', c.ERASE_BLOCK)
+            sector = max(c.ERASE_BLOCK, self.sector or 0)
+            first, last = o - o % sector, -(-(o + n) // sector) * sector
+            if any(b != 0xff for b in self.cart[first:o] + self.cart[o + n:last]):
+                raise c.CartError('Cartridge error ESP_ERR_INVALID_SIZE.')
+            self.cart[first:last] = b'\xff' * (last - first)
             return b'{"ok":true}'
         if path == 'cart/write':
             o = q['offset']
@@ -234,6 +243,36 @@ class WifiCartTest(unittest.TestCase):
         cart.write_save(b'\xff' * 32768)
         self.assertEqual(bytes(fake.save), b'\xff' * 32768)
         self.assertEqual(cart.close(), 2)
+
+    def test_128k_sectors_erase_whole_sectors(self):
+        """A chip with 128 KiB sectors (ChisFlash-MBC5 MAX, S29GL256N): a change in one half of a sector
+        must not lose the other half, and erases go by whole sectors."""
+        rom = gb_rom()
+        current = c.build(CAP, [game('A.gg', 0x30000, 1), game('B.gg', 0x30000, 2)], own_image=cart_with(rom))
+        info = c.parse(current)
+        target = c.build(CAP, [info.games[0], game('C.gg', 0x30000, 3)], own_image=current)
+        fake = FakeWifi(current, sector=0x20000)
+        cart = c.CartWifi(fake)
+        self.assertEqual(cart.erase_block, 0x20000)
+        steps = cart.write(current, target)
+        self.assertEqual(bytes(fake.cart), target)
+        erases = [x for x in fake.calls if x[1] == 'cart/erase']
+        self.assertTrue(erases and all(o % 0x20000 == 0 for _, _, o, _ in erases))
+        self.assertTrue(any(s[0] == 'erase' for s in steps))
+        # An installer that plans by 64 KiB is refused before anything is erased.
+        old = FakeWifi(current, sector=0x20000)
+        cart = c.CartWifi(old)
+        cart.erase_block = c.ERASE_BLOCK
+        with self.assertRaises(c.CartError):
+            cart.write(current, target)
+        self.assertEqual(bytes(old.cart), current)
+
+    def test_sector_sizes(self):
+        self.assertEqual([c.erase_block_for(s) for s in (None, 0, 0x2000, 0x10000, 0x20000, 0x40000)],
+                         [0x10000] * 4 + [0x20000, 0x40000])
+        for bad in (0x30000, 0x80000):
+            with self.assertRaises(c.CartError):
+                c.erase_block_for(bad)
 
     def test_changed_cart_is_refused(self):
         rom = gb_rom()

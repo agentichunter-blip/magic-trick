@@ -1270,7 +1270,8 @@ class App:
                 print('Backup saved: %s%s' % (path, ' (+ %d KB save memory)' % (len(save) // 1024) if save else ''))
             library.emit('step', key='cart_editor')
             self.cart_loaded = {'image': image, 'info': info, 'backup': path, 'port': port, 'save': save,
-                                'games': list(info.games), 'mode': self.cart_mode_of(info), 'own_art': info.own_art}
+                                'games': list(info.games), 'mode': self.cart_mode_of(info), 'own_art': info.own_art,
+                                'erase_block': cart.erase_block}
         self.cart_loaded = None
         self.cart_result = ''
         self.run('cart_read', work, None)
@@ -1580,7 +1581,7 @@ class App:
         target, problem = self.cart_target()
         changed = target is not None and target != state['image']
         if target is not None:
-            steps = cartridge.plan(state['image'], target)
+            steps = cartridge.plan(state['image'], target, state.get('erase_block', cartridge.ERASE_BLOCK))
             moved = cartridge.plan_bytes(steps)
             note = ('Nothing to write yet.' if not changed else
                     'This write programs %d KB. %s' % (moved // 1024, 'With one game, the Chromatic starts '
@@ -1868,7 +1869,7 @@ class App:
         if target is None:
             return
         state = self.cart
-        steps = cartridge.plan(state['image'], target)
+        steps = cartridge.plan(state['image'], target, state.get('erase_block', cartridge.ERASE_BLOCK))
         moved = cartridge.plan_bytes(steps)
         erases = sum(step[0] == 'erase' for step in steps)
         before = {g.name for g in state['info'].games}
@@ -1980,12 +1981,13 @@ class App:
                 if cart.capacity != len(target):
                     raise ValueError('This cart holds %g MB, but the image is %g MB.' %
                                      (cart.capacity / 1048576, len(target) / 1048576))
-                blocks = range(0, len(target), cartridge.ERASE_BLOCK)
+                unit = cart.erase_block   # 64 KiB, or the chip's bigger sector
+                blocks = range(0, len(target), unit)
                 library.emit('step', key='cart_check')
                 if check:
                     # A new full-cart backup pairs the cached image with fresh save memory, so verify all
                     # ROM blocks for that backup. Routine writes check their touched blocks and block 0.
-                    steps = cartridge.plan(current, target)
+                    steps = cartridge.plan(current, target, unit)
                     touched = [s[1] for s in steps if s[0] != 'keep']
                     checked_blocks = blocks if backup_own else sorted(set([0] + touched))
                     if not cart.matches(current, checked_blocks):
@@ -1993,9 +1995,8 @@ class App:
                                          'was written: press BACK TO CARTRIDGE, then READ AGAIN.')
                 else:
                     # A restore: compare every block's checksum and rewrite only the ones that differ.
-                    differ = [o for o in blocks if cart.crc(o, cartridge.ERASE_BLOCK) !=
-                              cartridge.crc32(target[o:o + cartridge.ERASE_BLOCK])]
-                    steps = [('erase', o, [o + b for b in range(0, cartridge.ERASE_BLOCK, cartridge.BLOCK)
+                    differ = [o for o in blocks if cart.crc(o, unit) != cartridge.crc32(target[o:o + unit])]
+                    steps = [('erase', o, [o + b for b in range(0, unit, cartridge.BLOCK)
                                            if target[o + b:o + b + cartridge.BLOCK] != b'\xff' * cartridge.BLOCK])
                              for o in differ]
                     touched = differ
@@ -2026,7 +2027,7 @@ class App:
                         if step[0] == 'keep':
                             continue
                         if step[0] == 'erase':
-                            print('Erasing 64 KB at 0x%x' % step[1])
+                            print('Erasing %d KB at 0x%x' % (unit // 1024, step[1]))
                             cart.erase(step[1])
                         done = cart.program_blocks(target, step[2], shown, done, total)
                     library.emit('step', key='cart_verify')
