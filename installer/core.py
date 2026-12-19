@@ -3,11 +3,11 @@ import hashlib, json, os, re, struct, subprocess, sys, threading, time
 from pathlib import Path
 import fpga
 
-RELEASE = '1.0.0-beta.17'          # firmware this installer installs
-INSTALLER_VERSION = '1.0.0-beta.30'
+RELEASE = '1.0.0-beta.18'          # firmware this installer installs
+INSTALLER_VERSION = '1.0.0-beta.31'
 FIRMWARE_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'firmware'
 IMAGES = {
-    'mcu': ('magic-trick-1.0.0-beta.17-mcu.bin', '1a4e34a63cce52d60af25e4a18fe7cf71267a76a23b6f0e4538b83558ba43ef8'),
+    'mcu': ('magic-trick-1.0.0-beta.18-mcu.bin', 'ff35dc729f3ec1c887192cb3925636d0f605263a3e5bb9d1a3e66f22a35c74f5'),
     'table_three_systems': ('partition-table-three-systems.bin', '20e934b5a603f40f0851baf5e5037dd36f9f1c4c2f413f6ca47757de986203a6'),
     'table_stock': ('partition-table-stock.bin', '7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820'),
     'fpga_gb': ('magic-trick-gb-gbc.fs', '65f12f8006faca7d3db691e0f8219c0060089308e910d20616a6a6a36a5d2503'),
