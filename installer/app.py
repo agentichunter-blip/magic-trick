@@ -1616,7 +1616,7 @@ class App:
                 if self.cart_is_first(data):
                     first.append(name)
                     continue
-                problem = cartridge.nes_problem(data) if name.lower().endswith('.nes') else None
+                problem = cartridge.game_problem(name, data)
                 if problem:
                     refused.append('%s: %s' % (name, problem))
                     continue
@@ -1624,7 +1624,7 @@ class App:
                 have.add(name.lower()); added += 1
         self.draw_cart()
         if refused:
-            messagebox.showinfo('Not added', 'The Chromatic can\'t run these NES games:\n\n' + '\n'.join(refused[:10]))
+            messagebox.showinfo('Not added', 'The Chromatic can\'t run these games:\n\n' + '\n'.join(refused[:10]))
         if skipped:
             messagebox.showinfo('Already on the cart', 'These are already in the list:\n\n' + '\n'.join(skipped[:10]))
         if first:

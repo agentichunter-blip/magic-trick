@@ -31,7 +31,11 @@ def games_from(paths, arts):
     out = []
     for p in paths:
         name = cartridge.short_name(Path(p).name)
-        out.append(cartridge.Game(name, Path(p).read_bytes(), art.get(Path(p).name) or art.get(name)))
+        data = Path(p).read_bytes()
+        problem = cartridge.game_problem(name, data)
+        if problem:
+            raise cartridge.CartError('%s: the Chromatic can\'t run it: %s' % (Path(p).name, problem))
+        out.append(cartridge.Game(name, data, art.get(Path(p).name) or art.get(name)))
     return out
 
 

@@ -20,8 +20,10 @@ def replace_game(game, filename, data):
         problem = cartridge.nes_problem(data)
         if problem:
             raise cartridge.CartError('The Chromatic can\'t run this NES game: %s.' % problem)
-    if game.system == cartridge.SYSTEMS['.gb'] and not cartridge.header_ok(data):
-        raise cartridge.CartError('The replacement Game Boy ROM has an invalid header.')
+    if game.system == cartridge.SYSTEMS['.gb']:
+        problem = cartridge.gb_problem(data)
+        if problem:
+            raise cartridge.CartError('The Chromatic can\'t run this Game Boy ROM: %s.' % problem)
     if data == game.data:
         raise cartridge.CartError('The selected ROM is already on this row.')
     return cartridge.Game(game.name, data, game.art)

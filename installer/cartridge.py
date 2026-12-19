@@ -138,6 +138,36 @@ def nes_problem(data):
     return None
 
 
+def gb_rom_size(code):
+    """Bytes for a Game Boy header ROM size code (0x148), or 0 (mcu/main/virtual_cart.c DecodeRomSize)."""
+    if code <= 8:
+        return 0x8000 << code
+    return {0x52: 72, 0x53: 80, 0x54: 96}.get(code, 0) * 0x4000
+
+
+def gb_problem(data):
+    """Why the Chromatic can't load this .gb/.gbc file, or None (the firmware's header and size checks)."""
+    if not header_ok(data):
+        return 'its header doesn\'t check out'
+    size = gb_rom_size(data[0x148])
+    if not size:
+        return 'its header gives an unknown ROM size (0x%02X)' % data[0x148]
+    if len(data) != size:
+        return 'the file is %s bytes but its header says %s; the Chromatic only loads files of the exact size ' \
+               '(ROM hacks, translations and trimmed ROMs are often off)' % (format(len(data), ','), format(size, ','))
+    return None
+
+
+def game_problem(name, data):
+    """Why the Chromatic can't run this game file, or None (NES and Game Boy checks)."""
+    ext = Path(name).suffix.lower()
+    if ext == '.nes':
+        return nes_problem(data)
+    if ext in ('.gb', '.gbc'):
+        return gb_problem(data)
+    return None
+
+
 def short_name(name):
     """Fit a file name in the directory's 72 bytes, keeping its extension."""
     stem, ext = Path(name).stem, Path(name).suffix
