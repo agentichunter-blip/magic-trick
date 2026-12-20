@@ -1350,6 +1350,10 @@ static esp_err_t IdentifyChipOnly(uint32_t *pCapacity, uint8_t *pMode, uint32_t 
 static esp_err_t IdentifyChip(uint32_t *pCapacity, uint8_t *pMode, uint32_t *pSector, uint8_t *pBlock)
 {
     esp_err_t Result = IdentifyChipOnly(pCapacity, pMode, pSector, pBlock);
+    /* Back in read mode first: the first read after the ID/CFI exit can still
+     * return the chip's ID byte at 0x0000 (seen on MR.TETRIS's SST chip). */
+    if (Result == ESP_OK) Result = Writes(kReset, 1);
+    if (Result == ESP_OK) Result = CartBulk_ReadBlock(0, pBlock);
     if (Result == ESP_OK) Result = CartBanks_Check(pCapacity, ReadBank, NULL, pBlock);
     (void)CartBulk_CartWrite(0x3000, 0); /* bank 0, as identification leaves it */
     (void)CartBulk_CartWrite(0x2000, 0);

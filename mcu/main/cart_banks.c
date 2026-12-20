@@ -31,6 +31,8 @@ static esp_err_t Take(CartBanksRead_t Read, void *pContext, uint16_t Bank, uint1
     }
     pSample->Hash = Hash;
     pSample->Blank = Blank;
+    printf("CARTADD bank_sample bank=0x%x at=0x%x hash=%08lx head=%02x%02x%02x%02x%02x%02x%02x%02x\n", Bank, InBank,
+           (unsigned long)Hash, pBlock[0], pBlock[1], pBlock[2], pBlock[3], pBlock[4], pBlock[5], pBlock[6], pBlock[7]);
     return ESP_OK;
 }
 
