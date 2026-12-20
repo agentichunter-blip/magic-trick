@@ -1167,6 +1167,8 @@ class App:
             usb.close()
             if 'INVALID_STATE' in str(exc):
                 raise ValueError(cartridge.GB_SIDE_ONLY)
+            if 'INVALID_VERSION' in str(exc):
+                raise ValueError(cartridge.MBC5_ONLY)
             if 'NOT_SUPPORTED' in str(exc):
                 raise ValueError('This cart\'s flash chip isn\'t one Magic Trick knows how to write. Nothing was '
                                  'changed.')

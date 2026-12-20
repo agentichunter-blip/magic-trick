@@ -264,3 +264,7 @@ add_test(NAME custom_palettes COMMAND custom_palette_test)
 add_executable(nes_rom_test nes_rom_test.c)
 add_test(NAME nes_rom_header COMMAND nes_rom_test)
 target_link_libraries(nes_rom_test PRIVATE lvgl_host m)
+
+add_executable(cart_banks_test cart_banks_test.c "${FW_ROOT}/main/cart_banks.c")
+target_include_directories(cart_banks_test PRIVATE "${FW_ROOT}/main" stubs)
+add_test(NAME cart_banks COMMAND cart_banks_test)

@@ -56,6 +56,11 @@ GB_SIDE_ONLY = ('The Chromatic reaches the cart only from its Game Boy side, and
                 'off and on again holding B, to stay in the menu. Then try again.')
 
 
+MBC5_ONLY = ('This cart switches banks like an MBC1 or MBC3, and Magic Trick only writes MBC5 carts such as '
+             'ModRetro\'s and the ChisFlash-MBC5: on this one, writing past the first banks would land on the start '
+             'of the chip. Nothing was changed.')
+
+
 class CartError(Exception):
     pass
 

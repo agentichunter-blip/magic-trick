@@ -1,4 +1,5 @@
 #include "cart_store.h"
+#include "cart_banks.h"
 
 #include "boot_resume.h"
 #include "cart_backup.h"
@@ -1334,7 +1335,29 @@ static const uint16_t kCfi[][2] = {{0x00aa, 0x98}};
  * engine's program mode (0x82 byte, 0x83 32-byte buffer, 0x85 256-byte) and
  * the largest erase sector (64 KiB on ModRetro carts; 128 KiB on 32 MB
  * chips such as the ChisFlash-MBC5 MAX's S29GL256N). */
+static esp_err_t ReadBank(void *pContext, uint16_t Bank, uint16_t InBank, uint8_t *pBlock)
+{
+    (void)pContext;
+    if (Bank == kCartBanksFixed) return CartBulk_ReadBlock(InBank, pBlock);
+    ESP_RETURN_ON_ERROR(CartBulk_CartWrite(0x3000, (uint8_t)(Bank >> 8)), TAG, "bank high");
+    ESP_RETURN_ON_ERROR(CartBulk_CartWrite(0x2000, (uint8_t)Bank), TAG, "bank");
+    return CartBulk_ReadBlock((uint16_t)(0x4000u + InBank), pBlock);
+}
+
+static esp_err_t IdentifyChipOnly(uint32_t *pCapacity, uint8_t *pMode, uint32_t *pSector, uint8_t *pBlock);
+
+/* The chip, then whether the cart's controller banks like an MBC5 (cart_banks.h). */
 static esp_err_t IdentifyChip(uint32_t *pCapacity, uint8_t *pMode, uint32_t *pSector, uint8_t *pBlock)
+{
+    esp_err_t Result = IdentifyChipOnly(pCapacity, pMode, pSector, pBlock);
+    if (Result == ESP_OK) Result = CartBanks_Check(pCapacity, ReadBank, NULL, pBlock);
+    (void)CartBulk_CartWrite(0x3000, 0); /* bank 0, as identification leaves it */
+    (void)CartBulk_CartWrite(0x2000, 0);
+    (void)Writes(kReset, 1);
+    return Result;
+}
+
+static esp_err_t IdentifyChipOnly(uint32_t *pCapacity, uint8_t *pMode, uint32_t *pSector, uint8_t *pBlock)
 {
     ESP_RETURN_ON_ERROR(CartBulk_CartWrite(0x2000, 0), TAG, "bank 0");
     ESP_RETURN_ON_ERROR(CartBulk_CartWrite(0x3000, 0), TAG, "bank 0 high");

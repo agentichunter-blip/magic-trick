@@ -456,6 +456,7 @@ static esp_err_t CartFailed(httpd_req_t *Req, esp_err_t Result)
     DiagLog_Append("wificart %s heap=%u", esp_err_to_name(Result), (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
     if (Result == ESP_ERR_INVALID_STATE) return Error(Req, "409 Conflict", "Start a Game Boy game first: only it can reach the cartridge.");
     if (Result == ESP_ERR_NOT_SUPPORTED) return Error(Req, "422 Unprocessable Content", "This cartridge's flash chip isn't supported.");
+    if (Result == ESP_ERR_INVALID_VERSION) return Error(Req, "422 Unprocessable Content", "This cart switches banks like an MBC1 or MBC3, and Magic Trick only writes MBC5 carts. Nothing was changed.");
     if (Result == ESP_ERR_NOT_FOUND) return Error(Req, "404 Not Found", "No cartridge answered.");
     if (Result == ESP_ERR_INVALID_ARG) return Error(Req, "400 Bad Request", "Invalid cartridge range.");
     if (Result == ESP_ERR_INVALID_SIZE) return Error(Req, "422 Unprocessable Content", "This cart's flash erases 128 KB at a time: update the Magic Trick installer.");
