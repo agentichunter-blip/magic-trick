@@ -2,7 +2,8 @@
 /* Which ROM banks of a flash cartridge the installer may write.
  *
  * Every write (and the read that plans it) switches banks the MBC5 way:
- * 0x3000 = bank bit 8, 0x2000 = bank bits 0-7, and bank 0 is a real bank in
+ * 0x3000 = bank bit 8 (bits 8-10 on carts past 8 MiB, such as the
+ * ChisFlash-MBC5 MAX), 0x2000 = bank bits 0-7, and bank 0 is a real bank in
  * the 0x4000 window. A cart whose controller acts like an MBC1 or MBC3
  * (e.g. a BennVenn MBC3 cart) maps bank 0 there as bank 1 and keeps only 7
  * bank bits, so its banks repeat every 2 MB: erasing and programming past
@@ -11,8 +12,9 @@
  *
  * CartBanks_Check reads a few blocks before anything is written. Where they
  * hold data it tells the two apart: an MBC1/MBC3-like cart is refused
- * (ESP_ERR_INVALID_VERSION), banks that repeat at 4 MB cap *pCapacity there.
- * Blocks that read blank tell nothing, and the capacity stays as it is. */
+ * (ESP_ERR_INVALID_VERSION), banks that repeat at 4, 8 or 16 MB cap
+ * *pCapacity there. Blocks that read blank tell nothing: the capacity stays
+ * as it is up to 8 MiB (what every MBC5 reaches) and is capped there above. */
 #include <stdint.h>
 #include "esp_err.h"
 

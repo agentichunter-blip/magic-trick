@@ -9,6 +9,9 @@ enum { kBlock = 1024 };
 /* Banks sampled for the repeat tests. Their 0x2000 values stay clear of
  * flash command bytes (0x90, 0x98, 0xB0, 0xF0): bank writes reach the chip. */
 static const uint16_t kSamples[] = {0x01, 0x23, 0x45, 0x67};
+/* Past 8 MiB bank 0 too (through the window): it holds the header of any
+ * cart's game, so a cart with one small game still tells. */
+static const uint16_t kHighSamples[] = {0x00, 0x01, 0x23, 0x45, 0x67};
 static const uint16_t kInBank[] = {0x0000, 0x2000};
 
 typedef struct
@@ -40,21 +43,27 @@ typedef enum { kVerdictUnknown, kVerdictDistinct, kVerdictRepeats } Verdict_t;
 
 /* Whether bank b and bank b|Bit read the same for every sample: Distinct if
  * any pair differs, Repeats if all match and some hold data. */
-static esp_err_t Repeats(CartBanksRead_t Read, void *pContext, uint16_t Bit, uint8_t *pBlock, Verdict_t *pVerdict)
+static esp_err_t RepeatsAt(const uint16_t *pSamples, size_t Samples, CartBanksRead_t Read, void *pContext,
+                           uint16_t Bit, uint8_t *pBlock, Verdict_t *pVerdict)
 {
     bool Data = false;
-    for (size_t s = 0; s < sizeof(kSamples) / sizeof(kSamples[0]); ++s)
+    for (size_t s = 0; s < Samples; ++s)
         for (size_t o = 0; o < sizeof(kInBank) / sizeof(kInBank[0]); ++o)
         {
             Sample_t Low, High;
-            esp_err_t Result = Take(Read, pContext, kSamples[s], kInBank[o], pBlock, &Low);
-            if (Result == ESP_OK) Result = Take(Read, pContext, (uint16_t)(kSamples[s] | Bit), kInBank[o], pBlock, &High);
+            esp_err_t Result = Take(Read, pContext, pSamples[s], kInBank[o], pBlock, &Low);
+            if (Result == ESP_OK) Result = Take(Read, pContext, (uint16_t)(pSamples[s] | Bit), kInBank[o], pBlock, &High);
             if (Result != ESP_OK) return Result;
             if (Low.Hash != High.Hash || Low.Blank != High.Blank) { *pVerdict = kVerdictDistinct; return ESP_OK; }
             Data = Data || !Low.Blank;
         }
     *pVerdict = Data ? kVerdictRepeats : kVerdictUnknown;
     return ESP_OK;
+}
+
+static esp_err_t Repeats(CartBanksRead_t Read, void *pContext, uint16_t Bit, uint8_t *pBlock, Verdict_t *pVerdict)
+{
+    return RepeatsAt(kSamples, sizeof(kSamples) / sizeof(kSamples[0]), Read, pContext, Bit, pBlock, pVerdict);
 }
 
 esp_err_t CartBanks_Check(uint32_t *pCapacity, CartBanksRead_t Read, void *pContext, uint8_t *pBlock)
@@ -103,6 +112,25 @@ esp_err_t CartBanks_Check(uint32_t *pCapacity, CartBanksRead_t Read, void *pCont
         {
             printf("CARTADD banks: banks repeat every 4 MB: capacity 0x%lx -> 0x400000\n", (unsigned long)*pCapacity);
             *pCapacity = 4u * 1024u * 1024u;
+        }
+    }
+    /* Past 8 MiB: only a controller with more bank bits at 0x3000 (the
+     * ChisFlash-MBC5 MAX has 3) reaches there; a plain MBC5 repeats. Without
+     * data to tell (blank samples), stay at the 8 MiB every MBC5 reaches. */
+    static const struct { uint16_t Bit; uint32_t Limit; } kHigh[] = {{0x200, 8u << 20}, {0x400, 16u << 20}};
+    for (size_t h = 0; h < sizeof(kHigh) / sizeof(kHigh[0]); ++h)
+    {
+        if (*pCapacity <= kHigh[h].Limit) break;
+        Verdict_t High = kVerdictUnknown;
+        const esp_err_t Result = RepeatsAt(kHighSamples, sizeof(kHighSamples) / sizeof(kHighSamples[0]), Read,
+                                           pContext, kHigh[h].Bit, pBlock, &High);
+        if (Result != ESP_OK) return Result;
+        if (High != kVerdictDistinct)
+        {
+            printf("CARTADD banks: %s at %lu MB: capacity 0x%lx -> 0x%lx\n",
+                   High == kVerdictRepeats ? "banks repeat" : "can't tell (blank)", (unsigned long)(kHigh[h].Limit >> 20),
+                   (unsigned long)*pCapacity, (unsigned long)kHigh[h].Limit);
+            *pCapacity = kHigh[h].Limit;
         }
     }
     printf("CARTADD banks: bank0=%s capacity=0x%lx\n",

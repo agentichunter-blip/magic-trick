@@ -1,5 +1,6 @@
 /* cart_banks.c against simulated carts: MBC5, MBC5 with 8 bank bits,
- * MBC3/MBC1-like controllers, and blank chips. */
+ * MBC5 with 11 (ChisFlash-MBC5 MAX), MBC3/MBC1-like controllers, and blank
+ * chips. */
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -8,7 +9,7 @@
 
 #include "cart_banks.h"
 
-typedef enum { kMbc5, kMbc5Bits8, kMbc3 } Controller_t;
+typedef enum { kMbc5, kMbc5Bits8, kMbc3, kMbc5Bits11 } Controller_t;
 
 typedef struct
 {
@@ -30,7 +31,7 @@ static esp_err_t Read(void *pContext, uint16_t Bank, uint16_t InBank, uint8_t *p
         Physical = Bank & 0x7f;
         if (!Physical) Physical = 1;
     }
-    else Physical = pCart->Kind == kMbc5Bits8 ? (Bank & 0xff) : (Bank & 0x1ff);
+    else Physical = pCart->Kind == kMbc5Bits8 ? (Bank & 0xff) : pCart->Kind == kMbc5Bits11 ? (Bank & 0x7ff) : (Bank & 0x1ff);
     const uint32_t At = (Physical * 0x4000u + InBank) % pCart->Size;
     memcpy(pBlock, pCart->pChip + At, 1024);
     return ESP_OK;
@@ -113,6 +114,45 @@ int main(void)
     memset(Cart.pChip, 0xff, 0x8000);
     Capacity = 8u << 20;
     assert(Check(&Cart, &Capacity) == ESP_OK && Capacity == (8u << 20));
+    free(Cart.pChip);
+
+    /* ChisFlash-MBC5 MAX (11 bank bits, 32 MB chip) with data: full 32 MB. */
+    Cart = Make(kMbc5Bits11, 32u << 20, 1);
+    Capacity = 32u << 20;
+    assert(Check(&Cart, &Capacity) == ESP_OK && Capacity == (32u << 20));
+    free(Cart.pChip);
+    /* ... with data only in its first 8 MB (the rest erased): still 32 MB. */
+    Cart = Make(kMbc5Bits11, 32u << 20, 1);
+    memset(Cart.pChip + (8u << 20), 0xff, 24u << 20);
+    Capacity = 32u << 20;
+    assert(Check(&Cart, &Capacity) == ESP_OK && Capacity == (32u << 20));
+    free(Cart.pChip);
+    /* ... holding one 32 KB game (banks 0 and 1, of which only bank 0's
+     * first 8 KB is used): bank 0 tells, 32 MB. */
+    Cart = Make(kMbc5Bits11, 32u << 20, 1);
+    memset(Cart.pChip + 0x2000, 0xff, (32u << 20) - 0x2000);
+    Capacity = 32u << 20;
+    assert(Check(&Cart, &Capacity) == ESP_OK && Capacity == (32u << 20));
+    free(Cart.pChip);
+    /* ... blank: can't tell past 8 MB, so 8 MB (every MBC5 reaches that). */
+    Cart = Make(kMbc5Bits11, 32u << 20, 0);
+    Capacity = 32u << 20;
+    assert(Check(&Cart, &Capacity) == ESP_OK && Capacity == (8u << 20));
+    free(Cart.pChip);
+    /* A plain MBC5 (9 bank bits) on a 32 MB chip: capped at 8 MB. */
+    Cart = Make(kMbc5, 32u << 20, 1);
+    Capacity = 32u << 20;
+    assert(Check(&Cart, &Capacity) == ESP_OK && Capacity == (8u << 20));
+    free(Cart.pChip);
+    /* 10 bank bits on a 32 MB chip: banks repeat at 16 MB. */
+    Cart = Make(kMbc5Bits11, 16u << 20, 1); /* Read wraps at the 16 MB chip size */
+    Capacity = 32u << 20;
+    assert(Check(&Cart, &Capacity) == ESP_OK && Capacity == (16u << 20));
+    free(Cart.pChip);
+    /* A 16 MB chip on an 11-bit controller: left at 16 MB, no 16 MB test needed. */
+    Cart = Make(kMbc5Bits11, 16u << 20, 1);
+    Capacity = 16u << 20;
+    assert(Check(&Cart, &Capacity) == ESP_OK && Capacity == (16u << 20));
     free(Cart.pChip);
 
     puts("cart_banks_test: OK");

@@ -10,6 +10,9 @@
 enum {
     kCartBulkBlockSize = 1024,
     kCartBulkMetadataSize = 12,
+    /* Largest cart the linear access reaches: MBC5 banking with up to 3 bank
+     * bits at 0x3000 (11 in all, as on the ChisFlash-MBC5 MAX), 2048 x 16 KiB. */
+    kCartBulkMaxCart = 32 << 20,
 };
 
 esp_err_t CartBulk_Init(spi_device_handle_t Spi);

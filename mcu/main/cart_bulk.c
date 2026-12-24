@@ -981,7 +981,8 @@ static int ConsoleStress(int argc, char **argv)
 
 /* ---- Linear cartridge access for Magic Trick carts (cart_store.c) ----
  * The cartridge is treated as MBC5: bank N (16 KiB) appears at 0x4000 after
- * writing N to 0x2000 (low 8 bits) and 0x3000 (bit 8). */
+ * writing N to 0x2000 (low 8 bits) and 0x3000 (bit 8; bits 8-10 on carts
+ * past 8 MiB, such as the ChisFlash-MBC5 MAX). */
 bool CartBulk_IsSessionActive(void) { return SessionActive; }
 
 esp_err_t CartBulk_CartEnter(bool *pPresent)
@@ -1010,7 +1011,7 @@ esp_err_t CartBulk_CartExit(void)
 esp_err_t CartBulk_ReadCart(uint32_t Offset, uint8_t *pData, uint32_t Blocks)
 {
     if (!SessionActive || pData == NULL || (Offset & (kCartBulkBlockSize - 1u)) ||
-        Offset + Blocks * kCartBulkBlockSize > (8u << 20))
+        Offset + Blocks * kCartBulkBlockSize > (uint32_t)kCartBulkMaxCart)
         return ESP_ERR_INVALID_ARG;
     /* Single-block reads: the Game Gear core's engine returns 0xFF for
      * streamed ranges (ReadRange), while ReadBlock works in every core. */
@@ -1044,7 +1045,7 @@ esp_err_t CartBulk_CartWrite(uint16_t Address, uint8_t Value)
 
 esp_err_t CartBulk_ProgramCart(uint32_t Offset, const uint8_t Data[kCartBulkBlockSize], uint8_t Mode)
 {
-    if (!SessionActive || (Offset & (kCartBulkBlockSize - 1u)) || Offset >= (8u << 20))
+    if (!SessionActive || (Offset & (kCartBulkBlockSize - 1u)) || Offset >= (uint32_t)kCartBulkMaxCart)
         return ESP_ERR_INVALID_ARG;
     const uint32_t Bank = Offset >> 14;
     CartLinkResponse_t Response = {0};

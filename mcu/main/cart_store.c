@@ -154,7 +154,7 @@ static bool ParseSlot(const uint8_t *pSlot, CartStoreEntry_t *pEntry)
     const size_t Length = strnlen(pName, kCartStoreNameSize);
     if (Length == 0 || Length >= kCartStoreNameSize || strchr(pName, '/') || pName[0] == '.') return false;
     const uint32_t Offset = Read32(&pSlot[8]), Size = Read32(&pSlot[12]);
-    if ((Offset & (kBlock - 1u)) || Size == 0 || Offset + Size > (8u << 20) || Offset + Size < Offset)
+    if ((Offset & (kBlock - 1u)) || Size == 0 || Offset + Size > (uint32_t)kCartBulkMaxCart || Offset + Size < Offset)
         return false;
     memcpy(pEntry->Name, pName, Length + 1);
     pEntry->ArtOffset = pEntry->ArtSize = pEntry->ArtCrc = 0;
@@ -184,7 +184,7 @@ static int ParseDirectory2(uint32_t Offset, const uint8_t *pBlock)
     if (Read32(&pBlock[28]) != esp_rom_crc32_le(0, pBlock, 28)) return -1;
     const uint32_t Count = Read32(&pBlock[16]), Bytes = Read32(&pBlock[24]);
     if (Read32(&pBlock[44]) == esp_rom_crc32_le(0, &pBlock[32], 12) && Read32(&pBlock[36]) &&
-        Read32(&pBlock[36]) <= 64u * 1024u && Read32(&pBlock[32]) < (8u << 20))
+        Read32(&pBlock[36]) <= 64u * 1024u && Read32(&pBlock[32]) < (uint32_t)kCartBulkMaxCart)
     {
         OwnArtOffset = Read32(&pBlock[32]); OwnArtSize = Read32(&pBlock[36]); OwnArtCrc = Read32(&pBlock[40]);
     }
@@ -205,7 +205,7 @@ static int ParseDirectory2(uint32_t Offset, const uint8_t *pBlock)
             const size_t Length = strnlen(pName, kCartStoreNameSize);
             const uint32_t GameOffset = Read32(&p[8]), Size = Read32(&p[12]);
             if (memcmp(p, kEntry2Magic, 4) || Length == 0 || Length >= kCartStoreNameSize || strchr(pName, '/') ||
-                pName[0] == '.' || (GameOffset & (kBlock - 1u)) || Size == 0 || GameOffset + Size > (8u << 20) ||
+                pName[0] == '.' || (GameOffset & (kBlock - 1u)) || Size == 0 || GameOffset + Size > (uint32_t)kCartBulkMaxCart ||
                 GameOffset + Size < GameOffset) continue;
             CartStoreEntry_t *e = &Entries[Parsed++];
             memcpy(e->Name, pName, Length + 1);
@@ -278,7 +278,7 @@ static size_t DirectoryCandidates(const uint8_t Block0[kBlock], uint32_t Out[2])
     if (Code <= 8)
     {
         const uint32_t GameSize = 32u * 1024u << Code;
-        if (GameSize >= 0x8000u && GameSize < (8u << 20)) Out[Count++] = GameSize;
+        if (GameSize >= 0x8000u && GameSize < (uint32_t)kCartBulkMaxCart) Out[Count++] = GameSize;
     }
     return Count;
 }
@@ -1412,7 +1412,9 @@ static esp_err_t IdentifyChipOnly(uint32_t *pCapacity, uint8_t *pMode, uint32_t 
      * (a chip that lists none is taken to have 64 KiB ones, as before). */
     if (Sector > (256u << 10) || (Sector & (Sector - 1u))) return ESP_ERR_NOT_SUPPORTED;
     if (Sector > *pSector) *pSector = Sector;
-    *pCapacity = SizeLog > 23 ? 8u << 20 : 1u << SizeLog; /* MBC5 reaches 8 MiB */
+    /* Up to 32 MiB (11 bank bits, as on the ChisFlash-MBC5 MAX); CartBanks_Check
+     * caps it where the cart's controller repeats its banks (a plain MBC5: 8 MiB). */
+    *pCapacity = SizeLog > 25 ? (uint32_t)kCartBulkMaxCart : 1u << SizeLog;
     *pMode = BufferLog >= 8 ? 0x85 : BufferLog >= 5 ? 0x83 : 0x82;
     static const uint8_t Is29[2][4] = {{0x01, 0x01, 0x7e, 0x7e}, {0x9d, 0x9d, 0x7e, 0x7e}};
     if ((!memcmp(Id, Is29[0], 4) || !memcmp(Id, Is29[1], 4)) && SizeLog == 22)
@@ -1978,7 +1980,7 @@ esp_err_t CartStore_FlashRead(uint32_t Offset, uint8_t *pData, uint32_t Blocks)
  * be an erase-suspend command to the chip). */
 static esp_err_t EraseSector(uint32_t Offset)
 {
-    ESP_RETURN_ON_ERROR(CartBulk_CartWrite(0x3000, (uint8_t)((Offset >> 22) & 1u)), TAG, "bank high");
+    ESP_RETURN_ON_ERROR(CartBulk_CartWrite(0x3000, (uint8_t)(Offset >> 22)), TAG, "bank high");
     ESP_RETURN_ON_ERROR(CartBulk_CartWrite(0x2000, (uint8_t)(Offset >> 14)), TAG, "bank");
     ESP_RETURN_ON_ERROR(Writes(kEraseUnlock, sizeof(kEraseUnlock) / sizeof(kEraseUnlock[0])), TAG, "unlock");
     const uint16_t Window = (uint16_t)(0x4000u | (Offset & 0x3c00u));
