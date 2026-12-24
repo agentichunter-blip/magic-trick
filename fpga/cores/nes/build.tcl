@@ -47,9 +47,11 @@ add_file -type verilog "../../esp32t/src/rtl/USB/USBUVCUART/sync_fifo/sync_tx_pk
 
 add_file -type verilog "../../esp32t/src/gowin_pll_preevt/gowin_pll.v"
 add_file -type verilog "src/top.v"
-# Placement option 3 meets timing with the save-state engine (0, 1, 2 and
-# route option 1 did not); the core runs within ~0.1 ns of its 67.1 MHz clock.
-set_option -place_option 2
+# Placement is luck on this netlist: re-check timing after any change. With the
+# USB power-save change (2026-12-23) 2 and 4 miss timing (57 MHz on xclk), 0 and
+# 1 just meet it and 3 gives 70.7 MHz. Saves/loads checked on hardware with 3
+# (an older 3 build froze on save/load; option 2 was used then).
+set_option -place_option 3
 set_option -route_option 0
 add_file -type sdc "src/board/evt1_x2/nes_board.sdc"
 add_file -type verilog "core_reload.sv"

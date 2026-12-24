@@ -340,7 +340,9 @@ module polling_master_8_16#(
                         state                <= S_NEW_FAULT;
                         i2c_register_address <= 8'd09; // Fault Status
                         i2c_device_address   <= PMIC;
-                        pmic_sys_status      <= i2c_miso_data[7:0];
+                        // No answer means no input power (the charger's I2C is dead on AA
+                        // batteries): read it as 0, never keep a stale "power good".
+                        pmic_sys_status      <= i2c_transaction_error ? 8'h00 : i2c_miso_data[7:0];
                         txActive             <= 1'd0;
                         use_16_bit           <= 1'b0;
 

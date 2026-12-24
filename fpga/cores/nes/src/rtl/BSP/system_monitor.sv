@@ -331,18 +331,22 @@ module system_monitor(
                updateBrightness <= 1'b0;
             end
 
+            // USB power (BQ24296M REG08 PG_STAT) runs the Chromatic whatever the
+            // batteries read, and with none fitted the AA sense reads low: no
+            // power save then, and leave it as soon as USB power is seen.
             if (volt >= 700) begin // ~1.8V
-               if (~lowpowerBacklight && ~bat_is_LI && volt < power_save_enter_threshold) begin // below 2.55 V
+               if (~lowpowerBacklight && ~bat_is_LI && ~pmic_sys_status[2] && volt < power_save_enter_threshold) begin // below 2.55 V
                   request_SystemStatusExtended <= 1'b1;
                   lowpowerBacklight            <= 1'b1;
                   lowerpowerOldBL              <= brightness;
                end
+            end
 
-               if (lowpowerBacklight && ~bat_is_LI && volt > power_save_exit_threshold) begin // above 3.4 V
-                  request_SystemStatusExtended <= 1'b1;
-                  lowpowerBacklight            <= 1'b0;
-                  brightness                   <= lowerpowerOldBL;
-               end
+            if (lowpowerBacklight && (pmic_sys_status[2] ||
+                                      (volt >= 700 && ~bat_is_LI && volt > power_save_exit_threshold))) begin // above 3.4 V
+               request_SystemStatusExtended <= 1'b1;
+               lowpowerBacklight            <= 1'b0;
+               brightness                   <= lowerpowerOldBL;
             end
 
             if (write_done && tx_channel == 9 && request_gpd) begin
