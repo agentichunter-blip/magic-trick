@@ -4,15 +4,15 @@ from pathlib import Path
 import fpga
 
 RELEASE = '1.0.0-beta.19'          # firmware this installer installs
-INSTALLER_VERSION = '1.0.0-beta.32'
+INSTALLER_VERSION = '1.0.0-beta.33'
 FIRMWARE_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'firmware'
 IMAGES = {
     'mcu': ('magic-trick-1.0.0-beta.19-mcu.bin', 'b747c7e690dfbf677bd921415fd6876214755715530b14af07f33a1011f20f8b'),
     'table_three_systems': ('partition-table-three-systems.bin', '20e934b5a603f40f0851baf5e5037dd36f9f1c4c2f413f6ca47757de986203a6'),
     'table_stock': ('partition-table-stock.bin', '7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820'),
-    'fpga_gb': ('magic-trick-gb-gbc.fs', '65f12f8006faca7d3db691e0f8219c0060089308e910d20616a6a6a36a5d2503'),
-    'fpga_gg': ('magic-trick-game-gear.fs', '90b14ff592ecd62a9b22463ad2f5395d62fe82b230223a7e449b656ab42e9bcb'),
-    'fpga_nes': ('magic-trick-nes.fs', 'b7cafbfb72855cf94b85f5e34d81f045f5ea8a30aca91f5fe4f190be0532c1fe'),
+    'fpga_gb': ('magic-trick-gb-gbc.fs', 'd568af869fae716b0c236c09596e22debdcd87120c83680497e3001fec0caa1b'),
+    'fpga_gg': ('magic-trick-game-gear.fs', '4b55613684db2cca7550a0a38fbf4da83c788e3c3b4ed963ae51b8971aa86bdb'),
+    'fpga_nes': ('magic-trick-nes.fs', '16a9e409c0ac728b44b5a7eb9f12fa233cc4e5d3b3d35e44b5d04831f01c5895'),
     'fpga_lynx': ('magic-trick-lynx.fs', '9dc68edd11b90f21625764439e84c81f8eee1f69485b16faabbaf0b3653d9518'),
     'fpga_chromagic': ('chromagic-1.0.1-fpga.fs', '79791d915060a9898c9be6adc7ab22f298cbea9619c6bb765b8667db62c337a2'),
 }
