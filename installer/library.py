@@ -1,7 +1,7 @@
 """SD card library: add games, cover art and gameplay previews in the places Magic Trick reads them.
 
 The card is reached through a Target: a card reader (a mounted folder), the Chromatic's Wi-Fi Files
-server, or USB (the ChroMagician "pcsd" protocol, slow). Paths inside a target are relative to the
+server, or USB (the ChroMagician "pcsd" protocol). Paths inside a target are relative to the
 SD card root and use '/', e.g. 'CHROMAGIC/BACKUPS/GB/Tetris (World).gb'.
 
 Layout (mcu/main/rom_browser.c): games live under CHROMAGIC/BACKUPS/<system>/..., and each game's
@@ -43,7 +43,8 @@ VIDEO_HEADER = struct.Struct('<4sBBHHHIII')
 COVER_BYTES = len(COVER_HEADER) + FRAME_BYTES
 VIDEO_BYTES = VIDEO_HEADER.size + FPS * SECONDS * FRAME_BYTES
 
-USB_SPEED = 3200      # bytes per second written over USB (3.0-3.5 KB/s measured 2026-11-17)
+USB_SPEED = 45000     # bytes per second written over USB (50 KB/s measured 2026-12-24; 3.5 KB/s before the
+                      # installer stopped waiting out its read timeout after every reply)
 # Firmware up to MCU 1.0.0-beta.6 stats every entry of a listed folder, which rescans the folder, so a
 # listing is quadratic: ~25 s for 400 games over USB (measured 2026-11-17). Allow for big folders.
 LIST_TIMEOUT = 600
@@ -354,7 +355,7 @@ class WifiError(Exception):
 
 
 class UsbTarget(Target):
-    """USB file transfers (menu: USB TRANSFERS, with Wi-Fi off). About 3 KB/s for writes."""
+    """USB file transfers (menu: USB TRANSFERS, with Wi-Fi off). About 50 KB/s for writes."""
     name = 'USB'
     speed = USB_SPEED
     BAUD = 2_000_000

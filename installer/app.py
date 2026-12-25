@@ -59,7 +59,7 @@ LIBRARY = ('games', 'covers', 'cheats', 'previews', 'remove')
 # How the library reaches the SD card: key, label, speed note.
 ROUTES = [('folder', 'CARD READER', 'Fastest. Take the SD card out of the Chromatic and put it in this computer.'),
           ('wifi', 'WI-FI', 'No cable needed. On the Chromatic, open Settings, then Wi-Fi Files.'),
-          ('usb', 'USB (SLOW)', 'Very slow. Fine for a few covers, but not for games or clips.')]
+          ('usb', 'USB', 'About as fast as Wi-Fi. On the Chromatic, turn Wi-Fi off and USB TRANSFERS on.')]
 SPINNER = '▖▘▝▗'
 # The Cartridge tab stays hidden until cartridge support is announced.
 CARTRIDGE = os.environ.get('MAGIC_TRICK_CARTRIDGE') != '0'   # the Cartridge tab (0 hides it)
@@ -669,11 +669,10 @@ class App:
             messagebox.showinfo('Connect your Chromatic', 'Plug your Chromatic into this computer with a USB cable '
                                 'and switch it on. Then try again.')
             return None, None
-        if not messagebox.askyesno('USB is very slow', 'Copying over USB takes a long time:\n\n• one box art: '
-                                   'about 8 seconds\n• one game: about 5 minutes\n• one gameplay clip: about 12 '
-                                   'minutes\n\nFor more than a few files, use a card reader or Wi-Fi.\n\nBefore you '
-                                   'go on, on the Chromatic:\n1. Turn Wi-Fi off.\n2. Turn USB TRANSFERS on.\n\n'
-                                   'Continue over USB?'):
+        if not messagebox.askyesno('Copy over USB', 'Over USB, about:\n\n• one box art: under a second\n'
+                                   '• a 1 MB game: 20 seconds\n• one gameplay clip: 45 seconds\n\nA card reader is '
+                                   'faster for a big library.\n\nBefore you go on, on the Chromatic:\n1. Turn Wi-Fi '
+                                   'off.\n2. Turn USB TRANSFERS on.\n\nContinue over USB?'):
             return None, None
         port = ports[0]
         return (lambda: library.UsbTarget(port)), None
