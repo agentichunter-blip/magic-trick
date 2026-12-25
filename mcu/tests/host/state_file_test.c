@@ -48,6 +48,27 @@ int main(void)
     Payload[5] = 0xcc;
     assert(!StateFile_PayloadSignatureOk(Payload, sizeof(Payload)));
     assert(!StateFile_PayloadSignatureOk(Payload, 4));
+
+    /* Mini core: 17 KiB images, the system in the cartridge type byte and the image. */
+    StateFileGame_t Mini = {.RomSize = 8192, .GlobalChecksum = 0x4321, .CartType = 1, .Engine = kStateEngine_Mini};
+    memcpy(Mini.Title, "ATARI 2600", 10);
+    assert(StateFile_GamePayloadLength(&Mini) == 17 * 1024);
+    StateFile_EncodeHeader(&Mini, 17 * 1024, 0x1234, Header);
+    assert(StateFile_DecodeHeader(Header, &Mini, &Length, &Crc) == kStateFile_Ok && Length == 17 * 1024);
+    Other = Mini; Other.CartType = 2;
+    assert(StateFile_DecodeHeader(Header, &Other, &Length, &Crc) != kStateFile_Ok);
+    Other = Mini; Other.Engine = kStateEngine_Lynx;
+    assert(StateFile_DecodeHeader(Header, &Other, &Length, &Crc) == kStateFile_BadEngine);
+    uint8_t Image[8] = {'M', 'S', 'S', '1', 1, 1, 0x0f, 0x02}; /* 527 words */
+    assert(StateFile_GamePayloadSignatureOk(&Mini, Image, sizeof(Image)));
+    Image[6] = 0x0b; Image[7] = 0x08;                           /* another length: the core checks it */
+    assert(StateFile_GamePayloadSignatureOk(&Mini, Image, sizeof(Image)));
+    Image[4] = 3;
+    assert(!StateFile_GamePayloadSignatureOk(&Mini, Image, sizeof(Image)));
+    Image[4] = 1; Image[5] = 2;
+    assert(!StateFile_GamePayloadSignatureOk(&Mini, Image, sizeof(Image)));
+    Image[5] = 1; Image[0] = 'L';
+    assert(!StateFile_GamePayloadSignatureOk(&Mini, Image, sizeof(Image)));
     puts("PASS state file format: CRC, header fields, identity, damage and length checks");
     return 0;
 }

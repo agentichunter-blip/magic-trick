@@ -1,0 +1,457 @@
+#pragma once
+/* Mini core games: Atari 2600 (.a26), Watara Supervision (.sv) and CHIP-8 /
+ * SUPER-CHIP (.ch8) on one FPGA image (fpga/cores/mini/mini_board_core.sv).
+ * The MCU writes a 4 KiB info block at the start of the PSRAM ROM window and
+ * the game file at window offset 0x1000. Info block (little endian; the rest
+ * of the 4 KiB is zero):
+ *   0-3   'M','N','C','1'
+ *   4-7   file size in bytes
+ *   8     system: 1 Atari 2600, 2 Supervision, 3 CHIP-8
+ *   9     2600: bits 3:0 bank scheme (A2601top.vhd force_bs; 0 = by size),
+ *         bit 4 PAL, bit 5 Superchip RAM. Supervision: bit 0 large (Magnum)
+ *         cartridge, more than 128 KiB (sv-rtl/supervision.sv magnum_addr)
+ *   10    2600 switches: bit 0 left difficulty A, bit 1 right difficulty A,
+ *         bit 2 black and white (0: colour, both difficulties B)
+ *   11-12 CHIP-8 instructions per frame
+ *   13    CHIP-8 quirks: bit 0 shift, 1 load/store, 2 jump, 3 logic, 4 clip,
+ *         5 vblank wait (c8-rtl/c8_sys.v)
+ *   14-21 CHIP-8 key (0-15) for Up, Down, Left, Right, A, B, Select, Start;
+ *         bit 7 set = none
+ *   22-29 four BGR555 colours: Supervision shades lightest to darkest;
+ *         CHIP-8 background (0) and foreground (1); the 2600 ignores them
+ *
+ * 2600 bank schemes the size alone can't tell are found from the code (own
+ * heuristics, see MiniRom_A26Feed), and a file name tag such as "(E0)" or
+ * "(F8SC)" overrides them. CHIP-8 options come from an optional text file
+ * next to the game, "<game file>.cfg" (MiniRom_ApplyConfig); the installer
+ * writes one for the CHIP-8 Archive's programs. */
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include "esp_err.h"
+#include "nes_rom.h" /* NesRom_PalRegion: the same region tags */
+
+enum {
+    kMiniInfoSize = 30,
+    kMiniInfoBytes = 0x1000,
+    kMiniFileAddress = 0x1000,
+    kMiniSystemA26 = 1,
+    kMiniSystemSV = 2,
+    kMiniSystemC8 = 3,
+    /* The core refuses bigger files (mini_board_core.sv S_INFO). */
+    kMiniA26MaxBytes = 0x10000,
+    kMiniSvMaxBytes = 0x80000,
+    kMiniC8MaxBytes = 0xE00,
+    kMiniSvLargeBytes = 0x20000,
+    kMiniA26FlagPal = 0x10,
+    kMiniA26FlagSc = 0x20,
+    kMiniSvFlagLarge = 0x01,
+    kMiniKeyNone = 0x80,
+    kMiniQuirkShift = 0x01,
+    kMiniQuirkLoadStore = 0x02,
+    kMiniQuirkJump = 0x04,
+    kMiniQuirkLogic = 0x08,
+    kMiniQuirkClip = 0x10,
+    kMiniQuirkVblank = 0x20,
+    /* CHIP-8 (COSMAC VIP) and SUPER-CHIP defaults. */
+    kMiniC8Ipf = 15,
+    kMiniC8Quirks = kMiniQuirkLogic | kMiniQuirkClip | kMiniQuirkVblank,
+    kMiniSchipIpf = 30,
+    kMiniSchipQuirks = kMiniQuirkShift | kMiniQuirkLoadStore | kMiniQuirkJump | kMiniQuirkClip,
+};
+
+/* 2600 bank schemes (A2601top.vhd constants; force_bs). */
+typedef enum {
+    kMiniBank00 = 0, kMiniBankF8 = 1, kMiniBankF6 = 2, kMiniBankFE = 3, kMiniBankE0 = 4,
+    kMiniBank3F = 5, kMiniBankF4 = 6, kMiniBankP2 = 7, kMiniBankFA = 8, kMiniBankCV = 9,
+    kMiniBank2K = 10, kMiniBankUA = 11, kMiniBankE7 = 12, kMiniBankF0 = 13, kMiniBank32 = 14,
+} MiniBank_t;
+
+typedef struct {
+    uint8_t System;      /* kMiniSystem*, 0 = not a mini core file */
+    uint32_t Size;
+    uint8_t Flags;       /* info byte 9 */
+    uint8_t Switches;    /* info byte 10 */
+    uint16_t Ipf;
+    uint8_t Quirks;
+    uint8_t Keys[8];
+    uint16_t Colors[4];
+} MiniRomInfo_t;
+
+static inline uint8_t MiniRom_SystemForPath(const char *pPath)
+{
+    const char *pDot = pPath ? strrchr(pPath, '.') : NULL;
+    const char *pSlash = pPath ? strrchr(pPath, '/') : NULL;
+    if (!pDot || (pSlash && pDot < pSlash)) return 0;
+    return !strcasecmp(pDot, ".a26") ? kMiniSystemA26 : !strcasecmp(pDot, ".sv") ? kMiniSystemSV :
+        !strcasecmp(pDot, ".ch8") ? kMiniSystemC8 : 0;
+}
+
+/* Plain-text system names (game titles in state files and the menu). */
+static inline const char *MiniRom_SystemName(uint8_t System)
+{
+    return System == kMiniSystemA26 ? "ATARI 2600" : System == kMiniSystemSV ? "SUPERVISION" :
+        System == kMiniSystemC8 ? "CHIP-8" : "MINI";
+}
+
+static inline uint16_t MiniRom_Bgr555(uint32_t Rgb)
+{
+    return (uint16_t)(((Rgb >> 19) & 0x1f) | ((Rgb >> 6) & 0x3e0) | ((Rgb << 7) & 0x7c00));
+}
+
+static inline void MiniRom_SchipDefaults(MiniRomInfo_t *pInfo)
+{
+    pInfo->Ipf = kMiniSchipIpf;
+    pInfo->Quirks = kMiniSchipQuirks;
+}
+
+static inline void MiniRom_Defaults(uint8_t System, uint32_t Size, MiniRomInfo_t *pInfo)
+{
+    memset(pInfo, 0, sizeof(*pInfo));
+    pInfo->System = System;
+    pInfo->Size = Size;
+    pInfo->Ipf = kMiniC8Ipf;
+    pInfo->Quirks = kMiniC8Quirks;
+    /* Octo's layout (W A S D = 5 7 8 9, E = 6, Q = 4). */
+    static const uint8_t Keys[8] = {0x5, 0x8, 0x7, 0x9, 0x6, 0x4, kMiniKeyNone, kMiniKeyNone};
+    memcpy(pInfo->Keys, Keys, sizeof(Keys));
+    if (System == kMiniSystemSV) {
+        /* Grey LCD shades, lightest to darkest. */
+        pInfo->Colors[0] = MiniRom_Bgr555(0xf0f0f0); pInfo->Colors[1] = MiniRom_Bgr555(0xa8a8a8);
+        pInfo->Colors[2] = MiniRom_Bgr555(0x585858); pInfo->Colors[3] = MiniRom_Bgr555(0x101010);
+        if (Size > kMiniSvLargeBytes) pInfo->Flags |= kMiniSvFlagLarge;
+    } else if (System == kMiniSystemC8) {
+        pInfo->Colors[0] = MiniRom_Bgr555(0x000000); pInfo->Colors[1] = MiniRom_Bgr555(0xffffff);
+    }
+}
+
+static inline void MiniRom_InfoBlock(const MiniRomInfo_t *pInfo, uint8_t Out[kMiniInfoSize])
+{
+    memset(Out, 0, kMiniInfoSize);
+    memcpy(Out, "MNC1", 4);
+    Out[4] = (uint8_t)pInfo->Size; Out[5] = (uint8_t)(pInfo->Size >> 8);
+    Out[6] = (uint8_t)(pInfo->Size >> 16); Out[7] = (uint8_t)(pInfo->Size >> 24);
+    Out[8] = pInfo->System;
+    Out[9] = pInfo->Flags;
+    Out[10] = pInfo->Switches;
+    Out[11] = (uint8_t)pInfo->Ipf; Out[12] = (uint8_t)(pInfo->Ipf >> 8);
+    Out[13] = pInfo->Quirks;
+    memcpy(Out + 14, pInfo->Keys, 8);
+    for (unsigned i = 0; i < 4; ++i) { Out[22 + 2 * i] = (uint8_t)pInfo->Colors[i]; Out[23 + 2 * i] = (uint8_t)(pInfo->Colors[i] >> 8); }
+}
+
+/* ------------------------------------------------------------ 2600 banks */
+
+/* Statistics over the whole file, fed in pieces of any size. Cartridge
+ * hotspots are addresses with A12 set, so an operand counts by its low 13
+ * bits (any mirror). Only the usual hotspot instructions count (LDA, STA,
+ * BIT, NOP absolute; for slice bases also the indexed loads and stores),
+ * which keeps graphics data from looking like code. */
+typedef struct {
+    uint32_t Offset;
+    uint8_t Last[2];
+    uint16_t Sta3F;      /* STA $3F (Tigervision 3F: writes there select the bank) */
+    uint16_t E0;         /* $1FE0-$1FF7 (Parker Brothers E0 slices) */
+    uint16_t E7;         /* $1FE0-$1FEB (M Network E7 banks and RAM) */
+    uint16_t F8;         /* $1FF8-$1FF9 */
+    uint16_t F6;         /* $1FF6-$1FF9 */
+    uint16_t F0;         /* $1FF0 (Dynacom F0: next bank) */
+    uint16_t Ua;         /* $0220 / $0240 (UA Limited) */
+    uint16_t JsrD[2], JsrF[2]; /* JSR $Dxxx / $Fxxx in the first and second 4 KiB */
+    uint8_t BankFirst[16];
+    uint16_t BankSame;   /* bank n's first 256 bytes all equal (Superchip RAM area) */
+} MiniA26Scan_t;
+
+static inline void MiniRom_A26Begin(MiniA26Scan_t *pScan)
+{
+    memset(pScan, 0, sizeof(*pScan));
+}
+
+static inline void MiniRom_A26Instruction(MiniA26Scan_t *pScan, uint32_t At, uint8_t Op, uint8_t Lo, uint8_t Hi)
+{
+    const uint16_t Hot = (uint16_t)((Lo | Hi << 8) & 0x1fff);
+    const bool Access = Op == 0xad || Op == 0x8d || Op == 0x2c || Op == 0x0c;
+    const bool Indexed = Op == 0xbd || Op == 0x9d || Op == 0xb9 || Op == 0x99;
+    if (Access) {
+        if (Hot >= 0x1fe0 && Hot <= 0x1ff7) ++pScan->E0;
+        if (Hot >= 0x1fe0 && Hot <= 0x1feb) ++pScan->E7;
+        if (Hot == 0x1ff8 || Hot == 0x1ff9) ++pScan->F8;
+        if (Hot >= 0x1ff6 && Hot <= 0x1ff9) ++pScan->F6;
+        if (Hot == 0x1ff0) ++pScan->F0;
+        if (Hot == 0x0220 || Hot == 0x0240) ++pScan->Ua;
+    } else if (Indexed && (Hot == 0x1fe0 || Hot == 0x1fe8 || Hot == 0x1ff0)) {
+        ++pScan->E0;
+        if (Hot != 0x1ff0) ++pScan->E7;
+    } else if (Op == 0x20 && At < 0x2000) {
+        if ((Hi & 0xf0) == 0xd0) ++pScan->JsrD[At >> 12];
+        if ((Hi & 0xf0) == 0xf0) ++pScan->JsrF[At >> 12];
+    }
+}
+
+static inline void MiniRom_A26Feed(MiniA26Scan_t *pScan, const uint8_t *pData, size_t Count)
+{
+    for (size_t i = 0; i < Count; ++i) {
+        const uint8_t Byte = pData[i];
+        const uint32_t At = pScan->Offset++;
+        const unsigned Bank = (At >> 12) & 15, Within = At & 0xfff;
+        if (Within == 0) { pScan->BankFirst[Bank] = Byte; pScan->BankSame |= (uint16_t)(1u << Bank); }
+        else if (Within < 256 && Byte != pScan->BankFirst[Bank]) pScan->BankSame &= (uint16_t)~(1u << Bank);
+        if (At >= 1 && pScan->Last[1] == 0x85 && Byte == 0x3f) ++pScan->Sta3F;
+        if (At >= 2) MiniRom_A26Instruction(pScan, At - 2, pScan->Last[0], pScan->Last[1], Byte);
+        pScan->Last[0] = pScan->Last[1];
+        pScan->Last[1] = Byte;
+    }
+}
+
+/* A scheme named in the file name, "(F8)", "[E0]", "(F6SC)", "(SC)"...
+ * Returns true when one was found; *pSc is set by an "SC" tag. */
+static inline bool MiniRom_A26Tag(const char *pPath, int *pScheme, bool *pSc)
+{
+    static const struct { const char *Name; uint8_t Scheme; } Tags[] = {
+        {"2K", kMiniBank2K}, {"4K", kMiniBank00}, {"CV", kMiniBankCV}, {"F8", kMiniBankF8}, {"F6", kMiniBankF6},
+        {"F4", kMiniBankF4}, {"FE", kMiniBankFE}, {"E0", kMiniBankE0}, {"3F", kMiniBank3F}, {"FA", kMiniBankFA},
+        {"UA", kMiniBankUA}, {"E7", kMiniBankE7}, {"F0", kMiniBankF0}, {"DPC", kMiniBankP2}, {"P2", kMiniBankP2},
+        {"32", kMiniBank32},
+    };
+    *pScheme = -1;
+    *pSc = false;
+    if (!pPath) return false;
+    const char *pName = strrchr(pPath, '/');
+    pName = pName ? pName + 1 : pPath;
+    bool Found = false;
+    for (const char *p = pName; *p; ++p) {
+        if (*p != '(' && *p != '[') continue;
+        const char Close = *p == '(' ? ')' : ']';
+        const char *pEnd = strchr(p + 1, Close);
+        if (!pEnd) break;
+        size_t n = (size_t)(pEnd - p - 1);
+        const char *t = p + 1;
+        bool Sc = false;
+        if (n >= 2 && !strncasecmp(t + n - 2, "SC", 2)) { Sc = true; n -= 2; }
+        bool Known = n == 0 && Sc;
+        for (size_t i = 0; !Known && i < sizeof(Tags) / sizeof(Tags[0]); ++i)
+            if (strlen(Tags[i].Name) == n && !strncasecmp(t, Tags[i].Name, n)) { *pScheme = Tags[i].Scheme; Known = true; }
+        if (Known) { Found = true; if (Sc) *pSc = true; }
+        p = pEnd;
+    }
+    return Found;
+}
+
+/* The bank scheme (info byte 9 bits 3:0) and the Superchip bit for a 2600
+ * file of Size bytes, from its name tags and the scan of its contents:
+ * - 10,240 or 10,495 bytes: Pitfall II's DPC (8 KiB + 2 KiB graphics, plus
+ *   the 255-byte sound table in the longer dump).
+ * - 8 KiB: 3F if it writes $3F (unused by the TIA) twice or more; E0 if it
+ *   touches the slice hotspots at least three times and more often than the
+ *   F8 ones; UA likewise for $0220/$0240; FE (Activision, banks chosen by the
+ *   JSR/RTS return address) when nothing touches $1FF8/$1FF9 and the two
+ *   halves call into different 8 KiB pages ($Dxxx and $Fxxx); else F8.
+ * - 16 KiB: E7 when its hotspots ($1FE0-$1FEB) are used at least three times
+ *   and more than the F6 ones; else F6. 32 KiB F4, 12 KiB FA, 2 KiB 2K.
+ * - 64 KiB: F0 when $1FF0 is touched twice or more; else the core's choice.
+ * - Superchip RAM (F8/F6/F4): every 4 KiB bank starts with 256 equal bytes
+ *   (the dump of the RAM area, $1000-$10FF). */
+static inline uint8_t MiniRom_A26Flags(const MiniA26Scan_t *pScan, uint32_t Size, const char *pPath)
+{
+    int Scheme = -1;
+    bool Sc = false;
+    (void)MiniRom_A26Tag(pPath, &Scheme, &Sc);
+    const bool Tagged = Scheme >= 0;
+    if (!Tagged) {
+        if (Size == 10240 || Size == 10495) Scheme = kMiniBankP2;
+        else if (Size == 8192) {
+            const unsigned D0 = pScan->JsrD[0], F0 = pScan->JsrF[0], D1 = pScan->JsrD[1], F1 = pScan->JsrF[1];
+            const int Page0 = D0 > F0 ? 'D' : F0 > D0 ? 'F' : 0, Page1 = D1 > F1 ? 'D' : F1 > D1 ? 'F' : 0;
+            if (pScan->Sta3F >= 2) Scheme = kMiniBank3F;
+            else if (pScan->E0 >= 3 && pScan->E0 > pScan->F8) Scheme = kMiniBankE0;
+            else if (pScan->Ua >= 2 && pScan->Ua > pScan->F8) Scheme = kMiniBankUA;
+            else if (!pScan->F8 && Page0 && Page1 && Page0 != Page1 &&
+                     (D0 > F0 ? D0 : F0) >= 2 && (D1 > F1 ? D1 : F1) >= 2) Scheme = kMiniBankFE;
+            else Scheme = kMiniBankF8;
+        }
+        else if (Size == 16384) Scheme = pScan->E7 >= 3 && pScan->E7 > pScan->F6 ? kMiniBankE7 : kMiniBankF6;
+        else if (Size == 32768) Scheme = kMiniBankF4;
+        else if (Size == 12288) Scheme = kMiniBankFA;
+        else if (Size == 2048) Scheme = kMiniBank2K;
+        else if (Size == 65536 && pScan->F0 >= 2) Scheme = kMiniBankF0;
+        else Scheme = kMiniBank00; /* the core chooses by size */
+        if ((Scheme == kMiniBankF8 && Size == 8192) || (Scheme == kMiniBankF6 && Size == 16384) ||
+            (Scheme == kMiniBankF4 && Size == 32768)) {
+            const uint16_t All = (uint16_t)((1u << (Size >> 12)) - 1);
+            if ((pScan->BankSame & All) == All) Sc = true;
+        }
+    }
+    return (uint8_t)((Scheme & 0x0f) | (Sc ? kMiniA26FlagSc : 0) | (NesRom_PalRegion(pPath) ? kMiniA26FlagPal : 0));
+}
+
+/* ------------------------------------------------------------ options file */
+
+static inline int MiniRom_Hex(char c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+static inline bool MiniRom_Rgb(const char *p, size_t n, uint32_t *pRgb)
+{
+    if (n && *p == '#') { ++p; --n; }
+    if (n != 6) return false;
+    uint32_t v = 0;
+    for (size_t i = 0; i < 6; ++i) { const int h = MiniRom_Hex(p[i]); if (h < 0) return false; v = v << 4 | (uint32_t)h; }
+    *pRgb = v;
+    return true;
+}
+
+/* One "name=value" line of the options file:
+ *   platform=chip8|schip     defaults for that machine (ipf and quirks)
+ *   ipf=15                   CHIP-8 instructions per frame (1-65535)
+ *   quirks=logic,clip,vblank CHIP-8 quirks (shift loadstore jump logic clip
+ *                            vblank; "none" for none)
+ *   keys=5879 64--           CHIP-8 keys for Up Down Left Right A B Select
+ *                            Start: hex digits, '-' for none (spaces ignored)
+ *   colors=#000000,#FFFFFF   CHIP-8 background, foreground; Supervision
+ *                            shades lightest to darkest (up to four)
+ *   pal=1  bw=1  left=A  right=A   2600 TV type and console switches
+ *   scheme=F8SC              2600 bank scheme (as the name tags)
+ * Unknown names and bad values are ignored. */
+static inline void MiniRom_ApplyLine(MiniRomInfo_t *pInfo, const char *pLine, size_t Length)
+{
+    while (Length && (*pLine == ' ' || *pLine == '\t')) { ++pLine; --Length; }
+    while (Length && (pLine[Length - 1] == ' ' || pLine[Length - 1] == '\t' || pLine[Length - 1] == '\r')) --Length;
+    const char *pEq = memchr(pLine, '=', Length);
+    if (!Length || *pLine == '#' || !pEq) return;
+    size_t KeyLength = (size_t)(pEq - pLine);
+    while (KeyLength && pLine[KeyLength - 1] == ' ') --KeyLength;
+    const char *v = pEq + 1;
+    size_t n = Length - (size_t)(v - pLine);
+    while (n && *v == ' ') { ++v; --n; }
+    char Key[12], Value[64];
+    if (KeyLength == 0 || KeyLength >= sizeof(Key) || n >= sizeof(Value)) return;
+    memcpy(Key, pLine, KeyLength); Key[KeyLength] = 0;
+    memcpy(Value, v, n); Value[n] = 0;
+    if (!strcasecmp(Key, "platform")) {
+        if (!strcasecmp(Value, "schip") || !strcasecmp(Value, "superchip")) MiniRom_SchipDefaults(pInfo);
+        else if (!strcasecmp(Value, "chip8")) { pInfo->Ipf = kMiniC8Ipf; pInfo->Quirks = kMiniC8Quirks; }
+    } else if (!strcasecmp(Key, "ipf")) {
+        char *pEnd = NULL;
+        const unsigned long Ipf = strtoul(Value, &pEnd, 10);
+        if (pEnd != Value && !*pEnd && Ipf >= 1) pInfo->Ipf = (uint16_t)(Ipf > 65535 ? 65535 : Ipf);
+    } else if (!strcasecmp(Key, "quirks")) {
+        static const char *const Names[] = {"shift", "loadstore", "jump", "logic", "clip", "vblank"};
+        uint8_t Quirks = 0;
+        bool Ok = true;
+        for (char *Save = NULL, *t = strtok_r(Value, ", ", &Save); t && Ok; t = strtok_r(NULL, ", ", &Save)) {
+            bool Known = !strcasecmp(t, "none");
+            for (unsigned i = 0; !Known && i < 6; ++i)
+                if (!strcasecmp(t, Names[i])) { Quirks |= (uint8_t)(1u << i); Known = true; }
+            Ok = Known;
+        }
+        if (Ok) pInfo->Quirks = Quirks;
+    } else if (!strcasecmp(Key, "keys")) {
+        uint8_t Keys[8];
+        unsigned Count = 0;
+        bool Ok = true;
+        for (const char *p = Value; *p && Ok; ++p) {
+            if (*p == ' ') continue;
+            const int h = MiniRom_Hex(*p);
+            if (Count >= 8 || (h < 0 && *p != '-')) Ok = false;
+            else Keys[Count++] = h < 0 ? kMiniKeyNone : (uint8_t)h;
+        }
+        if (Ok && Count == 8) memcpy(pInfo->Keys, Keys, 8);
+    } else if (!strcasecmp(Key, "colors") || !strcasecmp(Key, "colours")) {
+        uint16_t Colors[4];
+        unsigned Count = 0;
+        bool Ok = true;
+        for (char *Save = NULL, *t = strtok_r(Value, ", ", &Save); t && Ok; t = strtok_r(NULL, ", ", &Save)) {
+            uint32_t Rgb;
+            Ok = Count < 4 && MiniRom_Rgb(t, strlen(t), &Rgb);
+            if (Ok) Colors[Count++] = MiniRom_Bgr555(Rgb);
+        }
+        if (Ok) memcpy(pInfo->Colors, Colors, Count * sizeof(Colors[0]));
+    } else if (pInfo->System == kMiniSystemA26) {
+        const bool On = !strcmp(Value, "1") || !strcasecmp(Value, "A") || !strcasecmp(Value, "yes");
+        const bool Off = !strcmp(Value, "0") || !strcasecmp(Value, "B") || !strcasecmp(Value, "no");
+        uint8_t Bit = 0, *pByte = &pInfo->Switches;
+        if (!strcasecmp(Key, "left")) Bit = 0x01;
+        else if (!strcasecmp(Key, "right")) Bit = 0x02;
+        else if (!strcasecmp(Key, "bw")) Bit = 0x04;
+        else if (!strcasecmp(Key, "pal")) { Bit = kMiniA26FlagPal; pByte = &pInfo->Flags; }
+        else if (!strcasecmp(Key, "scheme")) {
+            char Tag[sizeof(Value) + 2];
+            snprintf(Tag, sizeof(Tag), "(%s)", Value);
+            int Scheme;
+            bool Sc;
+            if (MiniRom_A26Tag(Tag, &Scheme, &Sc))
+                pInfo->Flags = (uint8_t)((pInfo->Flags & (Scheme >= 0 ? kMiniA26FlagPal : kMiniA26FlagPal | 0x0f)) |
+                                         (Scheme >= 0 ? Scheme & 0x0f : 0) | (Sc ? kMiniA26FlagSc : 0));
+        }
+        if (Bit && On) *pByte |= Bit;
+        if (Bit && Off) *pByte &= (uint8_t)~Bit;
+    }
+}
+
+static inline void MiniRom_ApplyConfig(MiniRomInfo_t *pInfo, const char *pText, size_t Length)
+{
+    while (Length) {
+        const char *pEnd = memchr(pText, '\n', Length);
+        const size_t Line = pEnd ? (size_t)(pEnd - pText) : Length;
+        MiniRom_ApplyLine(pInfo, pText, Line);
+        pText += Line; Length -= Line;
+        if (Length) { ++pText; --Length; }
+    }
+}
+
+/* SUPER-CHIP named in the file name: "(SCHIP)", "(SUPER-CHIP)", "(SUPERCHIP)". */
+static inline bool MiniRom_SchipTag(const char *pPath)
+{
+    const char *pName = pPath ? strrchr(pPath, '/') : NULL;
+    pName = pName ? pName + 1 : pPath;
+    if (!pName) return false;
+    static const char *const Tags[] = {"(SCHIP)", "(SUPER-CHIP)", "(SUPERCHIP)", "[SCHIP]"};
+    for (unsigned i = 0; i < sizeof(Tags) / sizeof(Tags[0]); ++i)
+        for (const char *p = pName; *p; ++p)
+            if (!strncasecmp(p, Tags[i], strlen(Tags[i]))) return true;
+    return false;
+}
+
+/* Inspects a mini core game. Scan: read the 2600 file for its bank scheme
+ * (false when only the size is known, e.g. a cartridge game replayed from
+ * PSRAM, whose info block is already staged). Then the options file
+ * "<path>.cfg" if there is one (pConfigPath NULL: none). */
+static inline esp_err_t MiniRom_Inspect(FILE *pRom, const char *pPath, const char *pConfigPath, bool Scan,
+                                        MiniRomInfo_t *pInfo)
+{
+    const uint8_t System = MiniRom_SystemForPath(pPath);
+    if (!System) return ESP_ERR_NOT_SUPPORTED;
+    if (!pRom || fseek(pRom, 0, SEEK_END)) return ESP_FAIL;
+    const long Size = ftell(pRom);
+    if (Size <= 0 || fseek(pRom, 0, SEEK_SET)) return ESP_ERR_INVALID_SIZE;
+    const uint32_t Limit = System == kMiniSystemA26 ? kMiniA26MaxBytes : System == kMiniSystemSV ? kMiniSvMaxBytes : kMiniC8MaxBytes;
+    MiniRom_Defaults(System, (uint32_t)Size, pInfo);
+    if ((uint32_t)Size > Limit) return ESP_ERR_INVALID_SIZE;
+    if (System == kMiniSystemA26 && Scan) {
+        MiniA26Scan_t A26;
+        MiniRom_A26Begin(&A26);
+        uint8_t Chunk[256];
+        for (long Done = 0; Done < Size;) {
+            const size_t Want = (size_t)(Size - Done) < sizeof(Chunk) ? (size_t)(Size - Done) : sizeof(Chunk);
+            if (fread(Chunk, 1, Want, pRom) != Want) return ESP_FAIL;
+            MiniRom_A26Feed(&A26, Chunk, Want);
+            Done += (long)Want;
+        }
+        pInfo->Flags = MiniRom_A26Flags(&A26, (uint32_t)Size, pPath);
+        if (fseek(pRom, 0, SEEK_SET)) return ESP_FAIL;
+    }
+    if (System == kMiniSystemC8 && MiniRom_SchipTag(pPath)) MiniRom_SchipDefaults(pInfo);
+    FILE *pConfig = pConfigPath ? fopen(pConfigPath, "rb") : NULL;
+    if (pConfig) {
+        char Text[512];
+        const size_t Length = fread(Text, 1, sizeof(Text) - 1, pConfig);
+        fclose(pConfig);
+        Text[Length] = 0;
+        MiniRom_ApplyConfig(pInfo, Text, Length);
+    }
+    return ESP_OK;
+}

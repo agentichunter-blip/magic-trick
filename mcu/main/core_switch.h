@@ -11,6 +11,7 @@ typedef enum {
     kCoreSystem_GG = 2,   /* Game Gear, flash 0x100000 */
     kCoreSystem_Lynx = 3, /* Atari Lynx, flash 0x200000 */
     kCoreSystem_NES = 4,  /* NES, flash 0x300000 */
+    kCoreSystem_Mini = 5, /* mini core: Atari 2600, Supervision, CHIP-8 */
 } CoreSystem_t;
 
 /* Only the explicitly qualified multiboot protocol advertises major 50. */
@@ -18,14 +19,15 @@ void CoreSwitch_ObserveVersion(uint8_t Major, uint8_t Minor);
 bool CoreSwitch_IsSupported(void);
 bool CoreSwitch_IsTarget(bool GameGear);
 bool CoreSwitch_IsCore(CoreSystem_t System);
-/* The Lynx and NES cores carry a stub cartridge engine (no logic to spare):
+/* The Lynx, NES and mini cores carry a stub cartridge engine (no logic to spare):
  * the physical cartridge slot reads as empty and PC mode is tracked in software. */
-static inline bool CoreSwitch_HasCartStub(void) { return CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_NES); }
+static inline bool CoreSwitch_HasCartStub(void) { return CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_NES) || CoreSwitch_IsCore(kCoreSystem_Mini); }
 CoreSystem_t CoreSwitch_Current(void);
-/* The core a game file needs (.gg/.sms/.sg Game Gear; .lnx/.lyx/.o Lynx; .nes NES; else GB). */
+/* The core a game file needs (.gg/.sms/.sg Game Gear; .lnx/.lyx/.o Lynx; .nes NES;
+ * .a26/.sv/.ch8 mini; else GB). */
 CoreSystem_t CoreSwitch_SystemForPath(const char *Path);
 /* A reload boots the running image's static next slot, so the cores form a
- * cycle GB -> GG -> NES -> Lynx -> GB; reaching a core can take three reloads. */
+ * cycle GB -> GG -> NES -> MINI -> Lynx -> GB; reaching a core can take four reloads. */
 CoreSystem_t CoreSwitch_NextCore(CoreSystem_t System);
 /* Caller must have saved active battery data, stopped the core, closed files,
  * released bulk transport and unmounted SD. Success resets the device. */
@@ -35,7 +37,7 @@ esp_err_t CoreSwitch_Request(const char *Path);
 esp_err_t CoreSwitch_RequestVia(const char *Path, CoreSystem_t Target);
 /* After a reload landed on an intermediate core: reload again, at most
  * kCoreSwitchMaxHops reloads per request. */
-enum { kCoreSwitchMaxHops = 3 };
+enum { kCoreSwitchMaxHops = 4 };
 esp_err_t CoreSwitch_Continue(const char *Path, uint8_t Hops);
 esp_err_t CoreSwitch_ContinueTo(const char *Path, uint8_t Hops, CoreSystem_t Target);
 /* Consume before launching, including failure paths, to prevent reboot loops. */

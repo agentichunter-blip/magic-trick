@@ -19,7 +19,7 @@ static const char ViaKey[] = "via";
 
 void CoreSwitch_ObserveVersion(uint8_t Major, uint8_t Minor)
 {
-    atomic_store(&CoreIdentity, Major == 50 && Minor >= 1 && Minor <= 4 ? Minor : 0);
+    atomic_store(&CoreIdentity, Major == 50 && Minor >= 1 && Minor <= 5 ? Minor : 0);
 }
 bool CoreSwitch_IsSupported(void) { return atomic_load(&CoreIdentity) != 0; }
 CoreSystem_t CoreSwitch_Current(void) { return (CoreSystem_t)atomic_load(&CoreIdentity); }
@@ -33,12 +33,16 @@ CoreSystem_t CoreSwitch_SystemForPath(const char *Path)
     if (Extension && (!strcasecmp(Extension, ".lnx") || !strcasecmp(Extension, ".lyx") ||
                       !strcasecmp(Extension, ".o"))) return kCoreSystem_Lynx;
     if (Extension && !strcasecmp(Extension, ".nes")) return kCoreSystem_NES;
+    /* Atari 2600, Supervision and CHIP-8 share the mini core. */
+    if (Extension && (!strcasecmp(Extension, ".a26") || !strcasecmp(Extension, ".sv") ||
+                      !strcasecmp(Extension, ".ch8"))) return kCoreSystem_Mini;
     return kCoreSystem_GB;
 }
 CoreSystem_t CoreSwitch_NextCore(CoreSystem_t System)
 {
     return System == kCoreSystem_GB ? kCoreSystem_GG : System == kCoreSystem_GG ? kCoreSystem_NES :
-        System == kCoreSystem_NES ? kCoreSystem_Lynx : System == kCoreSystem_Lynx ? kCoreSystem_GB : kCoreSystem_None;
+        System == kCoreSystem_NES ? kCoreSystem_Mini : System == kCoreSystem_Mini ? kCoreSystem_Lynx :
+        System == kCoreSystem_Lynx ? kCoreSystem_GB : kCoreSystem_None;
 }
 static esp_err_t ClearPending(void)
 {
@@ -103,7 +107,7 @@ esp_err_t CoreSwitch_TakePendingTarget(char Path[LAST_GAME_PATH_SIZE], uint8_t *
     if (Result == ESP_OK && !LastGame_ValidPath(Path) && !CartStore_IsCartPath(Path)) Result = ESP_ERR_INVALID_ARG;
     if (Result != ESP_OK) Path[0] = 0;
     if (Result == ESP_OK && pTarget)
-        *pTarget = Via >= kCoreSystem_GB && Via <= kCoreSystem_NES ? (CoreSystem_t)Via : CoreSwitch_SystemForPath(Path);
+        *pTarget = Via >= kCoreSystem_GB && Via <= kCoreSystem_Mini ? (CoreSystem_t)Via : CoreSwitch_SystemForPath(Path);
     return Result;
 }
 esp_err_t CoreSwitch_TakePending(char Path[LAST_GAME_PATH_SIZE])
@@ -112,7 +116,8 @@ esp_err_t CoreSwitch_TakePending(char Path[LAST_GAME_PATH_SIZE])
 }
 static const char *Name(CoreSystem_t System)
 {
-    return System == kCoreSystem_GG ? "GG" : System == kCoreSystem_Lynx ? "LYNX" : System == kCoreSystem_NES ? "NES" : "GB_GBC";
+    return System == kCoreSystem_GG ? "GG" : System == kCoreSystem_Lynx ? "LYNX" : System == kCoreSystem_NES ? "NES" :
+        System == kCoreSystem_Mini ? "MINI" : "GB_GBC";
 }
 static esp_err_t Reload(const char *Path, uint8_t Hops, CoreSystem_t Target)
 {

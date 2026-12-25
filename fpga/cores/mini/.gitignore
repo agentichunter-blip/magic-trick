@@ -1,0 +1,6 @@
+impl/
+build.log
+syn/*/impl/
+syn/*/syn.log
+tests/sim/build/
+*.cf

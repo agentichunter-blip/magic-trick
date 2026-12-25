@@ -99,17 +99,21 @@ int main(void) {
  assert(!strcmp(Stored,LYNX) && StoredHops==2);
  CoreSwitch_ObserveVersion(50,3);assert(CoreSwitch_IsCore(kCoreSystem_Lynx));
  assert(CoreSwitch_TakePendingHops(Path,&Hops)==ESP_OK && Hops==2 && StoredHops==-1);
- /* hop budget: a fourth reload is refused (no loops) */
- assert(CoreSwitch_Continue(Path,3)==ESP_ERR_INVALID_STATE);
+ /* hop budget: a fifth reload is refused (no loops) */
+ assert(CoreSwitch_Continue(Path,4)==ESP_ERR_INVALID_STATE);
  CoreSwitch_ObserveVersion(50,3);Sends=0;Expected=GG;ExpectedTarget=0;
  if(!setjmp(ResetPoint)) { (void)CoreSwitch_Request(GG);assert(false); }
- /* Four cores: GB -> GG -> NES -> Lynx -> GB. */
+ /* Five cores: GB -> GG -> NES -> MINI -> Lynx -> GB. */
  assert(CoreSwitch_NextCore(kCoreSystem_Lynx)==kCoreSystem_GB && CoreSwitch_NextCore(kCoreSystem_GG)==kCoreSystem_NES &&
-        CoreSwitch_NextCore(kCoreSystem_NES)==kCoreSystem_Lynx && CoreSwitch_NextCore(kCoreSystem_GB)==kCoreSystem_GG);
+        CoreSwitch_NextCore(kCoreSystem_NES)==kCoreSystem_Mini && CoreSwitch_NextCore(kCoreSystem_Mini)==kCoreSystem_Lynx &&
+        CoreSwitch_NextCore(kCoreSystem_GB)==kCoreSystem_GG);
+ assert(CoreSwitch_SystemForPath("/x/Pitfall.A26")==kCoreSystem_Mini && CoreSwitch_SystemForPath("/x/Game.sv")==kCoreSystem_Mini &&
+        CoreSwitch_SystemForPath("/x/Pong.ch8")==kCoreSystem_Mini && CoreSwitch_SystemForPath("/x/Game.bin")==kCoreSystem_GB);
  assert(CoreSwitch_SystemForPath("/x/Game.NES")==kCoreSystem_NES && CoreSwitch_SystemForPath("/x/Game.sms")==kCoreSystem_GG);
  assert(CoreSwitch_SystemForPath("/x/Game.SG")==kCoreSystem_GG);
  CoreSwitch_ObserveVersion(50,4);assert(CoreSwitch_IsCore(kCoreSystem_NES));
- CoreSwitch_ObserveVersion(50,5);assert(!CoreSwitch_IsSupported());
+ CoreSwitch_ObserveVersion(50,5);assert(CoreSwitch_IsCore(kCoreSystem_Mini));
+ CoreSwitch_ObserveVersion(50,6);assert(!CoreSwitch_IsSupported());
  Stored[0]=0;StoredHops=-1;
  puts("PASS: durable handoff, reset consumption, no retry loops, NVS and UART failures");
 }

@@ -55,6 +55,8 @@ add_file -type sdc "src/board/evt1_x2/gg_board.sdc"
 add_file -type verilog "core_reload.sv"
 set_option -multiboot_address_width 24
 set_option -multiboot_mode single
-# Four cores (GB -> GG -> NES -> Lynx -> GB): Game Gear boots the NES slot next.
-set_option -multiboot_spi_flash_address 0x300000
+# Five cores (GB -> GG -> NES -> mini -> Lynx -> GB): Game Gear boots the NES slot next.
+set_option -multiboot_spi_flash_address 0x190000
+# compressed: every image but Lynx must fit a 0xC0000 slot (0xD0000 for GB)
+set_option -bit_compress 1
 run all

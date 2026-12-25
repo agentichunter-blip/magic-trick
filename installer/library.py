@@ -17,9 +17,13 @@ import urllib.request, zipfile, zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import chip8_archive
+
 GAMES, ART, VIDEO, CHEATS = 'CHROMAGIC/BACKUPS', 'CHROMAGIC/ART', 'CHROMAGIC/VIDEO', 'CHROMAGIC/CHEATS'
-EXTENSIONS = {'.gb': 'GB', '.gbc': 'GBC', '.gg': 'GG', '.sms': 'SMS', '.sg': 'SG', '.nes': 'NES', '.lnx': 'LYNX', '.lyx': 'LYNX'}
-SYSTEM_NAMES = {'GB': 'Game Boy', 'GBC': 'Game Boy Color', 'GG': 'Game Gear', 'SMS': 'Master System', 'SG': 'SG-1000', 'NES': 'NES', 'LYNX': 'Lynx'}
+EXTENSIONS = {'.gb': 'GB', '.gbc': 'GBC', '.gg': 'GG', '.sms': 'SMS', '.sg': 'SG', '.nes': 'NES', '.lnx': 'LYNX', '.lyx': 'LYNX',
+              '.a26': 'A26', '.sv': 'SV', '.ch8': 'CH8'}
+SYSTEM_NAMES = {'GB': 'Game Boy', 'GBC': 'Game Boy Color', 'GG': 'Game Gear', 'SMS': 'Master System', 'SG': 'SG-1000', 'NES': 'NES', 'LYNX': 'Lynx',
+                'A26': 'Atari 2600', 'SV': 'Supervision', 'CH8': 'CHIP-8'}
 VIDEO_EXTENSIONS = {'.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v'}
 
 # Which pack catalogues to try for each system folder, in order (PACK_FORMAT.md "Shared catalogues").
@@ -33,6 +37,10 @@ PACKS = {
     'SG': [('sega', 'SG-1000')],
     'NES': [('nintendo-consoles', 'NES')],
     'LYNX': [('atari', 'AtariLynx')],
+    # The mini core's systems (Atari 2600, Supervision, CHIP-8): no box art catalogue yet.
+    'A26': [],
+    'SV': [],
+    'CH8': [],
 }
 ART_CREDIT = 'Box art: ScreenScraper, via the MiSTer Artwork Pack by chipster6502.'
 
@@ -680,8 +688,8 @@ def add_games(target, sources, log=print, cheats=True):
     emit('step', key='lib_scan')
     games = collect_games(sources)
     if not games:
-        raise ValueError('No games found there. Pick .gb, .gbc, .gg, .sms, .sg, .nes, .lnx or .lyx files, or zip files with '
-                         'them inside.')
+        raise ValueError('No games found there. Pick .gb, .gbc, .gg, .sms, .sg, .nes, .lnx, .lyx, .a26, .sv or .ch8 files, '
+                         'or zip files with them inside.')
     on_card = {}
     for path, size, system in card_games(target):
         on_card.setdefault(Path(path).name.lower(), size)
@@ -713,6 +721,9 @@ def add_games(target, sources, log=print, cheats=True):
             log('Added %s' % (folder[len(GAMES) + 1:] + '/' + name))
         except FileExistsError:
             skipped += 1
+        else:
+            if system == 'CH8':
+                write_chip8_options(target, '%s/%s' % (folder, name), data, log)
         progress(i + 1, len(todo), 'games')
     import cheat_packs
     cheats = cheat_packs.cheats_for_added(target, new, log) if cheats else 0
@@ -724,6 +735,23 @@ def add_games(target, sources, log=print, cheats=True):
         text += (' 1 was already on the card, so it was skipped.' if skipped == 1 else
                  ' %d were already on the card, so they were skipped.' % skipped)
     return text
+
+
+def write_chip8_options(target, path, data, log=print):
+    """Next to a CHIP-8 Archive program: its speed, quirks and colours ("<game>.ch8.cfg", read by the
+    Chromatic's mini core). Other CHIP-8 files run with the firmware's defaults. An existing file is kept."""
+    text = chip8_archive.options_text(data)
+    if not text:
+        return False
+    try:
+        target.write(path + chip8_archive.CONFIG_SUFFIX, text.encode('utf-8'))
+    except FileExistsError:
+        return False
+    except OSError as exc:   # the game itself is on the card; it just runs with the defaults
+        log('Couldn\'t write the CHIP-8 settings for %s: %s' % (Path(path).name, exc))
+        return False
+    log('CHIP-8 Archive settings for %s' % Path(path).name)
+    return True
 
 
 def remove_games(target, paths, log=print):
@@ -748,6 +776,11 @@ def remove_games(target, paths, log=print):
                 if extra:
                     target.delete(extra)
                     media += 1
+            # A CHIP-8 game's options file goes with it (it describes this very file).
+            if found.lower().endswith('.ch8'):
+                options = target.find(found + chip8_archive.CONFIG_SUFFIX)
+                if options:
+                    target.delete(options)
         progress(i + 1, len(paths), 'games')
     text = 'Removed %s' % plural(removed, 'game')
     text += (' and %s.' % plural(media, 'box art, clip or cheat file', 'box art, clips and cheat files')) if media else '.'
@@ -891,7 +924,7 @@ def get_covers(target, replace=False, log=print, load_index=PackIndex.load, down
     for i, (path, size, system) in enumerate(todo):
         stem = os.path.splitext(Path(path).name)[0]
         found = resolve(stem, indexes[system])
-        if not found:
+        if not found and indexes[system]:
             crcs = None
             try:
                 crcs = target.crc(path)

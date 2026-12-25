@@ -6,6 +6,7 @@
 #include "gg_rom.h"
 #include "lynx_rom.h"
 #include "nes_rom.h"
+#include "mini_rom.h"
 #include "lynx_hle.h"
 #ifdef ESP_PLATFORM
 #include "diag_log.h"
@@ -88,6 +89,10 @@ enum {
     kLynxStateRomAddress = 0x200000,
     /* NES (nes_state_engine.sv): 21 KiB state image staged at 0x3F0000. */
     kNesStateRomAddress = 0x3F0000,
+    /* Mini core (Atari 2600, Supervision, CHIP-8; mini_board_core.sv): the
+     * Lynx core's state engine with 17 KiB images, staged at 0x200000 (above
+     * the largest game, 512 KiB from window offset 0x1000). */
+    kMiniStateRomAddress = 0x200000,
     /* State blocks are 0-64; the panel framebuffer (diagnostics) is 80-124. */
     kLynxScreenBlock = 80,
     kLynxFlagBios = 0x01,
@@ -155,15 +160,26 @@ typedef struct {
     LynxRomInfo_t LynxRom;
     bool Nes;
     NesRomInfo_t NesRom;
+    bool Mini;      /* mini core: .a26, .sv, .ch8 */
+    MiniRomInfo_t MiniRom;
     char Title[17];
 } VirtualCartInfo_t;
 
 /* Core identity byte in the status response (byte 3): 0 GB/GBC, 'G' Game
- * Gear, 'L' Atari Lynx, 'N' NES. */
+ * Gear, 'L' Atari Lynx, 'N' NES, 'M' mini core. */
 static uint8_t CoreTag(const VirtualCartInfo_t *pInfo)
 {
-    return pInfo->GameGear ? 0x47 : pInfo->Lynx ? 0x4c : pInfo->Nes ? 0x4e : 0;
+    return pInfo->GameGear ? 0x47 : pInfo->Lynx ? 0x4c : pInfo->Nes ? 0x4e : pInfo->Mini ? 0x4d : 0;
 }
+/* Cores whose games use the Game Gear / Lynx style engine (start, frame
+ * wait, freeze-and-copy save states). */
+static bool EngineCore(const VirtualCartInfo_t *pInfo)
+{
+    return pInfo->GameGear || pInfo->Lynx || pInfo->Nes || pInfo->Mini;
+}
+
+/* Cores without a USB console (Lynx, mini): state problems go to the diagnostic log. */
+static inline bool NoConsoleCore(void) { return CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_Mini); }
 
 static const char *TAG = "VirtualCart";
 static const char *RomDirectory = "/sdcard/CHROMAGIC/BACKUPS/";
@@ -277,7 +293,7 @@ static esp_err_t BeginNativeOperation(void)
     if (Reason) {
         printf("STATE_REJECT=%s\n", Reason);
 #ifdef ESP_PLATFORM
-        if (CoreSwitch_IsCore(kCoreSystem_Lynx)) DiagLog_Append("state reject %s", Reason);
+        if (NoConsoleCore()) DiagLog_Append("state reject %s", Reason);
 #endif
         return ESP_ERR_INVALID_STATE;
     }
@@ -384,7 +400,8 @@ static esp_err_t ResolvePath(const char *pInput, char Output[kPathSize])
     if (pDot == NULL || (pSlash != NULL && pDot < pSlash) ||
         (strcasecmp(pDot, ".gb") != 0 && strcasecmp(pDot, ".gbc") != 0 && strcasecmp(pDot, ".gg") != 0 &&
          strcasecmp(pDot, ".sms") != 0 && strcasecmp(pDot, ".sg") != 0 && strcasecmp(pDot, ".nes") != 0 &&
-         strcasecmp(pDot, ".lnx") != 0 && strcasecmp(pDot, ".lyx") != 0 && strcasecmp(pDot, ".o") != 0))
+         strcasecmp(pDot, ".lnx") != 0 && strcasecmp(pDot, ".lyx") != 0 && strcasecmp(pDot, ".o") != 0 &&
+         !MiniRom_SystemForPath(Output)))
     {
         return ESP_ERR_NOT_SUPPORTED;
     }
@@ -778,6 +795,40 @@ static esp_err_t UploadNes(FILE *pRom, const VirtualCartInfo_t *pInfo, UploadMod
         if (Mode == kUploadCapture) CartStore_StageBlock(kRomBase + kNesFileAddress + Offset, TransferBuffer);
         ESP_RETURN_ON_ERROR(CartBulk_WritePSRAMBlock(kRomBase + kNesFileAddress + Offset, TransferBuffer),
                             TAG, "NES ROM upload");
+        RomBrowserUI_SetProgress(Offset + Count, Size);
+    }
+    return ESP_OK;
+}
+
+/* Mini core: the 4 KiB info block (mini_rom.h) at the window start, the
+ * game file from window offset 0x1000. Cartridge games staged in another
+ * core (Capture) are replayed like the NES's. */
+static esp_err_t UploadMini(FILE *pRom, const VirtualCartInfo_t *pInfo, UploadMode_t Mode, uint32_t ReplayCrc)
+{
+    const uint32_t Size = pInfo->MiniRom.Size;
+    if (Mode == kUploadReplay) return ReplayStaged(ReplayCrc, Size);
+    for (uint32_t Offset = 0; Offset < kMiniInfoBytes; Offset += sizeof(TransferBuffer))
+    {
+        memset(TransferBuffer, 0, sizeof(TransferBuffer));
+        if (Offset == 0) MiniRom_InfoBlock(&pInfo->MiniRom, TransferBuffer);
+        if (Mode == kUploadCapture) CartStore_StageBlock(kRomBase + Offset, TransferBuffer);
+        ESP_RETURN_ON_ERROR(CartBulk_WritePSRAMBlock(kRomBase + Offset, TransferBuffer), TAG, "mini info");
+    }
+    printf("MINI_ROM system=%s size=%lu flags=0x%02x switches=0x%02x ipf=%u quirks=0x%02x\n",
+           MiniRom_SystemName(pInfo->MiniRom.System), (unsigned long)Size, (unsigned)pInfo->MiniRom.Flags,
+           (unsigned)pInfo->MiniRom.Switches, (unsigned)pInfo->MiniRom.Ipf, (unsigned)pInfo->MiniRom.Quirks);
+    GGRomCrc = 0;
+    if (fseek(pRom, 0, SEEK_SET)) return ESP_FAIL;
+    for (uint32_t Offset = 0; Offset < Size; Offset += sizeof(TransferBuffer))
+    {
+        const size_t Count = Size - Offset < sizeof(TransferBuffer) ? Size - Offset : sizeof(TransferBuffer);
+        memset(TransferBuffer, 0, sizeof(TransferBuffer));
+        if (fread(TransferBuffer, 1, Count, pRom) != Count) return ESP_FAIL;
+        /* The file's CRC identifies the game in its save-state files. */
+        GGRomCrc = StateFile_Crc32(GGRomCrc, TransferBuffer, Count);
+        if (Mode == kUploadCapture) CartStore_StageBlock(kRomBase + kMiniFileAddress + Offset, TransferBuffer);
+        ESP_RETURN_ON_ERROR(CartBulk_WritePSRAMBlock(kRomBase + kMiniFileAddress + Offset, TransferBuffer),
+                            TAG, "mini ROM upload");
         RomBrowserUI_SetProgress(Offset + Count, Size);
     }
     return ESP_OK;
@@ -1873,7 +1924,7 @@ static esp_err_t StartAndWaitForFrame(const VirtualCartInfo_t *pInfo,
                                       uint32_t RtcState,
                                       bool *pRtcSupported)
 {
-    if (pInfo->GameGear || pInfo->Lynx || pInfo->Nes) {
+    if (EngineCore(pInfo)) {
         CartLinkResponse_t response={0};
         ESP_RETURN_ON_ERROR(VirtualCommand(kVirtualCommandStart,pInfo,&response),TAG,"GG start");
         /* "Ready" needs a frame with the display switched on. Some games keep
@@ -2037,6 +2088,7 @@ static esp_err_t RunLoad(const char *pPath)
     Info.GameGear=extension && (!strcasecmp(extension,".gg") || Info.Sms);
     Info.Lynx=CoreSwitch_SystemForPath(pPath)==kCoreSystem_Lynx;
     Info.Nes=CoreSwitch_SystemForPath(pPath)==kCoreSystem_NES;
+    Info.Mini=CoreSwitch_SystemForPath(pPath)==kCoreSystem_Mini;
 
     if (!ViaGB) pRom = fopen(pPath, "rb");
     if (!ViaGB && pRom == NULL)
@@ -2071,6 +2123,19 @@ static esp_err_t RunLoad(const char *pPath)
         Info.RomSize=Info.NesRom.PrgBytes+Info.NesRom.ChrBytes;
         Info.MappedRomSize=Info.RomSize;
         snprintf(Info.Title,sizeof(Info.Title),"NES");
+    } else if (Info.Mini) {
+        /* Options file "<game>.cfg" next to an SD card game (CHIP-8 speed,
+         * quirks, keys, colours; 2600 switches). A cartridge game replayed in
+         * this core already has its info block staged. */
+        char Config[kPathSize+4];
+        const bool Sd=!FromCart && snprintf(Config,sizeof(Config),"%s.cfg",pPath)<(int)sizeof(Config);
+        Result=MiniRom_Inspect(pRom,pPath,Sd ? Config : NULL,!Replay,&Info.MiniRom);
+        if (Result==ESP_ERR_INVALID_SIZE)
+            (void)snprintf(LoadFailDetail,sizeof(LoadFailDetail),"%s FILE IS\nEMPTY OR TOO BIG",
+                           MiniRom_SystemName(MiniRom_SystemForPath(pPath)));
+        Info.RomSize=Info.MiniRom.Size;
+        Info.MappedRomSize=Info.RomSize;
+        snprintf(Info.Title,sizeof(Info.Title),"%s",MiniRom_SystemName(Info.MiniRom.System));
     } else if (Info.GameGear) {
         if (Replay) { Info.RomSize=ReplaySize; Result=ESP_OK; }
         else Result=GGRom_InspectSystem(pRom,&Info.RomSize,Info.Sms);
@@ -2116,7 +2181,7 @@ static esp_err_t RunLoad(const char *pPath)
         VirtualDisturbed = true;
         SetActive(false);
         ClearActiveSave();
-        if (FromCart && !ViaGB && (Info.Lynx || Info.GameGear || Info.Nes))
+        if (FromCart && !ViaGB && EngineCore(&Info))
         {
             /* The target core cannot read the cartridge: stage the game in
              * PSRAM from here; it survives the FPGA reload. */
@@ -2128,6 +2193,7 @@ static esp_err_t RunLoad(const char *pPath)
             if (Result == ESP_OK)
                 Result = Info.Lynx ? UploadLynx(pRom, &Info, pPath, kUploadCapture, 0)
                        : Info.Nes ? UploadNes(pRom, &Info, kUploadCapture, 0)
+                       : Info.Mini ? UploadMini(pRom, &Info, kUploadCapture, 0)
                                   : UploadGGOnce(pRom, &Info, kUploadCapture, 0);
             if (Result == ESP_OK) Result = CartStore_StageCommit(GGRomCrc);
             if (Result != ESP_OK) goto Cleanup;
@@ -2152,12 +2218,14 @@ static esp_err_t RunLoad(const char *pPath)
         Result = UploadLynx(pRom, &Info, pPath, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
     else if (Info.Nes)
         Result = UploadNes(pRom, &Info, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
+    else if (Info.Mini)
+        Result = UploadMini(pRom, &Info, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
     else if (Info.GameGear && FromCart)
         Result = UploadGGOnce(pRom, &Info, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
     else
         Result = UploadRomPatched(pRom, &Info, &Cheats);
     if (Replay) CartStore_ReplayDone();
-    if (Info.GameGear || Info.Lynx || Info.Nes) Info.GlobalChecksum = (uint16_t)(GGRomCrc ^ (GGRomCrc >> 16));
+    if (EngineCore(&Info)) Info.GlobalChecksum = (uint16_t)(GGRomCrc ^ (GGRomCrc >> 16));
     if (Result != ESP_OK) goto Cleanup;
     if (fclose(pRom) != 0)
     {
@@ -2172,7 +2240,7 @@ static esp_err_t RunLoad(const char *pPath)
         if (CoreSwitch_IsCore(Info.Nes ? kCoreSystem_NES : kCoreSystem_GG)) Result=GGCheats_Install(&Cheats);
         else if(Cheats.Count) Result=ESP_ERR_NOT_SUPPORTED;
         if(Result!=ESP_OK) goto Cleanup;
-    } else if (!Info.Lynx) {
+    } else if (!Info.Lynx && !Info.Mini) {
         /* GameShark / Action Replay codes go to the Game Boy core's engine, replaced on every launch.
          * A Game Boy core without the engine (an older install) still runs games that use none. */
         const esp_err_t Codes = CoreSwitch_IsCore(kCoreSystem_GB) ? GBCheats_Install(&Cheats) : ESP_ERR_NOT_SUPPORTED;
@@ -2270,6 +2338,8 @@ Cleanup:
         printf("VIRTUAL_CART=PASS title=\"%s\"\n", Info.Title);
 #ifdef ESP_PLATFORM
         if (Info.Lynx) { DiagLog_Append("lynx load PASS %s", Info.Title); LynxDiagMaybeStart(); }
+        /* No USB console in the mini core either. */
+        if (Info.Mini) DiagLog_Append("mini load PASS %s %s", Info.Title, pPath);
         /* Cartridge games often land on a core whose console can't be watched (a
          * core switch, or no USB on Lynx): note the outcome for diaglog. */
         if (CartStore_IsCartPath(pPath)) DiagLog_Append("cart load PASS %s %s", Info.Title, Replay ? "replay" : "direct");
@@ -2304,6 +2374,7 @@ Cleanup:
         printf("VIRTUAL_CART=FAIL error=%s\n", esp_err_to_name(Result));
 #ifdef ESP_PLATFORM
         if (Info.Lynx || CoreSwitch_IsCore(kCoreSystem_Lynx)) DiagLog_Append("lynx load FAIL %s %s", esp_err_to_name(Result), pPath);
+        else if (Info.Mini || CoreSwitch_IsCore(kCoreSystem_Mini)) DiagLog_Append("mini load FAIL %s %s", esp_err_to_name(Result), pPath);
         else if (CartStore_IsCartPath(pPath)) DiagLog_Append("cart load FAIL %s %s", esp_err_to_name(Result), pPath);
 #endif
         if (LoadFailDetail[0] != '\0') RomBrowserUI_SetErrorText(LoadFailDetail);
@@ -2517,8 +2588,8 @@ static void PrintNativeDebug(const char *phase)
 /* Games whose mapper the native state engine captures and restores. */
 static bool NativeMapperSupported(const VirtualCartInfo_t *pInfo)
 {
-    /* Game Gear, Lynx: the core's status reports whether its engine is present. */
-    if (pInfo->GameGear || pInfo->Lynx || pInfo->Nes) return pInfo->RomSize != 0;
+    /* Game Gear, Lynx, NES, mini: the core's status reports whether its engine is present. */
+    if (EngineCore(pInfo)) return pInfo->RomSize != 0;
     switch (pInfo->Mapper.Kind)
     {
     case kCartMapper_Mbc1:
@@ -2540,11 +2611,13 @@ static void ActiveStateGame(StateFileGame_t *pGame)
     pGame->RamSize = ActiveInfo.RamSize;
     pGame->GlobalChecksum = ActiveInfo.GlobalChecksum;
     pGame->CartType = ActiveInfo.Mapper.Type;
-    if (ActiveInfo.GameGear || ActiveInfo.Lynx || ActiveInfo.Nes)
+    if (EngineCore(&ActiveInfo))
     {
         pGame->RamSize = 0;
-        pGame->CartType = 0;
-        pGame->Engine = ActiveInfo.Lynx ? kStateEngine_Lynx : ActiveInfo.Nes ? kStateEngine_NES : kStateEngine_GameGear;
+        /* Mini core: the system (1-3) is part of the game's identity. */
+        pGame->CartType = ActiveInfo.Mini ? ActiveInfo.MiniRom.System : 0;
+        pGame->Engine = ActiveInfo.Lynx ? kStateEngine_Lynx : ActiveInfo.Nes ? kStateEngine_NES :
+            ActiveInfo.Mini ? kStateEngine_Mini : kStateEngine_GameGear;
     }
 }
 
@@ -2677,7 +2750,8 @@ static esp_err_t ImportStateFromSd(unsigned Slot)
         Crc = StateFile_Crc32(Crc, TransferBuffer, Count);
         const uint32_t Base = Game.Engine == kStateEngine_GameGear ? kRomBase + kGGStateRomAddress :
             Game.Engine == kStateEngine_Lynx ? kRomBase + kLynxStateRomAddress :
-            Game.Engine == kStateEngine_NES ? kRomBase + kNesStateRomAddress : kStateSlotBase;
+            Game.Engine == kStateEngine_NES ? kRomBase + kNesStateRomAddress :
+            Game.Engine == kStateEngine_Mini ? kRomBase + kMiniStateRomAddress : kStateSlotBase;
         Result = CartBulk_WritePSRAMBlock(Base + Offset, TransferBuffer);
     }
     if (Result == ESP_OK && fgetc(pFile) != EOF) Result = ESP_ERR_INVALID_SIZE;
@@ -2689,7 +2763,8 @@ static esp_err_t ImportStateFromSd(unsigned Slot)
     }
     if (Result != ESP_OK) return Result;
     /* Game Gear: staged and verified; the caller asks the FPGA to load it. */
-    if (Game.Engine == kStateEngine_GameGear || Game.Engine == kStateEngine_Lynx || Game.Engine == kStateEngine_NES) return ESP_OK;
+    if (Game.Engine == kStateEngine_GameGear || Game.Engine == kStateEngine_Lynx || Game.Engine == kStateEngine_NES ||
+        Game.Engine == kStateEngine_Mini) return ESP_OK;
 
     CartLinkResponse_t Response = {0};
     ESP_RETURN_ON_ERROR(VirtualCommand(kVirtualCommandStateImport, NULL, &Response),
@@ -2835,7 +2910,7 @@ static esp_err_t GGStateCapture(bool load, unsigned slot)
     {
         printf("STATE_REJECT=snapshot_status value=%08lx\n", (unsigned long)status);
 #ifdef ESP_PLATFORM
-        if (CoreSwitch_IsCore(kCoreSystem_Lynx)) DiagLog_Append("state reject snapshot_status %08lx", (unsigned long)status);
+        if (NoConsoleCore()) DiagLog_Append("state reject snapshot_status %08lx", (unsigned long)status);
 #endif
         result = ESP_ERR_INVALID_STATE;
         goto cleanup;
@@ -2887,10 +2962,11 @@ static esp_err_t GGStateCapture(bool load, unsigned slot)
     if (result != ESP_OK) { printf("STATE_REJECT=gg_load status=%08lx\n", (unsigned long)status); goto cleanup; }
     StateUncertain = false;
     if (battery) ActiveSavePending = true;
-    /* Lynx and NES states are staged above the largest cartridge: no mirror to restore. */
+    /* Lynx, NES and mini states are staged above the largest cartridge: no mirror to restore. */
     if (ActiveInfo.GameGear && RestoreGGRomMirror() != ESP_OK) printf("STATE_GG_MIRROR=FAIL\n");
     printf("STATE_FILE_LOAD=PASS path=%s bytes=%u\n", ActiveStatePath[slot - 1],
-           (unsigned)(ActiveInfo.Lynx ? kStateFileLynxPayload : ActiveInfo.Nes ? kStateFileNesPayload : kStateFileGameGearPayload));
+           (unsigned)(ActiveInfo.Lynx ? kStateFileLynxPayload : ActiveInfo.Nes ? kStateFileNesPayload :
+                      ActiveInfo.Mini ? kStateFileMiniPayload : kStateFileGameGearPayload));
 cleanup:
     if (frozen && (!submitted || !StateUncertain))
     {
@@ -2920,14 +2996,14 @@ esp_err_t VirtualCart_StateCaptureSlot(bool load,unsigned slot,uint32_t Session)
     const uint8_t bit=1u<<(slot-1);
     const esp_err_t acquire = BeginNativeOperation();
 #ifdef ESP_PLATFORM
-    if (acquire != ESP_OK && CoreSwitch_IsCore(kCoreSystem_Lynx)) DiagLog_Append("state begin %s", esp_err_to_name(acquire));
+    if (acquire != ESP_OK && NoConsoleCore()) DiagLog_Append("state begin %s", esp_err_to_name(acquire));
 #endif
     if (acquire != ESP_OK) return acquire;
     if(Session && Session!=NativeSession) {
         (void)SetRunning(false);
         return ESP_ERR_INVALID_STATE;
     }
-    if(Active && (ActiveInfo.GameGear || ActiveInfo.Lynx || ActiveInfo.Nes)) {
+    if(Active && EngineCore(&ActiveInfo)) {
         LastStateSdFailed=false; // no FPGA copy: a save is on the SD card or fails
         return GGStateCapture(load,slot);
     }
@@ -2946,7 +3022,7 @@ esp_err_t VirtualCart_StateCaptureSlot(bool load,unsigned slot,uint32_t Session)
     if((status&13)!=8 || (from_sd && !(StateOnSdMask&bit))) {
         printf("STATE_REJECT=snapshot_status value=%08lx\n", (unsigned long)status);
 #ifdef ESP_PLATFORM
-        if (CoreSwitch_IsCore(kCoreSystem_Lynx)) DiagLog_Append("state reject snapshot_status %08lx", (unsigned long)status);
+        if (NoConsoleCore()) DiagLog_Append("state reject snapshot_status %08lx", (unsigned long)status);
 #endif
         result=ESP_ERR_INVALID_STATE;goto cleanup;
     }

@@ -25,7 +25,8 @@ bool LastGame_ValidPath(const char *Path)
     }
     const char *Extension = strrchr(Path, '.');
     return Extension && (!strcasecmp(Extension, ".gb") || !strcasecmp(Extension, ".gbc") || !strcasecmp(Extension, ".gg") || !strcasecmp(Extension, ".sms") || !strcasecmp(Extension, ".sg") || !strcasecmp(Extension, ".nes") ||
-                         !strcasecmp(Extension, ".lnx") || !strcasecmp(Extension, ".lyx") || !strcasecmp(Extension, ".o"));
+                         !strcasecmp(Extension, ".lnx") || !strcasecmp(Extension, ".lyx") || !strcasecmp(Extension, ".o") ||
+                         !strcasecmp(Extension, ".a26") || !strcasecmp(Extension, ".sv") || !strcasecmp(Extension, ".ch8"));
 }
 
 esp_err_t LastGame_Read(char Path[LAST_GAME_PATH_SIZE])

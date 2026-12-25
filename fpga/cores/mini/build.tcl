@@ -1,0 +1,49 @@
+source sources.tcl
+set_device GW5A-EV25UG256CC1/I0 -device_version A 
+set_option -synthesis_tool gowinsynthesis
+set_option -top_module top
+set_option -verilog_std sysv2017
+set_option -vhdl_std vhd2008
+# No read/write collision bypass logic (as the Lynx core): the systems' RAMs
+# come from their own netlists, and every block of logic counts.
+set_option -rw_check_on_ram 0
+set_option -use_sspi_as_gpio 1
+set_option -power_on_reset_monitor 1
+set_option -use_i2c_as_gpio 1
+set_option -use_cpu_as_gpio 1
+set_option -multi_boot 1
+set_option -bit_format bin
+set_option -bg_programming userlogic
+set_option -output_base_name magic_trick_mini
+# Compressed bitstream: the five-core flash layout gives each slot 768 KiB.
+set_option -bit_compress 1
+set_option -include_path {generated}
+set_option -use_mspi_as_gpio 1
+add_file -type cst      "src/board/evt1_x2/evt1_x2.cst"
+#add_file -type gao      "src/psram.rao"
+
+#add_file -type verilog "src/rtl/USB/USBUVC/usbuvc_top.v"
+#add_file -type verilog "src/rtl/USB/USBUVC/Gowin_PLL_UVC/Gowin_PLL_UVC.v"
+#add_file -type verilog "src/rtl/USB/USBUVC/usb_video/usb_defs.v"
+#add_file -type verilog "src/rtl/USB/USBUVC/usb_video/usb_descriptor_video.v"
+#add_file -type verilog "src/rtl/USB/USBUVC/usb_video/uvc_defs.v"
+#add_file -type verilog "src/rtl/USB/USBUVC/usb_device_controller/usb_device_controller.v"
+#add_file -type verilog "src/rtl/USB/USBUVC/usb2_0_softphy/usb2_0_softphy_top.v"
+#add_file -type verilog "src/rtl/USB/USBUVC/usb2_0_softphy/usb2_0_softphy_name.v"
+#add_file -type verilog "src/rtl/USB/USBUVC/usb2_0_softphy/usb2_0_softphy_encryption.v"
+#add_file -type verilog "src/rtl/USB/USBUVC/usb2_0_softphy/static_macro_define.v"
+
+
+add_file -type verilog "../../esp32t/src/gowin_pll_preevt/gowin_pll.v"
+add_file -type verilog "src/top.v"
+# Placement algorithm 4, as the Lynx core (routing congested there).
+set_option -place_option 4
+set_option -route_option 0
+add_file -type sdc "src/board/evt1_x2/mini_board.sdc"
+add_file -type verilog "core_reload.sv"
+set_option -multiboot_address_width 24
+set_option -multiboot_mode single
+# Core ring GB -> GG -> NES -> mini -> Lynx -> GB: the mini core (slot 0x250000)
+# boots the Lynx core next (slot 0x310000).
+set_option -multiboot_spi_flash_address 0x310000
+run all

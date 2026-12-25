@@ -50,7 +50,7 @@ OSD_Result_t PCBackupMode_Draw(void *pArg)
         lv_obj_set_align(Context.pState, LV_ALIGN_TOP_LEFT);
     }
 
-    /* Cores where USB TRANSFERS can't run (Lynx has no USB; NES can't show a picture once its game is stopped). */
+    /* Cores where USB TRANSFERS can't run (Lynx and the mini core have no USB; NES can't show a picture once its game is stopped). */
     const char *NoUsb = Unavailable != NULL ? Unavailable() : NULL;
 #ifdef CONFIG_CHROMAGIC_WIFI_FILES
     if(WifiFilesUI_IsBusy() || NoUsb)

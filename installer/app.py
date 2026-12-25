@@ -25,9 +25,11 @@ STEPS = {
     'backup': ('BACK UP', 'Saving a full copy of your MCU, so you can always go back. This is the longest step.', 6),
     'precopy': ('SAFETY COPY', 'Saving a copy of what is on the MCU right now, just in case.', 6),
     'mcu': ('MCU APP', 'Writing the Magic Trick app to the MCU.', 1.5),
-    'fpga_chromagic': ('FPGA PREP', 'Putting the ChroMagic core in place so the FPGA can be written safely.', 2.5),
+    'fpga_prep': ('FPGA PREP', 'Putting a temporary core in place so the FPGA can be written safely.', 2),
+    'fpga_chromagic': ('CHROMAGIC CORE', 'Writing the ChroMagic FPGA core.', 2.5),
     'fpga_gg': ('GAME GEAR CORE', 'Writing the Game Gear core to the FPGA.', 2.5),
-    'fpga_nes': ('NES CORE', 'Writing the NES core to the FPGA.', 2.5),
+    'fpga_nes': ('NES CORE', 'Writing the NES core to the FPGA.', 2),
+    'fpga_mini': ('2600 / SUPERVISION / CHIP-8', 'Writing the Atari 2600, Supervision and CHIP-8 core to the FPGA.', 2),
     'fpga_lynx': ('ATARI LYNX CORE', 'Writing the Atari Lynx core to the FPGA.', 2.5),
     'fpga_gb': ('GAME BOY CORE', 'Writing the Game Boy and Game Boy Color core to the FPGA.', 2.5),
     'table': ('SWITCH OVER', 'Switching the MCU over to the new firmware.', 0.3),
@@ -43,7 +45,7 @@ STEPS = {
     'lib_remove': ('REMOVING GAMES', 'Deleting the games you picked, with their box art and clips.', 1),
 }
 PLANS = {
-    'install': ['check', 'backup', 'mcu', 'fpga_gg', 'fpga_nes', 'fpga_lynx', 'fpga_gb', 'table', 'confirm'],
+    'install': ['check', 'backup', 'mcu', 'fpga_gg', 'fpga_nes', 'fpga_mini', 'fpga_lynx', 'fpga_gb', 'table', 'confirm'],
     'uninstall': ['check', 'backup', 'fpga_chromagic', 'table', 'confirm'],
     'restore': ['check', 'precopy', 'fpga_chromagic', 'mcu_restore', 'confirm'],
     'games': ['lib_scan', 'lib_copy'],
@@ -367,7 +369,8 @@ class App:
     # ---------- home ----------
     def show_home(self):
         self.clear(); self.mode = 'home'
-        self.label(self.screen, 'Game Boy, Game Boy Color, Game Gear, Master System, SG-1000, NES and Atari Lynx on one Chromatic. What would you like to do?',
+        self.label(self.screen, 'Game Boy, Game Boy Color, Game Gear, Master System, SG-1000, NES, Atari Lynx, Atari 2600, Supervision and CHIP-8 '
+                   'on one Chromatic. What would you like to do?',
                    self.f_body_big, INK, wrap=840).pack(anchor='w', pady=(4, 8))
         note = tk.Frame(self.screen, bg=BG); note.pack(fill='x')
         self.label(note, '! BETA: installed at your own risk. Magic Trick isn\'t made or supported by ModRetro and may '
@@ -412,7 +415,8 @@ class App:
             words = tk.Frame(tile, bg=PANEL); words.pack(side='left', fill='x', expand=True, padx=16, pady=7)
             self.label(words, 'CARTRIDGE', self.f_pixel, AMBER).pack(anchor='w')
             self.label(words, 'Back up a rewritable Game Boy cart (ModRetro carts, most flash carts) and put Game '
-                       'Gear, Master System, SG-1000, NES, Lynx and Game Boy games on it, with box art. No SD card needed to play them.', self.f_body, MUTED,
+                       'Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Supervision, CHIP-8 and Game Boy games on it, with box '
+                       'art. No SD card needed to play them.', self.f_body, MUTED,
                        wrap=600).pack(anchor='w', pady=(3, 0))
             PixelButton(tile, 'OPEN ▶', self.show_cartridge, self.f_pixel, 'secondary').pack(side='right', padx=16)
         self.refresh_device()
@@ -445,7 +449,7 @@ class App:
         self.draw_routes()
         self.label(self.screen, '2. WHAT TO DO', self.f_pixel, ACCENT).pack(anchor='w', pady=(12, 4))
         for key, title, text, buttons in [
-                ('games', 'ADD GAMES', 'Pick game files (.gb .gbc .gg .sms .sg .nes .lnx) or a folder of them. Zip files are '
+                ('games', 'ADD GAMES', 'Pick game files (.gb .gbc .gg .sms .sg .nes .lnx .a26 .sv .ch8) or a folder of them. Zip files are '
                  'fine. No need to sort them: each game is put in its system\'s folder for you.',
                  [('FILES ▶', 'files'), ('FOLDER ▶', 'folder')]),
                 ('covers', 'GET BOX ART', 'Press START. It finds box art for every game on the card that has '
@@ -515,7 +519,7 @@ class App:
         sources = []
         if operation not in ('covers', 'cheats', 'remove'):
             if operation == 'games':
-                kinds = [('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.zip'), ('All files', '*')]
+                kinds = [('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.sv *.ch8 *.zip'), ('All files', '*')]
             else:
                 kinds = [('Video clips', ' '.join('*' + e for e in sorted(library.VIDEO_EXTENSIONS))), ('All files', '*')]
             what = 'games' if operation == 'games' else 'gameplay clips'   # used in the picker titles
@@ -928,8 +932,6 @@ class App:
             child.destroy()
         for key in self.plan:
             name = STEPS[key][0]
-            if key == 'fpga_chromagic' and self.operation != 'install':
-                name = 'CHROMAGIC CORE'
             if key == 'table' and self.operation == 'uninstall':
                 name = 'SWITCH BACK'
             if key in self.done_steps:
@@ -998,8 +1000,6 @@ class App:
         key = self.current
         if key in STEPS:
             name, text, _ = STEPS[key]
-            if key == 'fpga_chromagic' and self.operation != 'install':
-                name, text = 'CHROMAGIC CORE', 'Writing the ChroMagic FPGA core.'
             if key == 'table' and self.operation == 'uninstall':
                 name, text = 'SWITCH BACK', 'Switching the MCU back to the firmware you had before.'
             self.now_title.configure(text=name + ' ' + SPINNER[self.tick % 4])
@@ -1062,7 +1062,8 @@ class App:
                     'secondary').pack(side='right', padx=(0, 8))
         if state:
             return self.cart_editor(state)
-        self.label(self.screen, 'Put Game Gear, Master System, SG-1000, NES, Lynx and Game Boy games on a rewritable Game Boy cart: a ModRetro cart or '
+        self.label(self.screen, 'Put Game Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Supervision, CHIP-8 and Game Boy games on a '
+                   'rewritable Game Boy cart: a ModRetro cart or '
                    'most flash carts. A Chromatic with Magic '
                    'Trick lists them under Games > Cartridge and plays them, even without an SD card. First the '
                    'whole cart is copied to this computer as a backup, unless you choose SKIP BACKUP.', self.f_body_big, INK,
@@ -1675,7 +1676,7 @@ class App:
 
     def cart_add_games(self):
         paths = list(ask_open_filenames(title='Choose games for the cart', filetypes=[
-            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.zip'), ('All files', '*')]))
+            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.sv *.ch8 *.zip'), ('All files', '*')]))
         if not paths:
             return
         have = {g.name.lower() for g in self.cart['games']}
@@ -1717,7 +1718,7 @@ class App:
             messagebox.showinfo('Replace ROM', 'Select one game on the cart first.')
             return
         path = ask_open_filename(title='Choose the replacement ROM', filetypes=[
-            ('Games', '*.gb *.gbc *.gg *.lnx *.lyx'), ('All files', '*')])
+            ('Games', '*.gb *.gbc *.gg *.lnx *.lyx *.a26 *.sv *.ch8'), ('All files', '*')])
         if not path:
             return
         path = Path(path)
@@ -2467,7 +2468,8 @@ def run_esptool(args):
 def demo_work(speed=1.0, fail=False):
     """A pretend install for screenshots and UI checks: no device is touched."""
     pause = lambda s: time.sleep(s * speed)
-    core.emit('plan', steps=['check', 'backup', 'mcu', 'fpga_chromagic', 'fpga_gg', 'fpga_nes', 'fpga_lynx', 'fpga_gb', 'confirm'])
+    core.emit('plan', steps=['check', 'backup', 'mcu', 'fpga_prep', 'fpga_gg', 'fpga_nes', 'fpga_mini', 'fpga_lynx', 'fpga_gb',
+                             'confirm'])
     core.emit('step', key='check'); print('Device versions: {"mcu": "v1.0.0-beta", "fpga": "50.1"}'); pause(2)
     core.emit('step', key='backup')
     for pct in range(0, 101, 4):
@@ -2477,10 +2479,10 @@ def demo_work(speed=1.0, fail=False):
     core.emit('step', key='mcu')
     for pct in range(0, 101, 5):
         print(f'Writing at 0x{0x260000 + pct * 0x3000:08x}... ({pct} %)'); pause(0.2)
-    for key in ('fpga_chromagic', 'fpga_gg', 'fpga_nes', 'fpga_lynx', 'fpga_gb'):
+    for key in ('fpga_prep', 'fpga_gg', 'fpga_nes', 'fpga_mini', 'fpga_lynx', 'fpga_gb'):
         core.emit('step', key=key)
         print('FPGA write at 0x000000, attempt 1 of 12…'); pause(3)
-        if key == 'fpga_chromagic':
+        if key == 'fpga_prep':
             print('Verification failed at 196609'); print('FPGA write at 0x000000, attempt 2 of 12…'); pause(3)
         if fail and key == 'fpga_gg':
             raise ValueError('The FPGA write did not finish. (demo)')

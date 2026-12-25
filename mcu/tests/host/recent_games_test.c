@@ -64,6 +64,13 @@ int main(void) {
     assert(RecentGames_System("/sdcard/CHROMAGIC/BACKUPS/SG/Zaxxon.sg")==kRecentSG);
     assert(RecentGames_System("/sdcard/CHROMAGIC/BACKUPS/SG/Zaxxon.sms")==kRecentNone);
     assert(RecentGames_System("/sdcard/CHROMAGIC/BACKUPS/SMS/Zaxxon.sg")==kRecentNone);
+    /* The mini core's systems: one folder and extension each. */
+    assert(RecentGames_System("/sdcard/CHROMAGIC/BACKUPS/A26/Pitfall! (USA).a26")==kRecentA26);
+    assert(RecentGames_System("/sdcard/CHROMAGIC/BACKUPS/SV/Crystball.SV")==kRecentSV);
+    assert(RecentGames_System("/sdcard/CHROMAGIC/BACKUPS/CH8/O/octopeg.ch8")==kRecentCH8);
+    assert(RecentGames_System("/sdcard/CHROMAGIC/BACKUPS/A26/Pong.ch8")==kRecentNone);
+    assert(RecentGames_System("/sdcard/CHROMAGIC/BACKUPS/CH8/octopeg.ch8.cfg")==kRecentNone);
+    assert(RecentGames_System("/sdcard/CHROMAGIC/BACKUPS/SV/Game.a26")==kRecentNone);
     assert(RecentGames_Remember("/sdcard/CHROMAGIC/BACKUPS/GG/S/Sonic.gg")==ESP_OK);
     assert(RecentGames_Remember("/sdcard/CHROMAGIC/BACKUPS/GG/C/Columns.gg")==ESP_OK);
     assert(RecentGames_Read(kRecentGG,&Games)==ESP_OK && Games.Count==2);

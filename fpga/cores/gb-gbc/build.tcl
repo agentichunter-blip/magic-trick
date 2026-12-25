@@ -9,10 +9,13 @@ set_option -use_sspi_as_gpio 1
 set_option -power_on_reset_monitor 1
 set_option -use_i2c_as_gpio 1
 set_option -use_cpu_as_gpio 1
-set_option -multi_boot 1
+# MT_PREP=1: the installer's temporary slot-0 image (installer/core.py fpga_prep): the same
+# core without multiboot, so the configuration engine leaves the other slots alone while
+# they are written over JTAG.
+if {[info exists ::env(MT_PREP)]} { set_option -multi_boot 0 } else { set_option -multi_boot 1 }
 set_option -bit_format bin
 set_option -bg_programming userlogic
-set_option -output_base_name magic_trick_gb_gbc
+if {[info exists ::env(MT_PREP)]} { set_option -output_base_name magic_trick_gb_gbc_prep } else { set_option -output_base_name magic_trick_gb_gbc }
 set_option -use_mspi_as_gpio 1
 add_file -type cst      "src/board/evt1_x2/evt1_x2.cst"
 add_file -type sdc      "src/board/evt1_x2/evt1_x2.sdc"
@@ -54,7 +57,12 @@ set_option -enable_dsrm 1
 set_option -map_option 2
 set_option -route_option 0
 add_file -type verilog "core_reload.sv"
+if {![info exists ::env(MT_PREP)]} {
 set_option -multiboot_address_width 24
 set_option -multiboot_mode single
-set_option -multiboot_spi_flash_address 0x100000
+set_option -multiboot_spi_flash_address 0x0D0000
+# compressed: every image but Lynx must fit a 0xC0000 slot (0xD0000 for GB)
+set_option -bit_compress 1
+}
+if {[info exists ::env(MT_PREP)]} { set_option -bit_compress 1 }
 run all

@@ -1,5 +1,5 @@
-"""Magic Trick carts: Game Gear, Master System, SG-1000, NES, Lynx and Game Boy games on a reflashable Game
-Boy cart (ModRetro carts), for the installer's Cartridge tab and mcu/tools/mtcart.py.
+"""Magic Trick carts: Game Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Supervision, CHIP-8 and Game Boy
+games on a reflashable Game Boy cart (ModRetro carts), for the installer's Cartridge tab and mcu/tools/mtcart.py.
 
 A cart either keeps its own Game Boy game (games go in the flash after it) or
 is a dedicated Magic Trick cart (a small Game Boy program showing a title
@@ -32,8 +32,11 @@ DIR1_MAGIC, ENTRY1_MAGIC = b'MAGICTRICKCART01', b'MTE1'
 DIR2_MAGIC, ENTRY2_MAGIC = b'MAGICTRICKCART02', b'MTE2'
 SLOTS1, SLOT1_BASE, SLOT1_SIZE = 10, 64, 96
 DIR2_HEADER, ENTRY2_SIZE = 64, 128
-SYSTEMS = {'.gg': 1, '.sms': 1, '.sg': 1, '.nes': 3, '.lnx': 2, '.lyx': 2, '.o': 2, '.gb': 0, '.gbc': 0}
-SYSTEM_NAMES = {0: 'Game Boy', 1: 'Game Gear', 2: 'Atari Lynx', 3: 'NES'}
+SYSTEMS = {'.gg': 1, '.sms': 1, '.sg': 1, '.nes': 3, '.lnx': 2, '.lyx': 2, '.o': 2, '.gb': 0, '.gbc': 0,
+           '.a26': 4, '.sv': 4, '.ch8': 4}
+# System 4: the mini core (Atari 2600, Supervision and CHIP-8 on one FPGA image; mcu/main/mini_rom.h).
+SYSTEM_NAMES = {0: 'Game Boy', 1: 'Game Gear', 2: 'Atari Lynx', 3: 'NES', 4: 'Mini core'}
+MINI_NAMES = {'.a26': 'Atari 2600', '.sv': 'Supervision', '.ch8': 'CHIP-8'}
 ART_SIZE = 16 + 128 * 92 * 2         # the menu's .cma box art (library.COVER_BYTES)
 ASSETS = Path(__file__).resolve().parent / 'assets'
 
@@ -44,7 +47,7 @@ STORE_BYTES = 1_300_000
 STATE_SLOTS = 3
 STATE_HEADER = 64
 GB_STATE_CORE = 8 + 128 * 8 + 32768 + 16384 + 160 + 128
-GG_STATE, LYNX_STATE, NES_STATE = 57 * 1024, 65 * 1024, 21 * 1024
+GG_STATE, LYNX_STATE, NES_STATE, MINI_STATE = 57 * 1024, 65 * 1024, 21 * 1024, 17 * 1024
 NES_SAVE_MAX = 8 * 1024   # battery PRG RAM ($6000-$7FFF)
 GG_SAVE_MAX, GG_MIRROR = 32 * 1024, 57 * 1024
 CLUSTER = 4096
@@ -92,8 +95,10 @@ class Game:
 
     @property
     def system_name(self):
-        """Master System and SG-1000 games share the Game Gear core (system 1) but keep their own name."""
-        return {'.sms': 'Master System', '.sg': 'SG-1000'}.get(Path(self.name).suffix.lower(), SYSTEM_NAMES[self.system])
+        """Master System and SG-1000 games share the Game Gear core (system 1), and Atari 2600, Supervision and
+        CHIP-8 games the mini core (system 4), but each keeps its own name."""
+        return {'.sms': 'Master System', '.sg': 'SG-1000', **MINI_NAMES}.get(Path(self.name).suffix.lower(),
+                                                                             SYSTEM_NAMES[self.system])
 
 
 @dataclass
@@ -118,7 +123,8 @@ def check_name(name):
     if not 0 < len(raw) < NAME_SIZE or '/' in name or '\\' in name or name.startswith('.'):
         raise CartError('Game names must be 1 to %d characters: %r' % (NAME_SIZE - 1, name))
     if Path(name).suffix.lower() not in SYSTEMS:
-        raise CartError('Not a Game Boy, Game Gear, Master System, SG-1000, NES or Lynx game: %s' % name)
+        raise CartError('Not a Game Boy, Game Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Supervision or CHIP-8 '
+                        'game: %s' % name)
     return raw
 
 
@@ -172,11 +178,28 @@ def gb_problem(data):
     return None
 
 
+# Largest files the mini core takes (mcu/main/mini_rom.h, mini_board_core.sv).
+MINI_LIMITS = {'.a26': 64 * 1024, '.sv': 512 * 1024, '.ch8': 0xE00}
+
+
+def mini_problem(name, data):
+    """Why the mini core can't run this Atari 2600, Supervision or CHIP-8 file, or None (the firmware's size checks)."""
+    ext = Path(name).suffix.lower()
+    if not data:
+        return 'the file is empty'
+    if len(data) > MINI_LIMITS[ext]:
+        return 'the file is %s bytes and %s games can be at most %s' % (
+            format(len(data), ','), MINI_NAMES[ext], format(MINI_LIMITS[ext], ','))
+    return None
+
+
 def game_problem(name, data):
-    """Why the Chromatic can't run this game file, or None (NES and Game Boy checks)."""
+    """Why the Chromatic can't run this game file, or None (NES, Game Boy and mini core checks)."""
     ext = Path(name).suffix.lower()
     if ext == '.nes':
         return nes_problem(data)
+    if ext in MINI_LIMITS:
+        return mini_problem(name, data)
     if ext in ('.gb', '.gbc'):
         return gb_problem(data)
     return None
@@ -489,6 +512,8 @@ def save_bytes(game):
         return _cluster(512) + STATE_SLOTS * _cluster(STATE_HEADER + LYNX_STATE)
     if game.system == 3:
         return _cluster(NES_SAVE_MAX) + STATE_SLOTS * _cluster(STATE_HEADER + NES_STATE)
+    if game.system == 4:   # no battery saves
+        return STATE_SLOTS * _cluster(STATE_HEADER + MINI_STATE)
     ram = 0
     if len(game.data) > 0x149:
         ram = {0: 0, 1: 2048, 2: 8192, 3: 32768, 4: 131072, 5: 65536}.get(game.data[0x149], 0)

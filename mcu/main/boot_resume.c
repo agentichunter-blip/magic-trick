@@ -2,7 +2,7 @@
 #include "core_switch.h"
 #ifdef ESP_PLATFORM
 #include "diag_log.h"
-#define LYNX_DIAG(...) do { if (CoreSwitch_IsCore(kCoreSystem_Lynx)) DiagLog_Append(__VA_ARGS__); } while (0)
+#define LYNX_DIAG(...) do { if (CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_Mini)) DiagLog_Append(__VA_ARGS__); } while (0)
 /* Dedicated-cart boot steps: also kept in NVS ("diaglog" reads them back),
  * since a USB console reconnect restarts the MCU and loses the power-on log. */
 #define CART_DIAG(...) do { printf(__VA_ARGS__); printf("\n"); DiagLog_Append(__VA_ARGS__); } while (0)

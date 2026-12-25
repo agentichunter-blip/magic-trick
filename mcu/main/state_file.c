@@ -37,14 +37,16 @@ static uint32_t EngineSignature(const StateFileGame_t *pGame)
 {
     return pGame->Engine == kStateEngine_GameGear ? kStateFileGameGearSignature :
         pGame->Engine == kStateEngine_Lynx ? kStateFileLynxSignature :
-        pGame->Engine == kStateEngine_NES ? kStateFileNesSignature : kStateFileEngineSignature;
+        pGame->Engine == kStateEngine_NES ? kStateFileNesSignature :
+        pGame->Engine == kStateEngine_Mini ? kStateFileMiniSignature | pGame->CartType : kStateFileEngineSignature;
 }
 
 uint32_t StateFile_GamePayloadLength(const StateFileGame_t *pGame)
 {
     return pGame->Engine == kStateEngine_GameGear ? kStateFileGameGearPayload :
         pGame->Engine == kStateEngine_Lynx ? kStateFileLynxPayload :
-        pGame->Engine == kStateEngine_NES ? kStateFileNesPayload : StateFile_PayloadLength(pGame->RamSize);
+        pGame->Engine == kStateEngine_NES ? kStateFileNesPayload :
+        pGame->Engine == kStateEngine_Mini ? kStateFileMiniPayload : StateFile_PayloadLength(pGame->RamSize);
 }
 
 /* Layout:
@@ -105,6 +107,10 @@ bool StateFile_PayloadSignatureOk(const uint8_t *pPayload, size_t Size)
 bool StateFile_GamePayloadSignatureOk(const StateFileGame_t *pGame,
                                       const uint8_t *pPayload, size_t Size)
 {
+    /* Mini: this game's system and the image version (its length differs per system). */
+    if (pGame->Engine == kStateEngine_Mini)
+        return Size >= 8 && !memcmp(pPayload, "MSS1", 4) && pPayload[4] == pGame->CartType &&
+            pPayload[5] == kStateFileMiniVersion;
     return Size >= 8 && Get32(pPayload + 4) == EngineSignature(pGame);
 }
 

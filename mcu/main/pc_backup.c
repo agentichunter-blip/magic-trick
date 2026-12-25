@@ -804,11 +804,14 @@ static bool LynxCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_Lynx); }
  * screen showed garbage until the next game (reported 2026-12-05 in Super Mario Bros.). Like the Lynx
  * core (no USB at all), the NES core keeps its game and the menu says why instead. */
 static bool NesCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_NES); }
-static bool NoUsbCoreLoaded(void) { return LynxCoreLoaded() || NesCoreLoaded(); }
+/* The mini core (Atari 2600, Supervision, CHIP-8) has no USB either, like the Lynx core. */
+static bool MiniCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_Mini); }
+static bool NoUsbCoreLoaded(void) { return LynxCoreLoaded() || NesCoreLoaded() || MiniCoreLoaded(); }
 static const char *NoUsbText(void)
 {
     return LynxCoreLoaded() ? "NO USB WHILE\nA LYNX GAME\nIS LOADED"
-         : NesCoreLoaded()  ? "NO USB WHILE\nAN NES GAME\nIS LOADED" : NULL;
+         : NesCoreLoaded()  ? "NO USB WHILE\nAN NES GAME\nIS LOADED"
+         : MiniCoreLoaded() ? "NO USB WHILE\nTHIS GAME\nIS LOADED" : NULL;
 }
 
 esp_err_t PCBackup_Init(void)
@@ -837,7 +840,7 @@ bool PCBackup_IsEnabled(void)
     portENTER_CRITICAL(&WirelessLock);
     const bool Wireless = WirelessOwned;
     portEXIT_CRITICAL(&WirelessLock);
-    /* USB TRANSFERS has no effect while the Lynx or NES core is loaded (see
+    /* USB TRANSFERS has no effect while the Lynx, NES or mini core is loaded (see
      * NoUsbCoreLoaded): otherwise the keepalive keeps asserting PC mode during such a game
      * and Wi-Fi Files reports "BUSY: STOP USB TRANSFERS". */
     return Wireless || (PCBackupMode_GetState() == kPCBackupModeState_On && !NoUsbCoreLoaded());

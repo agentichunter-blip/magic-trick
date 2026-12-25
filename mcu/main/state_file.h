@@ -8,7 +8,11 @@
  * - Game Gear: 57 blocks of 1 KiB from gg_state_engine (block 0 header and
  *   registers, then work RAM, cartridge RAM and VRAM).
  * - Atari Lynx: 65 blocks of 1 KiB, MiSTer AtariLynx's savestate image as
- *   lynx_state_engine stages it (header, registers, 64 KiB RAM). */
+ *   lynx_state_engine stages it (header, registers, 64 KiB RAM).
+ * - Mini core (Atari 2600, Supervision, CHIP-8): 17 blocks of 1 KiB from the
+ *   same engine; the image starts 'M','S','S','1', system (1-3), version 1,
+ *   then its length in 64-bit words (mini_ss_adapter.sv). The cartridge type
+ *   byte of the file header holds the system. */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -30,6 +34,12 @@ enum {
     /* NES payload: bytes 4..7 = the trimmed MiSTer image size (nes_savestates.sv). */
     kStateFileNesSignature = 0x00001500,
     kStateFileNesPayload = 21 * 1024,
+    /* Mini payload: bytes 0..3 "MSS1", byte 4 the system, byte 5 version 1;
+     * bytes 6..7 (image length) depend on the system and are checked by the
+     * core. The file header stores 'M','S', version, system. */
+    kStateFileMiniSignature = 0x4d530100,
+    kStateFileMiniVersion = 1,
+    kStateFileMiniPayload = 17 * 1024,
 };
 
 typedef enum {
@@ -37,6 +47,7 @@ typedef enum {
     kStateEngine_GameGear = 1,
     kStateEngine_Lynx = 2,
     kStateEngine_NES = 3,
+    kStateEngine_Mini = 4,
 } StateEngine_t;
 
 typedef struct {

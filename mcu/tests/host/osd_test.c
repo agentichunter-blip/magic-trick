@@ -41,14 +41,14 @@ static esp_err_t OpenResult, StartResult;
 static bool CompleteImmediately;
 static bool FolderFixture, SystemFixture, RecentFixture;
 static size_t SystemIndex;
-static bool ThreeSystems, FourSystems, FiveSystems, SixSystems, StrayFile;
+static bool ThreeSystems, FourSystems, FiveSystems, SixSystems, AllSystems, StrayFile;
 static unsigned Depth;
 static PCBackupModeState_t PCMode;
 PCBackupModeState_t PCBackupMode_GetState(void) { return PCMode; }
 static unsigned BackupStarts;
 static esp_err_t BackupStart(void) { ++BackupStarts; return ESP_OK; }
 static char StartedName[80];
-static esp_err_t Open(size_t *pCount) { ++Opens; *pCount = SystemFixture ? (Depth ? (RecentFixture ? 5 : 4) : (SixSystems ? 6 : FiveSystems ? 5 : FourSystems ? 4 : StrayFile ? 4 : ThreeSystems ? 3 : 2)) : FolderFixture ? (Depth == 2 ? 0 : 2) : Count; return OpenResult; }
+static esp_err_t Open(size_t *pCount) { ++Opens; *pCount = SystemFixture ? (Depth ? (RecentFixture ? 5 : 4) : (AllSystems ? 11 : SixSystems ? 6 : FiveSystems ? 5 : FourSystems ? 4 : StrayFile ? 4 : ThreeSystems ? 3 : 2)) : FolderFixture ? (Depth == 2 ? 0 : 2) : Count; return OpenResult; }
 static const char *NameAt(size_t Index) {
     if (SystemFixture && StrayFile && !Depth && Index==3) return "MR.TETRIS.gbc";
     if (SystemFixture) {
@@ -65,7 +65,7 @@ static const char *NameAt(size_t Index) {
 }
 static bool IsDirectory(size_t Index) { if (SystemFixture && StrayFile && !Depth && Index==3) return false; return SystemFixture || (FolderFixture && Index == (Depth == 0 ? 1 : 0)); }
 static RomPlatform_t FixturePlatform;
-static RomPlatform_t FolderPlatform(size_t Index) { if (!IsDirectory(Index)) return kRomPlatformUnknown; { static const RomPlatform_t Six[]={kRomPlatformCart,kRomPlatformLynx,kRomPlatformSMS,kRomPlatformGG,kRomPlatformGBC,kRomPlatformGB}, Five[]={kRomPlatformCart,kRomPlatformLynx,kRomPlatformGG,kRomPlatformGBC,kRomPlatformGB}; const size_t At=Depth ? SystemIndex : Index; if (SystemFixture && SixSystems) return Six[At]; if (SystemFixture && FiveSystems) return Five[At]; if (SystemFixture && FourSystems) return Five[At+1]; } if (SystemFixture && (Depth ? SystemIndex : Index)==2) return kRomPlatformGG; if (SystemFixture) return (Depth ? SystemIndex : Index) ? kRomPlatformGB : kRomPlatformGBC; return IsDirectory(Index) ? FixturePlatform : kRomPlatformUnknown; }
+static RomPlatform_t FolderPlatform(size_t Index) { if (!IsDirectory(Index)) return kRomPlatformUnknown; { static const RomPlatform_t Six[]={kRomPlatformCart,kRomPlatformLynx,kRomPlatformSMS,kRomPlatformGG,kRomPlatformGBC,kRomPlatformGB}, Five[]={kRomPlatformCart,kRomPlatformLynx,kRomPlatformGG,kRomPlatformGBC,kRomPlatformGB}, All[]={kRomPlatformCart,kRomPlatformCH8,kRomPlatformSV,kRomPlatformA26,kRomPlatformLynx,kRomPlatformNES,kRomPlatformSG,kRomPlatformSMS,kRomPlatformGG,kRomPlatformGBC,kRomPlatformGB}; const size_t At=Depth ? SystemIndex : Index; if (SystemFixture && AllSystems) return All[At]; if (SystemFixture && SixSystems) return Six[At]; if (SystemFixture && FiveSystems) return Five[At]; if (SystemFixture && FourSystems) return Five[At+1]; } if (SystemFixture && (Depth ? SystemIndex : Index)==2) return kRomPlatformGG; if (SystemFixture) return (Depth ? SystemIndex : Index) ? kRomPlatformGB : kRomPlatformGBC; return IsDirectory(Index) ? FixturePlatform : kRomPlatformUnknown; }
 static bool AtRoot(void) { return Depth == 0; }
 static esp_err_t Enter(size_t Index, size_t *pCount) {
     assert(IsDirectory(Index)); if (SystemFixture && !Depth) SystemIndex=Index; ++Depth; return Open(pCount);
@@ -557,6 +557,18 @@ int main(void) {
     Snapshot("systems-six-game-boy");
     assert(VisibleText(Screen,"GAME BOY") && !VisibleText(Screen,"CARTRIDGE"));
     SixSystems=false;
+    /* Every system folder: the mini core's three systems sit between Atari Lynx
+     * and the cart folder, as plain-text names. */
+    AllSystems=true;
+    Menu.fnOnTransition(NULL); DrawScreen(&Menu,Screen);
+    assert(VisibleText(Screen,"CARTRIDGE") && VisibleText(Screen,"CHIP-8") && VisibleText(Screen,"SUPERVISION") &&
+           VisibleText(Screen,"ATARI 2600") && VisibleText(Screen,"ATARI LYNX") && !VisibleText(Screen,"NES"));
+    for(unsigned I=0;I<3;++I) { Menu.fnOnButton(kButton_Up,kButtonState_Pressed,NULL); DrawScreen(&Menu,Screen); }
+    Snapshot("systems-atari-2600");
+    Menu.fnOnButton(kButton_A,kButtonState_Pressed,NULL); DrawScreen(&Menu,Screen);
+    assert(Depth==1 && SystemIndex==3 && Text(Screen,"ATARI 2600"));
+    Menu.fnOnButton(kButton_B,kButtonState_Pressed,NULL); DrawScreen(&Menu,Screen);
+    AllSystems=false;
     /* A loose file at the root (e.g. a cart backup) turns the tiles into a
      * list; system folders still read as full names, never GB/GBC/GG. */
     StrayFile=true;
