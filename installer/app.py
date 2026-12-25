@@ -1027,6 +1027,12 @@ class App:
             self.note = ('The FPGA write didn\'t verify on try %d, so it\'s trying again (%s of %s). This is normal: '
                          'it often takes a few tries.' % (int(m.group(1)) - 1, m.group(1), m.group(2)))
             self.step_started = time.monotonic(); return
+        if 'Reconnecting and trying again' in line:
+            self.note = ('The connection dropped for a moment, so the installer reconnected and is doing that part '
+                         'again. That\'s safe.'); return
+        if 'already written by the last try' in line:
+            self.note = 'Part of the cart was already written by the last try, so the write carries on from there.'
+            return
         if re.search(r'Read at 0x[0-9a-f]+ failed', line):
             self.note = 'A few bytes got lost over USB, so that part is being read again. This is normal.'; return
         if 'MCU write at' in line and 'retrying' in line:
@@ -1160,9 +1166,18 @@ class App:
                     raise ValueError('The Chromatic didn\'t accept the pairing. Wi-Fi Files may have restarted: '
                                      'try again and type the WEB CODE it shows now.') from None
                 raise
+        def connect():
+            # Reconnecting after a dropped request: the port can get a new name if the Chromatic re-enumerated.
+            try:
+                ports = core.device_ports()
+            except Exception:
+                ports = []
+            return library.UsbTarget(detail if detail in ports or len(ports) != 1 else ports[0])
+
         usb = library.UsbTarget(detail)
         try:
-            return usb.close, cartridge.CartUsb(usb)
+            cart = cartridge.CartUsb(usb, connect)
+            return (lambda: cart.usb.close()), cart
         except Exception as exc:
             usb.close()
             if 'INVALID_STATE' in str(exc):
@@ -1544,6 +1559,7 @@ class App:
             self.cart_own_row.pack_forget()
         self.cart_games_title.configure(text='MORE GAMES (FOR THE CHROMATIC)' if mode == 'replace' else
                                         'GAMES ON THE CART' if mode == 'magic' else 'ADDED GAMES (FOR THE CHROMATIC)')
+        top = self.cart_list.yview()[0]   # a long list keeps its place when it is drawn again (issue #16)
         self.cart_list.delete(0, 'end')
         # The game that goes first stays on the cart: show it as a fixed first row.
         first = ((own['title'], len(own['image'])) if mode == 'replace' and own else
@@ -1558,6 +1574,7 @@ class App:
             self.cart_list.insert('end', '%-13s %7s  %s  %s' % (g.system_name,
                                                                 '%d KB' % (len(g.data) // 1024),
                                                                 'ART' if g.art else '   ', g.name))
+        self.cart_list.yview_moveto(top)
         own_size = len(own['image']) if mode == 'replace' and own else info.own_size
         self.cart_legend[2].configure(text='TITLE CARD' if dedicated else (own['title'] if mode == 'replace' and own
                                                                           else info.own_title or 'CART PROGRAM'))
@@ -1793,11 +1810,18 @@ class App:
         if not chosen:
             messagebox.showinfo('Remove games', 'Click a game in the list first (Shift or Ctrl/Cmd for several).')
             return
+        first = min(self.cart_list.curselection())
         self.cart['games'] = [g for g in self.cart['games'] if g not in chosen]
         resets = self.cart.get('game_save_resets', {})
         for game in chosen:
             resets.pop(game.name, None)
         self.draw_cart()
+        # The game after the removed ones is selected, so REMOVE can go on down the list.
+        rows = self.cart_list.size()
+        if rows > self.cart_list_offset:
+            row = max(self.cart_list_offset, min(first, rows - 1))
+            self.cart_list.selection_set(row)
+            self.cart_list.see(row)
 
     def cart_pick_art(self):
         chosen = self.cart_selected()
@@ -1977,6 +2001,7 @@ class App:
                 library.emit('step', key='cart_check_sd')
                 self.cart_check_game_resets(port, game_resets)
             library.emit('step', key='cart_connect')
+            touched_any = [False]   # whether this run started changing the cart
             finish, cart = self.cart_open(port)
             write_save = save is not None and bool(cart.save_size)
             try:
@@ -1986,15 +2011,27 @@ class App:
                 unit = cart.erase_block   # 64 KiB, or the chip's bigger sector
                 blocks = range(0, len(target), unit)
                 library.emit('step', key='cart_check')
+                already = 0
                 if check:
                     # A new full-cart backup pairs the cached image with fresh save memory, so verify all
-                    # ROM blocks for that backup. Routine writes check their touched blocks and block 0.
+                    # ROM blocks for that backup. Routine writes check their touched blocks and block 0, and
+                    # skip blocks a write that stopped part way already wrote.
                     steps = cartridge.plan(current, target, unit)
                     touched = [s[1] for s in steps if s[0] != 'keep']
-                    checked_blocks = blocks if backup_own else sorted(set([0] + touched))
-                    if not cart.matches(current, checked_blocks):
+                    left = None
+                    if backup_own:
+                        if cart.matches(current, blocks):
+                            left = steps, 0
+                    else:
+                        stopped = (self.cart or {}).get('stopped_target')
+                        left = cart.write_check(current, target, steps, after_stop=stopped == target)
+                    if left is None:
                         raise ValueError('The cart isn\'t the one that was read (or it changed since). Nothing '
                                          'was written: press BACK TO CARTRIDGE, then READ AGAIN.')
+                    steps, already = left
+                    if already:
+                        print('%d KB were already written by the last try, so the write carries on from there.'
+                              % (already // 1024))
                 else:
                     # A restore: compare every block's checksum and rewrite only the ones that differ.
                     differ = [o for o in blocks if cart.crc(o, unit) != cartridge.crc32(target[o:o + unit])]
@@ -2023,11 +2060,12 @@ class App:
                     self.cart.update(backup=backup, save=fresh_save)
                 if touched:
                     library.emit('step', key='cart_write')
-                    total, done = max(1, cartridge.plan_bytes(steps)), 0
+                    total, done = max(1, already + cartridge.plan_bytes(steps)), already
                     shown = lambda d, t: library.progress(d // 1024, t // 1024, 'KB written')
                     for step in steps:
                         if step[0] == 'keep':
                             continue
+                        touched_any[0] = True
                         if step[0] == 'erase':
                             print('Erasing %d KB at 0x%x' % (unit // 1024, step[1]))
                             cart.erase(step[1])
@@ -2043,6 +2081,8 @@ class App:
                     cart.write_save(saved_bytes)
                 library.emit('step', key='cart_release')
             except BaseException:
+                if check and self.cart and touched_any[0]:
+                    self.cart['stopped_target'] = target   # the next WRITE TO CART carries on where this stopped
                 self.cart_done(cart, finish, failed=True); raise
             games = self.cart_done(cart, finish)
             info = cartridge.parse(target)
@@ -2053,6 +2093,7 @@ class App:
                 self.cart.update({'image': target, 'info': info, 'games': list(info.games),
                                   'mode': self.cart_mode_of(info), 'own_rom': None, 'own_art': info.own_art})
                 self.cart.pop('game_save_resets', None)
+                self.cart.pop('stopped_target', None)
                 if write_save:
                     self.cart['save'] = saved_bytes
             print('The Chromatic reads %s games on the cart.' % games)

@@ -393,7 +393,7 @@ class UsbTarget(Target):
         if ready != 'READY protocol=1 block=1024':
             port.close()
             raise ValueError('The Chromatic didn\'t start a USB transfer session (%r).' % ready)
-        log('Connected over USB. Writes run at about 3 KB/s.')
+        log('Connected over USB.')
 
     def _usb_transfers_on(self):
         for baud in (self.BAUD, 115_200):
@@ -423,8 +423,17 @@ class UsbTarget(Target):
                     if text.startswith('FAIL error='):
                         raise UsbError(text[11:])
                     return text
-            self._buf += self.port.read(512)
+            self._buf += self._read_some()
         raise TimeoutError('The Chromatic stopped answering over USB.')
+
+    def _read_some(self):
+        """What has arrived, waiting (up to the port's timeout) only while nothing has. A plain read(512) waits
+        the whole 0.25 s timeout for a short reply such as an OK line: that wait was most of every request's
+        time (a 1 KB cart write took 273 ms, about 15 ms of it real work)."""
+        waiting = getattr(self.port, 'in_waiting', None)
+        if waiting is None:   # (a stand-in port in the tests)
+            return self.port.read(512)
+        return self.port.read(waiting) if waiting else self.port.read(1)
 
     def _send(self, payload):
         frame = (b'CF01' + self.seq.to_bytes(4, 'little') + len(payload).to_bytes(4, 'little') +
@@ -488,7 +497,7 @@ class UsbTarget(Target):
             if not self._buf:
                 if time.time() >= self.deadline:
                     raise TimeoutError('The Chromatic stopped sending the save over USB.')
-                self._buf = self.port.read(4096)
+                self._buf = self._read_some()
             take = min(len(self._buf), total - len(data))
             data.extend(self._buf[:take])
             self._buf = self._buf[take:]
@@ -546,6 +555,13 @@ class UsbTarget(Target):
             pass
         finally:
             self.port.close()
+
+    def drop(self):
+        """Let go of the port without ending the session politely (the session is already lost)."""
+        try:
+            self.port.close()
+        except OSError:
+            pass
 
 
 class UsbError(Exception):

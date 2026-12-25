@@ -284,6 +284,100 @@ class WifiCartTest(unittest.TestCase):
         self.assertFalse([x for x in fake.calls if x[1] in ('cart/write', 'cart/erase')])
 
 
+
+class FlakyWifi(FakeWifi):
+    """Wi-Fi Files that loses some requests: every nth one times out, or every one after `dead_after` calls."""
+    def __init__(self, image, every=0, dead_after=None):
+        super().__init__(image)
+        self.every, self.dead_after, self.n = every, dead_after, 0
+
+    def _request(self, method, route, body=None, headers=None, timeout=None):
+        self.n += 1
+        if (self.every and self.n % self.every == 0) or (self.dead_after is not None and self.n > self.dead_after):
+            self.calls.append((method, 'lost', None, 0))
+            raise TimeoutError('timed out')
+        return super()._request(method, route, body, headers, timeout)
+
+
+class DroppedRequestTest(unittest.TestCase):
+    """A long write survives requests the link loses (issue #16: a 32 MB ChisFlash MAX write over USB stopped on
+    one ESP_ERR_TIMEOUT among hundreds of checksums), and a write that stops can carry on later."""
+
+    def setUp(self):
+        self.pause = c.CartAccess.RETRY_PAUSE
+        c.CartAccess.RETRY_PAUSE = 0
+        rom = gb_rom()
+        self.current = c.build(CAP, [game('A.gg', 0x8000, 1)], own_image=cart_with(rom))
+        self.target = c.build(CAP, [game('A.gg', 0x8000, 1), game('B.lnx', 0x30000, 2), game('C.gg', 0x50000, 3)],
+                              own_image=self.current)
+
+    def tearDown(self):
+        c.CartAccess.RETRY_PAUSE = self.pause
+
+    def test_lost_requests_are_sent_again(self):
+        fake = FlakyWifi(self.current, every=7)
+        cart = c.CartWifi(fake)
+        self.assertEqual(cart.read(), self.current)
+        cart.write(self.current, self.target)
+        self.assertEqual(bytes(fake.cart), self.target)
+        self.assertTrue([x for x in fake.calls if x[1] == 'lost'])
+        self.assertGreater(len([x for x in fake.calls if x[1] == 'cart/open']), 1)   # reconnected
+
+    def test_a_link_that_stays_down_stops_and_says_why(self):
+        fake = FlakyWifi(self.current, dead_after=3)
+        cart = c.CartWifi(fake)
+        with self.assertRaisesRegex(c.LinkError, 'timed out'):
+            cart.read()
+        self.assertEqual(len([x for x in fake.calls if x[1] == 'lost']), c.CartAccess.RETRIES + 1)
+
+    def test_errors_that_cannot_go_away_are_not_repeated(self):
+        cart = c.CartWifi(FakeWifi(self.current))
+        calls = []
+
+        def refuse(offset):
+            calls.append(offset)
+            raise c.LinkError('Cartridge error ESP_ERR_INVALID_SIZE.')
+        cart._erase = refuse
+        with self.assertRaises(c.LinkError):
+            cart.erase(0)
+        self.assertEqual(calls, [0])
+        cart._erase = lambda offset: (_ for _ in ()).throw(c.CartError(c.GB_SIDE_ONLY))
+        with self.assertRaises(c.CartError):
+            cart.erase(0)
+
+    def test_a_write_that_stopped_carries_on(self):
+        steps = c.plan(self.current, self.target)
+        full = c.plan_bytes(steps)
+        checks = 1 + len([x for x in steps if x[0] != 'keep']) + 1   # cart/open, then a CRC per block (+ block 0)
+        for dead_after in (checks + 4, checks + 9, checks + 14):
+            fake = FlakyWifi(self.current, dead_after=dead_after)
+            with self.assertRaises(c.LinkError):
+                c.CartWifi(fake).write(self.current, self.target)
+            self.assertNotEqual(bytes(fake.cart), self.target)
+            fake.dead_after = None
+            fake.calls.clear()
+            c.CartWifi(fake).write(self.current, self.target, after_stop=True)
+            self.assertEqual(bytes(fake.cart), self.target)
+            again = sum(n for m, path, o, n in fake.calls if path == 'cart/write')
+            self.assertLess(again, full)   # blocks written before the stop are left alone
+
+    def test_a_stop_is_needed_before_a_block_that_matches_nothing_is_rewritten(self):
+        fake = FakeWifi(self.current)
+        o = [s[1] for s in c.plan(self.current, self.target) if s[0] != 'keep'][2]   # a block the write changes
+        fake.cart[o] ^= 0x01
+        with self.assertRaises(c.CartError):
+            c.CartWifi(fake).write(self.current, self.target)
+        c.CartWifi(fake).write(self.current, self.target, after_stop=True)
+        self.assertEqual(bytes(fake.cart), self.target)
+        # Two such blocks: another cart, even after a stop.
+        fake = FakeWifi(self.current)
+        fake.cart[o] ^= 0x01
+        fake.cart[0x150] ^= 0xff
+        with self.assertRaises(c.CartError):
+            c.CartWifi(fake).write(self.current, self.target, after_stop=True)
+        self.assertFalse([x for x in fake.calls if x[1] in ('cart/write', 'cart/erase')])
+
+
 SCALE = 0.1   # test time per second of real time
 
 
@@ -389,6 +483,52 @@ class CartUsbReadTest(unittest.TestCase):
         usb._timeout = lambda seconds: setattr(usb, 'deadline', time.time() + seconds * SCALE)
         with self.assertRaisesRegex(c.CartError, 'kept losing data'):
             c.CartUsb(usb).read_save()
+
+
+    def test_usb_session_that_ends_is_opened_again(self):
+        """The Chromatic ends the session on an error (PCSD FAIL): reconnect, reopen the cart and go on."""
+        import random, time, library
+
+        class FailsOnce(LossyChromatic):
+            def __init__(self, *a, fail_at=None, **k):
+                super().__init__(*a, **k)
+                self.fail_at, self.dead = fail_at, False
+
+            def write(self, data):
+                if self.dead:
+                    return
+                if self.fail_at is not None and self.seq == self.fail_at and len(self.inbuf + data) >= 16:
+                    self.dead = True
+                    self.emit('PCSD FAIL error=ESP_ERR_TIMEOUT op=33 errno=0\n')
+                    return
+                super().write(data)
+
+        rng = random.Random(9)
+        image, save = rng.randbytes(256 << 10), rng.randbytes(8 << 10)
+        links = []
+
+        def make(fail_at=None):
+            usb = object.__new__(library.UsbTarget)
+            library.Target.__init__(usb)
+            usb.port = FailsOnce(image, save, 0, 9, fail_at=fail_at)
+            usb.port.close = lambda: None
+            usb.seq, usb._buf, usb.deadline = 0, b'', 0
+            usb._timeout = lambda seconds: setattr(usb, 'deadline', time.time() + seconds * SCALE)
+            links.append(usb)
+            return usb
+
+        pause, c.CartAccess.RETRY_PAUSE = c.CartAccess.RETRY_PAUSE, 0
+        try:
+            cart = c.CartUsb(make(fail_at=3), connect=make)
+            self.assertEqual(cart.read(), image)
+            self.assertEqual(len(links), 2)
+            self.assertIs(cart.usb, links[1])
+            cart.close()
+            # Without a way to reconnect, the error stops it as before.
+            with self.assertRaisesRegex(library.UsbError, 'ESP_ERR_TIMEOUT'):
+                c.CartUsb(make(fail_at=2)).read()
+        finally:
+            c.CartAccess.RETRY_PAUSE = pause
 
 
 if __name__ == '__main__':

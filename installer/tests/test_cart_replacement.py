@@ -110,6 +110,8 @@ class ReplaceRom(TestCase):
             return image == current or verify
 
         cart.matches.side_effect = matches
+        cart.write_check.side_effect = lambda cur, tgt, steps, after_stop=False: (
+            (steps, 0) if matches(cur, None) else None)
         self.editor.cart_open = Mock(return_value=(Mock(), cart))
         files, backup = self.editor.cart['game_save_resets']['Test Game.gbc']
         self.addCleanup(lambda: self.assertEqual((backup / 'Test Game.SAV').read_bytes(), b'old progress'))

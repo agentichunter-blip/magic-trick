@@ -65,6 +65,15 @@ class CartError(Exception):
     pass
 
 
+class LinkError(CartError):
+    """The USB or Wi-Fi link lost a request (a timeout, a damaged or short reply): worth reconnecting for."""
+
+
+# Words in a Chromatic's error that mean the request can never work, so reconnecting won't help.
+FINAL_ERRORS = ('ESP_ERR_INVALID_SIZE', 'ESP_ERR_NOT_SUPPORTED', 'ESP_ERR_INVALID_VERSION', 'ESP_ERR_NO_MEM',
+                'ESP_ERR_NOT_FOUND')
+
+
 class CartFull(CartError):
     def __init__(self, needed, capacity):
         super().__init__('These games need %d KB; the cart holds %d KB.' % (needed // 1024, capacity // 1024))
@@ -777,6 +786,104 @@ class CartAccess:
 
     REUSE_GIVE_UP = 8   # blocks checked in a row with none unchanged: the earlier backup is another cart
     crc_saves_time = True   # False where a CRC costs as much as reading the block (Wi-Fi)
+    RETRIES = 5         # reconnects for one request before a write stops
+    RETRY_PAUSE = 2     # s before the first reconnect; more for each one after
+
+    # ---- every request goes through again(): the link can drop one now and then (a timeout, a damaged reply,
+    # the Chromatic ending the session), and on a 32 MB cart a write makes thousands of them. Each request is
+    # safe to repeat: reads and checksums change nothing, an erase finds blocks already erased blank, and
+    # programming the same 1 KiB again writes the same bits.
+
+    can_reconnect = False
+
+    def reconnect(self):
+        """Open the link and the cart again after a dropped request."""
+        raise NotImplementedError
+
+    @staticmethod
+    def transient(exc):
+        if isinstance(exc, CartError) and not isinstance(exc, LinkError):
+            return False
+        if not isinstance(exc, (LinkError, TimeoutError, OSError)) and type(exc).__name__ != 'UsbError':
+            return False
+        return not any(word in str(exc) for word in FINAL_ERRORS)
+
+    def again(self, what, call, *args):
+        import time
+        tries = 0
+        while True:
+            try:
+                return call(*args)
+            except Exception as exc:
+                tries += 1
+                if tries > self.RETRIES or not self.can_reconnect or not self.transient(exc):
+                    raise
+                print('%s stopped (%s). Reconnecting and trying again (%d of %d).' % (what, exc, tries, self.RETRIES),
+                      flush=True)
+            while True:   # a reconnect that fails counts as a try: the Chromatic may still be ending the session
+                time.sleep(min(self.RETRY_PAUSE * tries, 5 * self.RETRY_PAUSE))
+                try:
+                    self.reconnect()
+                    break
+                except Exception as exc:
+                    tries += 1
+                    if tries > self.RETRIES or not self.transient(exc):
+                        raise
+                    print('Reconnecting didn\'t work (%s). Trying again (%d of %d).' % (exc, tries, self.RETRIES),
+                          flush=True)
+
+    def crc(self, offset, length):
+        return self.again('Checking 0x%x' % offset, self._crc, offset, length)
+
+    def erase(self, offset):
+        return self.again('Erasing 0x%x' % offset, self._erase, offset)
+
+    def program(self, offset, data):
+        return self.again('Writing 0x%x' % offset, self._program, offset, data)
+
+    def read_range(self, offset, length):
+        return self.again('Reading 0x%x' % offset, self._read_range, offset, length)
+
+    def read(self, progress=None):
+        """The whole cart, 64 KiB per request."""
+        out = bytearray(self.capacity)
+        step = 64 * BLOCK
+        for o in range(0, self.capacity, step):
+            n = min(step, self.capacity - o)
+            out[o:o + n] = self.read_range(o, n)
+            if progress:
+                progress(o + n, self.capacity)
+        return bytes(out)
+
+    def read_save(self):
+        return self.again('Reading the save memory', self._read_save)
+
+    def write_save(self, data):
+        return self.again('Writing the save memory', self._write_save, data)
+
+    def write_check(self, current, target, steps, after_stop=False):
+        """Before a write: is this the cart that was read, and what is left to do? Each block the write changes
+        (and block 0, the cart's identity) must still hold what was read, or already hold what is to be written:
+        a write that stopped part way leaves those, and they are skipped now. after_stop (a write of this same
+        target stopped earlier): one block may hold neither, the one being written when it stopped, and it is
+        written again. Returns (the steps to do, bytes already written), or None when the cart isn't the one
+        that was read."""
+        unit = self.erase_block
+        touched = {s[1] for s in steps if s[0] != 'keep'}
+        done, neither = set(), 0
+        for o in sorted(touched | {0}):
+            n = min(unit, len(target) - o)
+            crc = self.crc(o, n)
+            if crc == crc32(current[o:o + n]):
+                continue
+            if crc == crc32(target[o:o + n]):
+                done.add(o)
+            else:
+                neither += 1
+                if neither > (1 if after_stop else 0):
+                    return None
+        left = [s for s in steps if s[0] == 'keep' or s[1] not in done]
+        return left, sum(len(s[2]) * BLOCK for s in steps if s[0] != 'keep' and s[1] in done)
 
     def read_reusing(self, earlier, progress=None, log=print):
         """Read the whole cart, taking each 64 KiB block whose CRC on the cart matches an earlier backup
@@ -857,17 +964,19 @@ class CartAccess:
             i = j
         return done
 
-    def write(self, current, target, progress=None, log=print):
+    def write(self, current, target, progress=None, log=print, after_stop=False):
         """Change the cart from current to target (both whole-cart images).
         Only the blocks that change (and block 0, the cart's identity) are
         checked before and after: every programmed 1 KiB is read back by the
         firmware as it goes. Returns the plan's steps."""
         steps = plan(current, target, self.erase_block)
         touched = [s[1] for s in steps if s[0] != 'keep']
-        if not self.matches(current, sorted(set([0] + touched))):
+        checked = self.write_check(current, target, steps, after_stop)
+        if checked is None:
             raise CartError('The cart isn\'t the one that was read (or it changed since). Nothing was written.')
-        total, done = max(1, plan_bytes(steps)), 0
-        for step in steps:
+        left, done = checked
+        total = max(1, plan_bytes(steps))
+        for step in left:
             if step[0] == 'keep':
                 continue
             if step[0] == 'erase':
@@ -882,17 +991,34 @@ class CartAccess:
 class CartUsb(CartAccess):
     """Over USB (USB TRANSFERS on), through library.UsbTarget's session."""
 
-    def __init__(self, usb):
-        self.usb = usb
+    def __init__(self, usb, connect=None):
+        """connect: makes a new library.UsbTarget, for reconnecting after a dropped request."""
+        self.usb, self.connect = usb, connect
+        self._open()
+
+    def _open(self):
+        usb = self.usb
         usb._timeout(30)
         usb._send(b'\x20')
         rec = usb._record()
         if not rec.startswith('CART capacity='):
             raise CartError('The Chromatic did not open the cart (%r).' % rec)
         fields = dict(f.split('=', 1) for f in rec.split()[1:])
-        self.capacity, self.save_size = int(fields['capacity']), int(fields.get('save', 0))
-        self.erase_block = erase_block_for(fields.get('sector', 0))
+        capacity, save_size = int(fields['capacity']), int(fields.get('save', 0))
+        erase_block = erase_block_for(fields.get('sector', 0))
+        if self.capacity and (capacity, save_size, erase_block) != (self.capacity, self.save_size, self.erase_block):
+            raise CartError('The cart answered as a different one after reconnecting. Read it again.')
+        self.capacity, self.save_size, self.erase_block = capacity, save_size, erase_block
         self._end_request()
+
+    @property
+    def can_reconnect(self):
+        return self.connect is not None
+
+    def reconnect(self):
+        self.usb.drop()
+        self.usb = self.connect()
+        self._open()
 
     def _end_request(self):
         """The request's OK. If that line arrives damaged or not at all, the Chromatic has still finished
@@ -908,10 +1034,7 @@ class CartUsb(CartAccess):
                 break   # (a line damaged beyond recognition ends it too)
         usb.seq += 1
 
-    def read(self, progress=None):
-        return self._read(0x21, self.capacity, 64, progress)
-
-    def read_range(self, offset, length):
+    def _read_range(self, offset, length):
         return self._read(0x21, length, 64, start=offset)
 
     def _read(self, op, total, per, progress=None, start=0):
@@ -927,7 +1050,7 @@ class CartUsb(CartAccess):
                 want -= got
                 stuck = 0 if got else stuck + 1
                 if stuck >= READ_TRIES:
-                    raise CartError('The USB connection kept losing data, so the cart couldn\'t be read. Nothing '
+                    raise LinkError('The USB connection kept losing data, so the cart couldn\'t be read. Nothing '
                                     'was changed. Try another USB port (not a hub) or cable, or use Wi-Fi.')
                 if want:
                     print('USB: %d KB arrived damaged near 0x%x; reading it again' % (len(want), lo), flush=True)
@@ -974,27 +1097,27 @@ class CartUsb(CartAccess):
                 out[at:at + BLOCK] = block
                 got.add(at)
 
-    def crc(self, offset, length):
+    def _crc(self, offset, length):
         self.usb._timeout(120)
         self.usb._send(b'\x24' + struct.pack('<II', offset, length))
         rec = self.usb._record()
         if not rec.startswith('CCRC crc='):
-            raise CartError('unexpected cart reply %r' % rec)
+            raise LinkError('unexpected cart reply %r' % rec)
         self.usb._ok()
         return int(rec[9:], 16)
 
-    def erase(self, offset):
+    def _erase(self, offset):
         length = b'' if self.erase_block == ERASE_BLOCK else struct.pack('<I', self.erase_block)
         self.usb._exchange(b'\x22' + struct.pack('<I', offset) + length, seconds=180)
 
-    def program(self, offset, data):
+    def _program(self, offset, data):
         for at in range(0, len(data), BLOCK):
             self.usb._exchange(b'\x23' + struct.pack('<I', offset + at) + data[at:at + BLOCK], seconds=30)
 
-    def read_save(self):
+    def _read_save(self):
         return self._read(0x26, self.save_size, 32)
 
-    def write_save(self, data):
+    def _write_save(self, data):
         for at in range(0, len(data), BLOCK):
             self.usb._exchange(b'\x27' + struct.pack('<I', at) + data[at:at + BLOCK], seconds=30)
 
@@ -1036,44 +1159,38 @@ class CartWifi(CartAccess):
         except Exception as exc:   # library.WifiError / ConnectionError: keep the device's words
             if getattr(exc, 'status', None) == 409:
                 raise CartError(GB_SIDE_ONLY) from None
-            raise CartError(str(exc)) from None
+            if getattr(exc, 'status', None) == 401:   # Wi-Fi Files restarted: it needs the new WEB CODE
+                raise CartError(str(exc)) from None
+            raise LinkError(str(exc)) from None
 
-    def read_range(self, offset, length):
+    can_reconnect = True
+
+    def reconnect(self):
+        self._call('POST', 'cart/open', timeout=60)   # the same session if the Chromatic kept it open
+
+    def _read_range(self, offset, length):
         data = self._call('GET', 'cart/read?offset=%d&length=%d' % (offset, length))
         if len(data) != length:
-            raise CartError('The Chromatic sent %d of %d bytes at 0x%x.' % (len(data), length, offset))
+            raise LinkError('The Chromatic sent %d of %d bytes at 0x%x.' % (len(data), length, offset))
         return data
 
-    def read(self, progress=None):
-        out = bytearray(self.capacity)
-        step = 64 * BLOCK
-        for o in range(0, self.capacity, step):
-            n = min(step, self.capacity - o)
-            data = self._call('GET', 'cart/read?offset=%d&length=%d' % (o, n))
-            if len(data) != n:
-                raise CartError('The Chromatic sent %d of %d bytes at 0x%x.' % (len(data), n, o))
-            out[o:o + n] = data
-            if progress:
-                progress(o + n, self.capacity)
-        return bytes(out)
-
-    def crc(self, offset, length):
+    def _crc(self, offset, length):
         return int(self.json.loads(self._call('GET', 'cart/crc?offset=%d&length=%d' % (offset, length)))['crc32'], 16)
 
-    def erase(self, offset):
+    def _erase(self, offset):
         length = '' if self.erase_block == ERASE_BLOCK else '&length=%d' % self.erase_block
         self._call('POST', 'cart/erase?offset=%d%s' % (offset, length), timeout=180)
 
-    def program(self, offset, data):
+    def _program(self, offset, data):
         self._call('PUT', 'cart/write?offset=%d' % offset, body=bytes(data))
 
-    def read_save(self):
+    def _read_save(self):
         data = self._call('GET', 'cart/save?offset=0&length=%d' % self.save_size) if self.save_size else b''
         if len(data) != self.save_size:
-            raise CartError('The Chromatic sent %d of %d save bytes.' % (len(data), self.save_size))
+            raise LinkError('The Chromatic sent %d of %d save bytes.' % (len(data), self.save_size))
         return data
 
-    def write_save(self, data):
+    def _write_save(self, data):
         self._call('PUT', 'cart/save?offset=0', body=bytes(data))
 
     def close(self):
