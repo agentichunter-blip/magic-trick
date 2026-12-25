@@ -906,7 +906,8 @@ class App:
         on_click(self.details_toggle, lambda e: self.toggle_details())
         self.output = tk.Text(self.screen, height=10, wrap='word', bg=PANEL, fg=MUTED, insertbackground=INK,
                               relief='flat', font=('Courier', 10), highlightthickness=1, highlightbackground=LINE)
-        self.output.insert('end', '\n'.join(self.history) + '\n'); self.output.configure(state='disabled')
+        self.output.insert('end', '\n'.join(self.history[-self.MAX_DETAIL_LINES:]) + '\n')
+        self.output.configure(state='disabled')
         self.details_shown = False
         self.draw_steps(); self.draw_progress()
         self.fit_window()
@@ -2231,17 +2232,20 @@ class App:
     def log(self, text):
         if text and text.strip():
             line = text.rstrip()
-            # Progress lines drive the bar; the saved/copied log keeps one per 10% (and the last).
+            # Progress lines drive the bar; the log (saved, copied and shown under SHOW DETAILS) keeps one per
+            # 10% (and the last). A 32 MB cart write sends one per KB: showing them all made the details box so
+            # long that Tk on Linux froze re-measuring it.
+            keep = True
             m = re.match(r'Progress: (\d+) of (\d+)', line)
             if m:
                 done, total = int(m.group(1)), max(int(m.group(2)), 1)
                 step = done * 10 // total
-                if step != getattr(self, 'progress_logged', None) or done >= total:
+                keep = step != getattr(self, 'progress_logged', None) or done >= total
+                if keep:
                     self.progress_logged = step
-                    self.history.append(line)
-            else:
+            if keep:
                 self.history.append(line)
-            self.events.put(('log', line))
+            self.events.put(('log', (line, keep)))
 
     def copy_log(self):
         self.root.clipboard_clear()
@@ -2265,15 +2269,26 @@ class App:
         finally:
             self.root.after(100, self.poll)
 
+    MAX_EVENTS = 400          # per poll, so the window always gets time to redraw and answer clicks
+    MAX_DETAIL_LINES = 2000   # the SHOW DETAILS box keeps this many lines at most
+
     def poll_events(self):
-        changed = False
-        while not self.events.empty():
-            kind, payload = self.events.get()
+        changed, shown = False, []
+        for _ in range(self.MAX_EVENTS):
+            try:
+                kind, payload = self.events.get_nowait()
+            except queue.Empty:
+                break
             if kind == 'log' and self.mode == 'running':
-                self.output.configure(state='normal'); self.output.insert('end', payload + '\n')
-                self.output.see('end'); self.output.configure(state='disabled')
-                self.on_line(payload); changed = True
-            elif kind == 'event':
+                line, keep = payload
+                if keep:
+                    shown.append(line)
+                self.on_line(line); changed = True
+                continue
+            if shown and self.mode == 'running':   # lines come before whatever this event does to the screen
+                self.show_details_lines(shown)
+            shown = []
+            if kind == 'event':
                 name, data = payload
                 if name == 'plan':
                     self.plan = list(data['steps'])
@@ -2297,8 +2312,18 @@ class App:
                 self.busy = False
                 if self.mode == 'finished':
                     self.rechecked(payload)
+        if shown and self.mode == 'running':
+            self.show_details_lines(shown)
         if changed and self.mode == 'running':
             self.draw_steps(); self.draw_progress()
+
+    def show_details_lines(self, lines):
+        out = self.output
+        out.configure(state='normal'); out.insert('end', '\n'.join(lines) + '\n')
+        extra = int(out.index('end-1c').split('.')[0]) - 1 - self.MAX_DETAIL_LINES
+        if extra > 0:
+            out.delete('1.0', '%d.0' % (extra + 1))
+        out.see('end'); out.configure(state='disabled')
 
     def animate(self):
         """The little bits of life: blinking step marker, spinner, filling bar, end-screen sparkles."""

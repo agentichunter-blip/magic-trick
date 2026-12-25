@@ -363,7 +363,9 @@ class UsbTarget(Target):
     def __init__(self, port_name, log=print):
         super().__init__()
         import serial
-        port = serial.Serial(None, self.BAUD, timeout=0.25, dsrdtr=False, rtscts=False)
+        # A send that the Chromatic stops taking times out (an OSError) instead of waiting forever: cart work
+        # then reconnects and tries again.
+        port = serial.Serial(None, self.BAUD, timeout=0.25, write_timeout=10, dsrdtr=False, rtscts=False)
         port.port, port.dtr, port.rts = port_name, False, False
         port.open()
         self.port, self.seq, self._buf, self.deadline = port, 0, b'', 0
