@@ -18,7 +18,7 @@ class SaveSnapshot:
     size: int
 
 
-_SNAPSHOT_PREFIXES = ('Cartridge snapshot ', 'Game snapshot ')
+_SNAPSHOT_PREFIXES = ('Cartridge snapshot ', 'Game snapshot ', 'Cartridge save ')
 
 
 def _write_new(path, data):
@@ -62,6 +62,15 @@ def create_snapshot(directory, image, save=b'', *, title=None):
     return folder / (name + '.bin')
 
 
+def create_save_snapshot(directory, save, *, title=None):
+    """Archive just a cart's save memory (SKIP BACKUP leaves the ROM unread), returning the .sav."""
+    stem = re.sub(r'[^0-9A-Za-z.-]+', '-', title or 'cart').strip('.-') or 'cart'
+    stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S-%f')
+    name = '%s %s %08X' % (stem, stamp, cartridge.crc32(save))
+    folder = _publish(directory, _SNAPSHOT_PREFIXES[2], {name + '.sav': save}, stamp)
+    return folder / (name + '.sav')
+
+
 def create_game_snapshot(directory, game_name, files):
     """Archive SD save/RTC files with their exact basenames and return the folder."""
     if not files:
@@ -91,6 +100,8 @@ def list_save_snapshots(directory):
             folders.append((child, 'Cartridge'))
         elif child.name.startswith(_SNAPSHOT_PREFIXES[1]):
             folders.append((child, 'SD card'))
+        elif child.name.startswith(_SNAPSHOT_PREFIXES[2]):
+            folders.append((child, 'Cartridge save'))
     for folder, source in folders:
         for save in folder.iterdir():
             if save.suffix.lower() != '.sav' or save.is_symlink() or not save.is_file():

@@ -63,7 +63,7 @@ ROUTES = [('folder', 'CARD READER', 'Fastest. Take the SD card out of the Chroma
 SPINNER = '▖▘▝▗'
 # The Cartridge tab stays hidden until cartridge support is announced.
 CARTRIDGE = os.environ.get('MAGIC_TRICK_CARTRIDGE') != '0'   # the Cartridge tab (0 hides it)
-CART_OPS = ('cart_read', 'cart_write', 'cart_restore', 'cart_save_snapshot')
+CART_OPS = ('cart_read', 'cart_fresh', 'cart_write', 'cart_restore', 'cart_save_snapshot')
 STEPS.update({
     'cart_connect': ('CONNECTING', 'Opening the cartridge in your Chromatic.', 0.2),
     'cart_read_rom': ('READING ROM', 'Reading the full cartridge ROM from the Chromatic.', 1.8),
@@ -82,8 +82,9 @@ STEPS.update({
 CART_WRITE_STEPS = ['cart_connect', 'cart_check', 'cart_write', 'cart_verify', 'cart_write_save', 'cart_release']
 PLANS.update({'cart_read': ['cart_connect', 'cart_read_rom', 'cart_read_save', 'cart_release', 'cart_backup', 'cart_editor'],
               'cart_save_snapshot': ['cart_connect', 'cart_read_sd', 'cart_release', 'cart_backup', 'cart_editor'],
+              'cart_fresh': ['cart_connect', 'cart_read_save', 'cart_release', 'cart_backup', 'cart_editor'],
               'cart_write': CART_WRITE_STEPS, 'cart_restore': CART_WRITE_STEPS})
-TITLES.update({'cart_read': 'READING CART', 'cart_write': 'WRITING CART', 'cart_restore': 'RESTORING CART',
+TITLES.update({'cart_read': 'READING CART', 'cart_fresh': 'OPENING CART', 'cart_write': 'WRITING CART', 'cart_restore': 'RESTORING CART',
                'cart_save_snapshot': 'BACKING UP SAVE'})
 CART_ROUTES = [('wifi', 'WI-FI', 'Faster, no cable. Needs a Wi-Fi network (or the Chromatic\'s own hotspot).'),
                ('usb', 'USB', 'Plug in a USB cable. Slower; handy without Wi-Fi.')]
@@ -1085,6 +1086,9 @@ class App:
         for title, text, button, command, kind in [
                 ('READ CART', 'Back up the ROM and any save memory, then open the cartridge editor.',
                  'START ▶', self.begin_cart_read, 'primary'),
+                ('SKIP BACKUP', 'Don\'t read the cart first: choose new games and write them over everything '
+                 'on it. Much quicker on a big flash cart. Only its save memory is backed up.',
+                 'START ▶', self.begin_cart_fresh, 'secondary'),
                 ('RESTORE A CART BACKUP', 'Write a backup made here back onto the cart, exactly as it was.',
                  'CHOOSE ▶', self.begin_cart_restore, 'secondary')]:
             tile = tk.Frame(self.screen, bg=PANEL, highlightthickness=2,
@@ -1293,6 +1297,53 @@ class App:
         self.cart_result = ''
         self.run('cart_read', work, None)
 
+    def begin_cart_fresh(self):
+        """Open the editor on an empty cart without reading the ROM: for big flash carts whose contents don't
+        matter (SKIP BACKUP). The save memory (small) is still backed up. The write then checks every block and rewrites the
+        ones that differ, like a restore."""
+        if self.busy:
+            return
+        if not messagebox.askyesno('Skip the backup?', 'Everything on the cart is replaced by the games you choose '
+                                   'next, and its ROM isn\'t backed up first. Anything on it now that you don\'t '
+                                   'have elsewhere is lost when you write.\n\nThe cart\'s save memory is still '
+                                   'backed up. Nothing is written until you press WRITE TO CART.\n\nContinue?',
+                                   icon='warning'):
+            return
+        port = self.cart_connection()
+        if not port:
+            return
+
+        def work():
+            library.emit('step', key='cart_connect')
+            finish, cart = self.cart_open(port)
+            try:
+                if not cart.save_size:
+                    library.emit('plan', steps=[k for k in PLANS['cart_fresh'] if k not in ('cart_read_save',
+                                                                                          'cart_backup')])
+                save = b''
+                if cart.save_size:
+                    library.emit('step', key='cart_read_save')
+                    save = cart.read_save()
+                library.emit('step', key='cart_release')
+            except BaseException:
+                self.cart_done(cart, finish, failed=True); raise
+            self.cart_done(cart, finish)
+            path = None
+            if save:
+                library.emit('step', key='cart_backup')
+                path = cart_backups.create_save_snapshot(CART_BACKUPS, save)
+                print('Save memory backed up: %s (%d KB)' % (path, len(save) // 1024))
+            print('Skipping the backup of a %g MB cart: its ROM was not read.' % (cart.capacity / 1048576))
+            library.emit('step', key='cart_editor')
+            image = b'\xff' * cart.capacity   # stands in for the unread ROM: every block is checked when writing
+            info = cartridge.parse(image)
+            self.cart_loaded = {'image': image, 'info': info, 'backup': path, 'port': port, 'save': save,
+                                'games': [], 'mode': 'magic', 'own_art': None, 'erase_block': cart.erase_block,
+                                'fresh': True, 'no_rom_backup': True}
+        self.cart_loaded = None
+        self.cart_result = 'cart opened without a backup (the ROM was not read)'
+        self.run('cart_fresh', work, None)
+
     @staticmethod
     def cart_done(cart, finish, failed=False):
         """End the cart session and the connection. After a failure, an error while closing must not
@@ -1317,7 +1368,7 @@ class App:
         took = int(time.monotonic() - getattr(self, 'started', time.monotonic()))
         self.history.append('%s after %d:%02d: %s' % ('DONE' if error is None else 'STOPPED', took // 60, took % 60,
                                                      (self.cart_result or 'cart read') if error is None else error))
-        if error is None and self.operation == 'cart_read' and self.cart_loaded:
+        if error is None and self.operation in ('cart_read', 'cart_fresh') and self.cart_loaded:
             self.busy = True
             self.draw_steps()
             self.draw_progress()
@@ -1353,17 +1404,19 @@ class App:
         self.busy = False
         self.show_cartridge()
         self.status_dot.configure(fg=GREEN)
-        self.status_text.configure(text='BACKUP SAVED')
+        self.status_text.configure(text='NO ROM BACKUP' if self.cart.get('fresh') else 'BACKUP SAVED')
 
     # The editor: the cart's games, how full it gets, and WRITE.
     def cart_editor(self, state):
         info = state['info']
         size = '%g MB' % (info.capacity / 1048576)
         what = info.own_title or ('Magic Trick cart' if info.dedicated else 'no game of its own')
+        if state.get('fresh'):
+            what = 'not read: new games replace everything'
         head = tk.Frame(self.screen, bg=BG); head.pack(fill='x')
         self.label(head, '%s CART · %s' % (size, what.upper()), self.f_pixel, INK).pack(side='left')
         link = self.label(head, 'BACKUP FOLDER ▸', self.f_pixel, GREEN, cursor='hand2'); link.pack(side='right')
-        on_click(link, lambda e: self.open_folder(str(state['backup'].parent)))
+        on_click(link, lambda e: self.open_folder(str(state['backup'].parent if state.get('backup') else CART_BACKUPS)))
         row = tk.Frame(self.screen, bg=BG); row.pack(fill='x', side='bottom', pady=(6, 0))
         self.cart_write_button = PixelButton(row, 'WRITE TO CART ▶', self.begin_cart_write, self.f_pixel, 'primary')
         self.cart_write_button.pack(side='right')
@@ -1606,6 +1659,9 @@ class App:
                     'This write programs %d KB. %s' % (moved // 1024, 'With one game, the Chromatic starts '
                                                                'straight into it.' if dedicated and
                                                                len(state['games']) == 1 else ''))
+            if changed and state.get('fresh'):
+                note += (' The cart wasn\'t read, so every block of it is checked first, and only the ones that '
+                         'differ are rewritten.')
         else:
             note = problem
         warn = mode == 'replace' and own and own['notes']
@@ -1688,8 +1744,9 @@ class App:
             messagebox.showerror('Could not replace ROM', problem)
             return
         if own:
-            save_file = state['backup'].with_suffix('.sav')
-            if save_file.is_file():
+            backup = state.get('backup')   # None after SKIP BACKUP on a cart without save memory
+            save_file = backup.with_suffix('.sav') if backup else None
+            if save_file and save_file.is_file():
                 keep = messagebox.askyesnocancel('Carry over cartridge save?',
                     'The first game’s cartridge save is backed up at\n%s\n\nKeep the cartridge save for this build? '
                     'Choose No to clear the cartridge’s save memory or Cancel to leave the draft alone. '
@@ -1917,10 +1974,28 @@ class App:
             if clear:
                 lines.insert(1, 'Wipe the cart\'s save chip (%s\'s save is in your backup)' % (state['info'].own_title or 'the old'))
         listing = '\n'.join('• ' + l for l in lines[:10]) + ('\n…and %d more' % (len(lines) - 10) if len(lines) > 10 else '')
+        if state.get('fresh'):
+            if not messagebox.askyesno('Write over the whole cart?', (listing + '\n\n' if listing else '') +
+                                       'Everything on the cart is replaced: %d KB of new data is programmed, and '
+                                       'every block is checked first so only the ones that differ are rewritten. '
+                                       'The cart\'s ROM wasn\'t backed up.%s\n\nKeep the Chromatic on and '
+                                       'connected until it says DONE. Continue?' %
+                                       (moved // 1024, (' Its save memory is backed up in:\n%s' %
+                                                        state['backup'].parent) if state.get('backup') else ''),
+                                       icon='warning'):
+                return
+            port = self.cart_connection()
+            if not port:
+                return
+            save = b'\xff' * self.cart_save_size() if clear else None
+            self.cart_write_run('cart_write', None, target, port, check=False, save=save)
+            return
+        where = ('Your backup is saved in:\n%s' % state['backup'].parent if not state.get('no_rom_backup') else
+                 'The cart\'s ROM isn\'t backed up (you chose SKIP BACKUP).')
         if not messagebox.askyesno('Write to the cart?', (listing + '\n\n' if listing else '') +
-                                   'This erases %d flash blocks and programs %d KB. Your backup is saved in:\n%s\n\n'
+                                   'This erases %d flash blocks and programs %d KB. %s\n\n'
                                    'Keep the Chromatic on and connected until it says DONE. Continue?' %
-                                   (erases, moved // 1024, state['backup'].parent), icon='warning'):
+                                   (erases, moved // 1024, where), icon='warning'):
             return
         port = self.cart_connection()
         if not port:
@@ -2034,7 +2109,11 @@ class App:
                               % (already // 1024))
                 else:
                     # A restore: compare every block's checksum and rewrite only the ones that differ.
-                    differ = [o for o in blocks if cart.crc(o, unit) != cartridge.crc32(target[o:o + unit])]
+                    differ = []
+                    for i, o in enumerate(blocks):
+                        if cart.crc(o, unit) != cartridge.crc32(target[o:o + unit]):
+                            differ.append(o)
+                        library.progress(i + 1, len(blocks), 'blocks checked')
                     steps = [('erase', o, [o + b for b in range(0, unit, cartridge.BLOCK)
                                            if target[o + b:o + b + cartridge.BLOCK] != b'\xff' * cartridge.BLOCK])
                              for o in differ]
@@ -2094,6 +2173,7 @@ class App:
                                   'mode': self.cart_mode_of(info), 'own_rom': None, 'own_art': info.own_art})
                 self.cart.pop('game_save_resets', None)
                 self.cart.pop('stopped_target', None)
+                self.cart.pop('fresh', None)   # the cart now holds exactly this image
                 if write_save:
                     self.cart['save'] = saved_bytes
             print('The Chromatic reads %s games on the cart.' % games)
