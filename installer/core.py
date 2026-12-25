@@ -4,7 +4,7 @@ from pathlib import Path
 import fpga
 
 RELEASE = '1.0.0-beta.20'          # firmware this installer installs
-INSTALLER_VERSION = '1.0.0-beta.35'
+INSTALLER_VERSION = '1.0.0-beta.36'
 FIRMWARE_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'firmware'
 IMAGES = {
     'mcu': ('magic-trick-1.0.0-beta.20-mcu.bin', '017843d07a154fb3924f4a1f2c081682ef4b04254f5970ec023fe76c47c1a48d'),

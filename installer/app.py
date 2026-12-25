@@ -1065,7 +1065,7 @@ class App:
         self.label(self.screen, 'Put Game Gear, Master System, NES, Lynx and Game Boy games on a rewritable Game Boy cart: a ModRetro cart or '
                    'most flash carts. A Chromatic with Magic '
                    'Trick lists them under Games > Cartridge and plays them, even without an SD card. First the '
-                   'whole cart is copied to this computer as a backup.', self.f_body_big, INK,
+                   'whole cart is copied to this computer as a backup, unless you choose SKIP BACKUP.', self.f_body_big, INK,
                    wrap=840).pack(anchor='w')
         self.cart_route = getattr(self, 'cart_route', 'wifi')
         self.cart_route_picked = getattr(self, 'cart_route_picked', False)
@@ -1086,8 +1086,7 @@ class App:
         for title, text, button, command, kind in [
                 ('READ CART', 'Back up the ROM and any save memory, then open the cartridge editor.',
                  'START ▶', self.begin_cart_read, 'primary'),
-                ('SKIP BACKUP', 'Don\'t read the cart first: choose new games and write them over everything '
-                 'on it. Much quicker on a big flash cart. Only its save memory is backed up.',
+                ('SKIP BACKUP', 'Only the save memory is backed up; new games replace everything.',
                  'START ▶', self.begin_cart_fresh, 'secondary'),
                 ('RESTORE A CART BACKUP', 'Write a backup made here back onto the cart, exactly as it was.',
                  'CHOOSE ▶', self.begin_cart_restore, 'secondary')]:
