@@ -367,7 +367,7 @@ class App:
     # ---------- home ----------
     def show_home(self):
         self.clear(); self.mode = 'home'
-        self.label(self.screen, 'Game Boy, Game Boy Color, Game Gear, Master System, NES and Atari Lynx on one Chromatic. What would you like to do?',
+        self.label(self.screen, 'Game Boy, Game Boy Color, Game Gear, Master System, SG-1000, NES and Atari Lynx on one Chromatic. What would you like to do?',
                    self.f_body_big, INK, wrap=840).pack(anchor='w', pady=(4, 8))
         note = tk.Frame(self.screen, bg=BG); note.pack(fill='x')
         self.label(note, '! BETA: installed at your own risk. Magic Trick isn\'t made or supported by ModRetro and may '
@@ -412,7 +412,7 @@ class App:
             words = tk.Frame(tile, bg=PANEL); words.pack(side='left', fill='x', expand=True, padx=16, pady=7)
             self.label(words, 'CARTRIDGE', self.f_pixel, AMBER).pack(anchor='w')
             self.label(words, 'Back up a rewritable Game Boy cart (ModRetro carts, most flash carts) and put Game '
-                       'Gear, Master System, NES, Lynx and Game Boy games on it, with box art. No SD card needed to play them.', self.f_body, MUTED,
+                       'Gear, Master System, SG-1000, NES, Lynx and Game Boy games on it, with box art. No SD card needed to play them.', self.f_body, MUTED,
                        wrap=600).pack(anchor='w', pady=(3, 0))
             PixelButton(tile, 'OPEN ▶', self.show_cartridge, self.f_pixel, 'secondary').pack(side='right', padx=16)
         self.refresh_device()
@@ -445,7 +445,7 @@ class App:
         self.draw_routes()
         self.label(self.screen, '2. WHAT TO DO', self.f_pixel, ACCENT).pack(anchor='w', pady=(12, 4))
         for key, title, text, buttons in [
-                ('games', 'ADD GAMES', 'Pick game files (.gb .gbc .gg .sms .nes .lnx) or a folder of them. Zip files are '
+                ('games', 'ADD GAMES', 'Pick game files (.gb .gbc .gg .sms .sg .nes .lnx) or a folder of them. Zip files are '
                  'fine. No need to sort them: each game is put in its system\'s folder for you.',
                  [('FILES ▶', 'files'), ('FOLDER ▶', 'folder')]),
                 ('covers', 'GET BOX ART', 'Press START. It finds box art for every game on the card that has '
@@ -482,7 +482,7 @@ class App:
                 'can\'t include them, so you download them yourself:\n\n'
                 '1. Make an account at emumovies.com.\n'
                 '2. Find the "Video Snaps (SQ)" pack for each system you play: Game Boy, Game Boy Color, '
-                'Game Gear, Master System, NES or Atari Lynx.\n'
+                'Game Gear, Master System, SG-1000, NES or Atari Lynx.\n'
                 '3. Download every part of the pack (files ending in .part1.rar, .part2.rar and so on) into one '
                 'folder.\n'
                 '4. Open the first part to unzip it. Windows 11 can do this by itself. On a Mac, use a free app '
@@ -515,7 +515,7 @@ class App:
         sources = []
         if operation not in ('covers', 'cheats', 'remove'):
             if operation == 'games':
-                kinds = [('Games', '*.gb *.gbc *.gg *.sms *.nes *.lnx *.lyx *.zip'), ('All files', '*')]
+                kinds = [('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.zip'), ('All files', '*')]
             else:
                 kinds = [('Video clips', ' '.join('*' + e for e in sorted(library.VIDEO_EXTENSIONS))), ('All files', '*')]
             what = 'games' if operation == 'games' else 'gameplay clips'   # used in the picker titles
@@ -1062,7 +1062,7 @@ class App:
                     'secondary').pack(side='right', padx=(0, 8))
         if state:
             return self.cart_editor(state)
-        self.label(self.screen, 'Put Game Gear, Master System, NES, Lynx and Game Boy games on a rewritable Game Boy cart: a ModRetro cart or '
+        self.label(self.screen, 'Put Game Gear, Master System, SG-1000, NES, Lynx and Game Boy games on a rewritable Game Boy cart: a ModRetro cart or '
                    'most flash carts. A Chromatic with Magic '
                    'Trick lists them under Games > Cartridge and plays them, even without an SD card. First the '
                    'whole cart is copied to this computer as a backup, unless you choose SKIP BACKUP.', self.f_body_big, INK,
@@ -1675,7 +1675,7 @@ class App:
 
     def cart_add_games(self):
         paths = list(ask_open_filenames(title='Choose games for the cart', filetypes=[
-            ('Games', '*.gb *.gbc *.gg *.sms *.nes *.lnx *.lyx *.zip'), ('All files', '*')]))
+            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.zip'), ('All files', '*')]))
         if not paths:
             return
         have = {g.name.lower() for g in self.cart['games']}

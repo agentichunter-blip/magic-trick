@@ -54,7 +54,7 @@ def pack_path(game_path):
 
 
 def cheat_system(game_path, system):
-    """The cheat database a game uses, or None (Master System and Lynx games have no cheat engine)."""
+    """The cheat database a game uses, or None (Master System, SG-1000 and Lynx games have no cheat engine)."""
     ext = os.path.splitext(game_path)[1].lower()
     return system if system in SYSTEMS and prepare_cheats.ROM_EXTENSIONS[system] == ext else None
 

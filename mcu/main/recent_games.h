@@ -3,7 +3,7 @@
 #include <stddef.h>
 
 enum { RECENT_GAMES_LIMIT = 20, RECENT_GAME_PATH_SIZE = 320 };
-typedef enum { kRecentNone, kRecentGB, kRecentGBC, kRecentGG, kRecentLynx, kRecentSMS, kRecentNES } RecentSystem_t;
+typedef enum { kRecentNone, kRecentGB, kRecentGBC, kRecentGG, kRecentLynx, kRecentSMS, kRecentNES, kRecentSG } RecentSystem_t;
 typedef struct {
     size_t Count;
     char Paths[RECENT_GAMES_LIMIT][RECENT_GAME_PATH_SIZE];

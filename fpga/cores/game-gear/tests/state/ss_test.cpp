@@ -34,7 +34,8 @@ struct Sim {
         check(!rom.empty(), "ROM missing");
         // Mirror the ROM through the 4 MiB ROM window like a power-of-two image.
         for (uint32_t a = 0; a < 0x400000; a++) psram[ROM_BASE + a] = rom[a % rom.size()];
-        sms = std::getenv("GG_SMS") != nullptr;
+        sms = std::getenv("GG_SMS") != nullptr || std::getenv("GG_SG") != nullptr;
+        d.sg = std::getenv("GG_SG") != nullptr;  // SG-1000: SMS mode, TMS9918 palette
         start_button = sms ? 16 : 64;  // SMS: Start is Pause; use button 1
         d.sms = sms; d.stretch = std::getenv("GG_STRETCH") != nullptr;
         d.clk = 0; d.reset_n = 0; d.buttons = 0; d.gg_clear = 0;

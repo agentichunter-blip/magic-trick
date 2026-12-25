@@ -7,7 +7,7 @@
  * Size comes from the file: the header size nibble can describe only the
  * checksummed prefix (as seen in real cartridge images).
  * This initial path assumes the adapter's Sega mapper, not autodetection.
- * Master System games (.sms, run on the same core in SMS mode) are accepted
+ * Master System and SG-1000 games (.sms, .sg: run on the same core in SMS mode) are accepted
  * without a header (many Japanese cartridges have none) and in any region,
  * in whole 8 KiB pages up to 4 MiB; the core mirrors a size that is not a
  * power of two by the MCU's upload (see UploadRomPatched). */

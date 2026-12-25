@@ -5,6 +5,7 @@ module gg_board_core(
  input clk, reset_n, rom_ready, quiesce,
  // Master System mode (gg=0): full 256x192 picture, Pause button NMI.
  input sms,
+ input sg,      // SG-1000 game (SMS mode, TMS9918 palette)
  input [6:0] buttons,
  input [7:0] rom_do,
  output [23:0] rom_a,
@@ -210,7 +211,7 @@ system core(
  .y(y),
  .vcounter_cpu(vcounter_cpu),
  .color(color),
- .palettemode('0),
+ .palettemode(sg),
  .mask_column(mask_column),
  .black_column(sms),   // a masked left column (8 pixels of backdrop colour) is drawn black
  .smode_M1(smode_M1),

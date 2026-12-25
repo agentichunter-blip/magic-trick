@@ -129,10 +129,12 @@ module emu_system_top
         if(xreset) quiet_x<=0;else quiet_x<={quiet_x[0],virtual_quiesce_h};
     end
     // Master System game: the MCU sets cartridge type 'S' at PREPARE (core in
-    // reset). The stretch setting may change at any time (next frame).
-    (* ASYNC_REG="TRUE" *) reg [1:0] sms_x=0,stretch_x=0;
+    // reset). SG-1000 games (type 'G') run in the same mode with the TMS9918
+    // palette (sg_x). The stretch setting may change at any time (next frame).
+    (* ASYNC_REG="TRUE" *) reg [1:0] sms_x=0,sg_x=0,stretch_x=0;
     always @(posedge xclk) begin
-        sms_x<={sms_x[0],virtual_cart_type==8'h53};
+        sms_x<={sms_x[0],virtual_cart_type==8'h53 || virtual_cart_type==8'h47};
+        sg_x<={sg_x[0],virtual_cart_type==8'h47};
         stretch_x<={stretch_x[0],smsStretch};
     end
     wire rom_ready,rom_idle,rom_fault,video_overflow;
@@ -169,7 +171,7 @@ module emu_system_top
     wire [15:0] audio_left,audio_right;
     wire [15:0] gg_left_raw,gg_right_raw;
     gg_board_core core(.gg_code(gg_code_x), .gg_clear(gg_clear_x), .clk(xclk),.reset_n(!core_reset_x),
-        .rom_ready(rom_ready),.quiesce(quiet_x[1]),.sms(sms_x[1]),.buttons(buttons_x),
+        .rom_ready(rom_ready),.quiesce(quiet_x[1]),.sms(sms_x[1]),.sg(sg_x[1]),.buttons(buttons_x),
         .rom_do(rom_byte),.rom_a(rom_address),.rom_rd(rom_read),
         .color(color),.x(pixel_x),.y(pixel_y),.ce_pix(pixel),
         .audioL(audio_left),.audioR(audio_right),.hblank(),.vblank(),
@@ -213,7 +215,7 @@ module emu_system_top
     // Without it the raw PSG square waves reach the 131 kHz I2S output unfiltered.
     // Master System on the speaker: cut the bass the speaker buzzes on (gg_audio_lpf.sv).
     (* ASYNC_REG="TRUE" *) reg [1:0] sms_h=0;
-    always @(posedge hclk) sms_h<={sms_h[0],virtual_cart_type==8'h53};
+    always @(posedge hclk) sms_h<={sms_h[0],virtual_cart_type==8'h53 || virtual_cart_type==8'h47};
     gg_audio_lpf u_audio_lpf(
         .clk(hclk),.reset(reset_h_sync[1]),.bass_cut(sms_h[1] && !hHeadphones),
         .in_l(gg_left_raw),.in_r(gg_right_raw),

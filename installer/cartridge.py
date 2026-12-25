@@ -1,4 +1,4 @@
-"""Magic Trick carts: Game Gear, Master System, NES, Lynx and Game Boy games on a reflashable Game
+"""Magic Trick carts: Game Gear, Master System, SG-1000, NES, Lynx and Game Boy games on a reflashable Game
 Boy cart (ModRetro carts), for the installer's Cartridge tab and mcu/tools/mtcart.py.
 
 A cart either keeps its own Game Boy game (games go in the flash after it) or
@@ -32,7 +32,7 @@ DIR1_MAGIC, ENTRY1_MAGIC = b'MAGICTRICKCART01', b'MTE1'
 DIR2_MAGIC, ENTRY2_MAGIC = b'MAGICTRICKCART02', b'MTE2'
 SLOTS1, SLOT1_BASE, SLOT1_SIZE = 10, 64, 96
 DIR2_HEADER, ENTRY2_SIZE = 64, 128
-SYSTEMS = {'.gg': 1, '.sms': 1, '.nes': 3, '.lnx': 2, '.lyx': 2, '.o': 2, '.gb': 0, '.gbc': 0}
+SYSTEMS = {'.gg': 1, '.sms': 1, '.sg': 1, '.nes': 3, '.lnx': 2, '.lyx': 2, '.o': 2, '.gb': 0, '.gbc': 0}
 SYSTEM_NAMES = {0: 'Game Boy', 1: 'Game Gear', 2: 'Atari Lynx', 3: 'NES'}
 ART_SIZE = 16 + 128 * 92 * 2         # the menu's .cma box art (library.COVER_BYTES)
 ASSETS = Path(__file__).resolve().parent / 'assets'
@@ -92,8 +92,8 @@ class Game:
 
     @property
     def system_name(self):
-        """Master System games share the Game Gear core (system 1) but keep their own name."""
-        return 'Master System' if Path(self.name).suffix.lower() == '.sms' else SYSTEM_NAMES[self.system]
+        """Master System and SG-1000 games share the Game Gear core (system 1) but keep their own name."""
+        return {'.sms': 'Master System', '.sg': 'SG-1000'}.get(Path(self.name).suffix.lower(), SYSTEM_NAMES[self.system])
 
 
 @dataclass
@@ -118,7 +118,7 @@ def check_name(name):
     if not 0 < len(raw) < NAME_SIZE or '/' in name or '\\' in name or name.startswith('.'):
         raise CartError('Game names must be 1 to %d characters: %r' % (NAME_SIZE - 1, name))
     if Path(name).suffix.lower() not in SYSTEMS:
-        raise CartError('Not a Game Boy, Game Gear, Master System, NES or Lynx game: %s' % name)
+        raise CartError('Not a Game Boy, Game Gear, Master System, SG-1000, NES or Lynx game: %s' % name)
     return raw
 
 

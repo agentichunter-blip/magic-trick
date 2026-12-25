@@ -18,8 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 GAMES, ART, VIDEO, CHEATS = 'CHROMAGIC/BACKUPS', 'CHROMAGIC/ART', 'CHROMAGIC/VIDEO', 'CHROMAGIC/CHEATS'
-EXTENSIONS = {'.gb': 'GB', '.gbc': 'GBC', '.gg': 'GG', '.sms': 'SMS', '.nes': 'NES', '.lnx': 'LYNX', '.lyx': 'LYNX'}
-SYSTEM_NAMES = {'GB': 'Game Boy', 'GBC': 'Game Boy Color', 'GG': 'Game Gear', 'SMS': 'Master System', 'NES': 'NES', 'LYNX': 'Lynx'}
+EXTENSIONS = {'.gb': 'GB', '.gbc': 'GBC', '.gg': 'GG', '.sms': 'SMS', '.sg': 'SG', '.nes': 'NES', '.lnx': 'LYNX', '.lyx': 'LYNX'}
+SYSTEM_NAMES = {'GB': 'Game Boy', 'GBC': 'Game Boy Color', 'GG': 'Game Gear', 'SMS': 'Master System', 'SG': 'SG-1000', 'NES': 'NES', 'LYNX': 'Lynx'}
 VIDEO_EXTENSIONS = {'.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v'}
 
 # Which pack catalogues to try for each system folder, in order (PACK_FORMAT.md "Shared catalogues").
@@ -30,6 +30,7 @@ PACKS = {
     'GG': [('sega', 'GameGear')],
     # Game Gear releases that run in Master System mode are .sms files too.
     'SMS': [('sega', 'SMS'), ('sega', 'GameGear')],
+    'SG': [('sega', 'SG-1000')],
     'NES': [('nintendo-consoles', 'NES')],
     'LYNX': [('atari', 'AtariLynx')],
 }
@@ -679,7 +680,7 @@ def add_games(target, sources, log=print, cheats=True):
     emit('step', key='lib_scan')
     games = collect_games(sources)
     if not games:
-        raise ValueError('No games found there. Pick .gb, .gbc, .gg, .sms, .nes, .lnx or .lyx files, or zip files with '
+        raise ValueError('No games found there. Pick .gb, .gbc, .gg, .sms, .sg, .nes, .lnx or .lyx files, or zip files with '
                          'them inside.')
     on_card = {}
     for path, size, system in card_games(target):

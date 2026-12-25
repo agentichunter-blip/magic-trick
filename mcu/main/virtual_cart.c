@@ -148,8 +148,9 @@ typedef struct {
     uint8_t ConfigurationHigh;
     uint8_t MapperSelect;
     bool Mbc1m;
-    bool GameGear;  /* Game Gear core: .gg, and .sms (Master System mode) */
-    bool Sms;
+    bool GameGear;  /* Game Gear core: .gg, and .sms / .sg (Master System mode) */
+    bool Sms;       /* Master System mode: .sms and .sg */
+    bool Sg;        /* SG-1000 (.sg): Master System mode with the TMS9918 palette */
     bool Lynx;
     LynxRomInfo_t LynxRom;
     bool Nes;
@@ -382,7 +383,7 @@ static esp_err_t ResolvePath(const char *pInput, char Output[kPathSize])
     const char *pDot = strrchr(Output, '.');
     if (pDot == NULL || (pSlash != NULL && pDot < pSlash) ||
         (strcasecmp(pDot, ".gb") != 0 && strcasecmp(pDot, ".gbc") != 0 && strcasecmp(pDot, ".gg") != 0 &&
-         strcasecmp(pDot, ".sms") != 0 && strcasecmp(pDot, ".nes") != 0 &&
+         strcasecmp(pDot, ".sms") != 0 && strcasecmp(pDot, ".sg") != 0 && strcasecmp(pDot, ".nes") != 0 &&
          strcasecmp(pDot, ".lnx") != 0 && strcasecmp(pDot, ".lyx") != 0 && strcasecmp(pDot, ".o") != 0))
     {
         return ESP_ERR_NOT_SUPPORTED;
@@ -2031,7 +2032,8 @@ static esp_err_t RunLoad(const char *pPath)
      * isn't there yet (the cartridge is being read anyway). */
     if (FromCart && CartStore_CanReadCart()) CartStore_SyncArt();
     const char *extension=strrchr(pPath,'.');
-    Info.Sms=extension && !strcasecmp(extension,".sms");
+    Info.Sg=extension && !strcasecmp(extension,".sg");
+    Info.Sms=extension && (!strcasecmp(extension,".sms") || Info.Sg);
     Info.GameGear=extension && (!strcasecmp(extension,".gg") || Info.Sms);
     Info.Lynx=CoreSwitch_SystemForPath(pPath)==kCoreSystem_Lynx;
     Info.Nes=CoreSwitch_SystemForPath(pPath)==kCoreSystem_NES;
@@ -2075,9 +2077,10 @@ static esp_err_t RunLoad(const char *pPath)
         if(Result==ESP_OK && !Info.Sms) Result=Cheats_Prepare(pPath,pRom,&Cheats);
         Info.MappedRomSize=kMaximumRomSize;
         /* Cartridge type 'S' at PREPARE puts the Game Gear core in Master
-         * System mode (emu_system_top.v); 0 is a Game Gear game. */
-        if (Info.Sms) Info.Configuration=(uint16_t)('S' << 3);
-        snprintf(Info.Title,sizeof(Info.Title),Info.Sms ? "MASTER SYSTEM" : "GAME GEAR");
+         * System mode (emu_system_top.v), 'G' in Master System mode with the
+         * SG-1000's TMS9918 palette; 0 is a Game Gear game. */
+        if (Info.Sms) Info.Configuration=(uint16_t)((Info.Sg ? 'G' : 'S') << 3);
+        snprintf(Info.Title,sizeof(Info.Title),Info.Sg ? "SG-1000" : Info.Sms ? "MASTER SYSTEM" : "GAME GEAR");
     } else {
         Result = DecodeHeader(pRom, &Info);
         if (Result == ESP_OK) Result = Cheats_Prepare(pPath, pRom, &Cheats);

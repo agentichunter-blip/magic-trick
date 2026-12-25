@@ -79,3 +79,4 @@ set_multicycle_path -from [get_regs {u_emu_system_top/core/core_0/mapper_banking
 # Master System mode (emu_system_top.v sms_x): set at PREPARE while the core is
 # held in reset and constant while it runs.
 set_false_path -from [get_regs {u_emu_system_top/sms_x*}]
+set_false_path -from [get_regs {u_emu_system_top/sg_x*}]

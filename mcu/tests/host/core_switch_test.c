@@ -107,6 +107,7 @@ int main(void) {
  assert(CoreSwitch_NextCore(kCoreSystem_Lynx)==kCoreSystem_GB && CoreSwitch_NextCore(kCoreSystem_GG)==kCoreSystem_NES &&
         CoreSwitch_NextCore(kCoreSystem_NES)==kCoreSystem_Lynx && CoreSwitch_NextCore(kCoreSystem_GB)==kCoreSystem_GG);
  assert(CoreSwitch_SystemForPath("/x/Game.NES")==kCoreSystem_NES && CoreSwitch_SystemForPath("/x/Game.sms")==kCoreSystem_GG);
+ assert(CoreSwitch_SystemForPath("/x/Game.SG")==kCoreSystem_GG);
  CoreSwitch_ObserveVersion(50,4);assert(CoreSwitch_IsCore(kCoreSystem_NES));
  CoreSwitch_ObserveVersion(50,5);assert(!CoreSwitch_IsSupported());
  Stored[0]=0;StoredHops=-1;

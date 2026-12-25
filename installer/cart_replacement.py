@@ -6,8 +6,8 @@ import cartridge
 
 
 # File types that run the same way. Game Gear and Master System share a core but not a mode, and the row
-# keeps its name (and so its extension), so a .gg row takes only .gg files and a .sms row only .sms files.
-SAME_KIND = [{'.gb', '.gbc'}, {'.gg'}, {'.sms'}, {'.nes'}, {'.lnx', '.lyx', '.o'}]
+# keeps its name (and so its extension), so a .gg row takes only .gg files, a .sms row only .sms files and a .sg row only .sg files.
+SAME_KIND = [{'.gb', '.gbc'}, {'.gg'}, {'.sms'}, {'.sg'}, {'.nes'}, {'.lnx', '.lyx', '.o'}]
 
 
 def replace_game(game, filename, data):
