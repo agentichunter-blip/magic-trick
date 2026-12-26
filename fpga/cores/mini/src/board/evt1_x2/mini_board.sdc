@@ -37,7 +37,7 @@ set_max_delay -from [get_regs {u_emu_system_top/audio_cdc/held_*_s0}] -to [get_r
 set_max_delay -from [get_regs {u_emu_system_top/video_cdc/fifo/wgray_*_s0}] -to [get_regs {u_emu_system_top/video_cdc/fifo/wm_*_s0}] 14
 set_max_delay -from [get_regs {u_emu_system_top/video_cdc/fifo/rgray_*_s0}] -to [get_regs {u_emu_system_top/video_cdc/fifo/rm_*_s0}] 50
 
-# Mini core (mini_board_core.sv): the 2600 and Supervision netlists were written for
+# Mini core (mini_board_core.sv): the 2600 and Arduboy netlists were written for
 # slow clocks. Their ticks are spaced (GAP) and the board reads their outputs only
 # after they settle, so these paths have several xclk. CHIP-8 ticks every clock
 # (single-cycle). The ROM byte is held 2 clocks before a tick; buttons and reset
@@ -67,49 +67,50 @@ set_multicycle_path -from [get_regs {u_emu_system_top/core/rom_byte_*}] -to [get
 set_multicycle_path -from [get_regs {u_emu_system_top/core/rom_byte_*}] -to [get_regs {u_emu_system_top/core/a26/*}] -hold -end 1
 set_multicycle_path -from [get_regs {u_emu_system_top/core/rom_byte_*}] -to [get_pins {u_emu_system_top/core/a26/*/AD* u_emu_system_top/core/a26/*/DI* u_emu_system_top/core/a26/*/WRE* u_emu_system_top/core/a26/*/CE*}] -setup -end 2
 set_multicycle_path -from [get_regs {u_emu_system_top/core/rom_byte_*}] -to [get_pins {u_emu_system_top/core/a26/*/AD* u_emu_system_top/core/a26/*/DI* u_emu_system_top/core/a26/*/WRE* u_emu_system_top/core/a26/*/CE*}] -hold -end 1
-# sv: ticks at least 3 xclk apart; outputs used 2 (tick decision, ROM request) or 3 (capture) clocks after a tick
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sv/*}] -to [get_regs {u_emu_system_top/core/sv/*}] -setup -end 3
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sv/*}] -to [get_regs {u_emu_system_top/core/sv/*}] -hold -end 2
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sv/*}] -to [get_pins {u_emu_system_top/core/sv/*/AD* u_emu_system_top/core/sv/*/DI* u_emu_system_top/core/sv/*/WRE* u_emu_system_top/core/sv/*/CE*}] -setup -end 3
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sv/*}] -to [get_pins {u_emu_system_top/core/sv/*/AD* u_emu_system_top/core/sv/*/DI* u_emu_system_top/core/sv/*/WRE* u_emu_system_top/core/sv/*/CE*}] -hold -end 2
-set_multicycle_path -through [get_pins {u_emu_system_top/core/sv/*/DO*}] -to [get_regs {u_emu_system_top/core/sv/*}] -setup -end 3
-set_multicycle_path -through [get_pins {u_emu_system_top/core/sv/*/DO*}] -to [get_regs {u_emu_system_top/core/sv/*}] -hold -end 2
-set_multicycle_path -through [get_pins {u_emu_system_top/core/sv/*/DO*}] -to [get_pins {u_emu_system_top/core/sv/*/AD* u_emu_system_top/core/sv/*/DI* u_emu_system_top/core/sv/*/WRE* u_emu_system_top/core/sv/*/CE*}] -setup -end 3
-set_multicycle_path -through [get_pins {u_emu_system_top/core/sv/*/DO*}] -to [get_pins {u_emu_system_top/core/sv/*/AD* u_emu_system_top/core/sv/*/DI* u_emu_system_top/core/sv/*/WRE* u_emu_system_top/core/sv/*/CE*}] -hold -end 2
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sv/*}] -to [get_regs {u_emu_system_top/core/cap_*}] -setup -end 3
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sv/*}] -to [get_regs {u_emu_system_top/core/cap_*}] -hold -end 2
-set_multicycle_path -through [get_pins {u_emu_system_top/core/sv/*/DO*}] -to [get_regs {u_emu_system_top/core/cap_*}] -setup -end 3
-set_multicycle_path -through [get_pins {u_emu_system_top/core/sv/*/DO*}] -to [get_regs {u_emu_system_top/core/cap_*}] -hold -end 2
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sv/*}] -to [get_regs {u_emu_system_top/core/dec_fire_s* u_emu_system_top/core/rom_address_* u_emu_system_top/core/req_addr_* u_emu_system_top/core/rom_read_s* u_emu_system_top/core/pending_s* u_emu_system_top/core/rom_byte_valid_s* u_emu_system_top/core/rom_byte_old_s*}] -setup -end 2
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sv/*}] -to [get_regs {u_emu_system_top/core/dec_fire_s* u_emu_system_top/core/rom_address_* u_emu_system_top/core/req_addr_* u_emu_system_top/core/rom_read_s* u_emu_system_top/core/pending_s* u_emu_system_top/core/rom_byte_valid_s* u_emu_system_top/core/rom_byte_old_s*}] -hold -end 1
-set_multicycle_path -through [get_pins {u_emu_system_top/core/sv/*/DO*}] -to [get_regs {u_emu_system_top/core/dec_fire_s* u_emu_system_top/core/rom_address_* u_emu_system_top/core/req_addr_* u_emu_system_top/core/rom_read_s* u_emu_system_top/core/pending_s* u_emu_system_top/core/rom_byte_valid_s* u_emu_system_top/core/rom_byte_old_s*}] -setup -end 2
-set_multicycle_path -through [get_pins {u_emu_system_top/core/sv/*/DO*}] -to [get_regs {u_emu_system_top/core/dec_fire_s* u_emu_system_top/core/rom_address_* u_emu_system_top/core/req_addr_* u_emu_system_top/core/rom_read_s* u_emu_system_top/core/pending_s* u_emu_system_top/core/rom_byte_valid_s* u_emu_system_top/core/rom_byte_old_s*}] -hold -end 1
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sysin_*}] -to [get_regs {u_emu_system_top/core/sv/*}] -setup -end 3
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sysin_*}] -to [get_regs {u_emu_system_top/core/sv/*}] -hold -end 2
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sysin_*}] -to [get_pins {u_emu_system_top/core/sv/*/AD* u_emu_system_top/core/sv/*/DI* u_emu_system_top/core/sv/*/WRE* u_emu_system_top/core/sv/*/CE*}] -setup -end 3
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sysin_*}] -to [get_pins {u_emu_system_top/core/sv/*/AD* u_emu_system_top/core/sv/*/DI* u_emu_system_top/core/sv/*/WRE* u_emu_system_top/core/sv/*/CE*}] -hold -end 2
-set_multicycle_path -from [get_regs {u_emu_system_top/core/rom_byte_*}] -to [get_regs {u_emu_system_top/core/sv/*}] -setup -end 2
-set_multicycle_path -from [get_regs {u_emu_system_top/core/rom_byte_*}] -to [get_regs {u_emu_system_top/core/sv/*}] -hold -end 1
-set_multicycle_path -from [get_regs {u_emu_system_top/core/rom_byte_*}] -to [get_pins {u_emu_system_top/core/sv/*/AD* u_emu_system_top/core/sv/*/DI* u_emu_system_top/core/sv/*/WRE* u_emu_system_top/core/sv/*/CE*}] -setup -end 2
-set_multicycle_path -from [get_regs {u_emu_system_top/core/rom_byte_*}] -to [get_pins {u_emu_system_top/core/sv/*/AD* u_emu_system_top/core/sv/*/DI* u_emu_system_top/core/sv/*/WRE* u_emu_system_top/core/sv/*/CE*}] -hold -end 1
-# The info block, the system number and the Supervision mask are written while nothing
+# ab (Arduboy): ticks at least 4 xclk apart; outputs captured 4 clocks after a tick. Its data RAM
+# (ab-rtl/ab_ram.v) runs on its own enable 2 clocks after each tick (the falling edge it was
+# written for): 2 clocks from the registers to it and from it to the registers.
+set_multicycle_path -from [get_regs {u_emu_system_top/core/ab/*}] -to [get_regs {u_emu_system_top/core/ab/*}] -setup -end 4
+set_multicycle_path -from [get_regs {u_emu_system_top/core/ab/*}] -to [get_regs {u_emu_system_top/core/ab/*}] -hold -end 3
+set_multicycle_path -from [get_regs {u_emu_system_top/core/ab/*}] -to [get_pins {u_emu_system_top/core/ab/*/AD* u_emu_system_top/core/ab/*/DI* u_emu_system_top/core/ab/*/WRE* u_emu_system_top/core/ab/*/CE*}] -setup -end 4
+set_multicycle_path -from [get_regs {u_emu_system_top/core/ab/*}] -to [get_pins {u_emu_system_top/core/ab/*/AD* u_emu_system_top/core/ab/*/DI* u_emu_system_top/core/ab/*/WRE* u_emu_system_top/core/ab/*/CE*}] -hold -end 3
+set_multicycle_path -through [get_pins {u_emu_system_top/core/ab/*/DO*}] -to [get_regs {u_emu_system_top/core/ab/*}] -setup -end 4
+set_multicycle_path -through [get_pins {u_emu_system_top/core/ab/*/DO*}] -to [get_regs {u_emu_system_top/core/ab/*}] -hold -end 3
+set_multicycle_path -through [get_pins {u_emu_system_top/core/ab/*/DO*}] -to [get_pins {u_emu_system_top/core/ab/*/AD* u_emu_system_top/core/ab/*/DI* u_emu_system_top/core/ab/*/WRE* u_emu_system_top/core/ab/*/CE*}] -setup -end 4
+set_multicycle_path -through [get_pins {u_emu_system_top/core/ab/*/DO*}] -to [get_pins {u_emu_system_top/core/ab/*/AD* u_emu_system_top/core/ab/*/DI* u_emu_system_top/core/ab/*/WRE* u_emu_system_top/core/ab/*/CE*}] -hold -end 3
+set_multicycle_path -from [get_regs {u_emu_system_top/core/ab/*}] -to [get_regs {u_emu_system_top/core/cap_*}] -setup -end 4
+set_multicycle_path -from [get_regs {u_emu_system_top/core/ab/*}] -to [get_regs {u_emu_system_top/core/cap_*}] -hold -end 3
+set_multicycle_path -through [get_pins {u_emu_system_top/core/ab/*/DO*}] -to [get_regs {u_emu_system_top/core/cap_*}] -setup -end 4
+set_multicycle_path -through [get_pins {u_emu_system_top/core/ab/*/DO*}] -to [get_regs {u_emu_system_top/core/cap_*}] -hold -end 3
+set_multicycle_path -from [get_regs {u_emu_system_top/core/sysin_*}] -to [get_regs {u_emu_system_top/core/ab/*}] -setup -end 4
+set_multicycle_path -from [get_regs {u_emu_system_top/core/sysin_*}] -to [get_regs {u_emu_system_top/core/ab/*}] -hold -end 3
+set_multicycle_path -from [get_regs {u_emu_system_top/core/sysin_*}] -to [get_pins {u_emu_system_top/core/ab/*/AD* u_emu_system_top/core/ab/*/DI* u_emu_system_top/core/ab/*/WRE* u_emu_system_top/core/ab/*/CE*}] -setup -end 4
+set_multicycle_path -from [get_regs {u_emu_system_top/core/sysin_*}] -to [get_pins {u_emu_system_top/core/ab/*/AD* u_emu_system_top/core/ab/*/DI* u_emu_system_top/core/ab/*/WRE* u_emu_system_top/core/ab/*/CE*}] -hold -end 3
+set_multicycle_path -from [get_regs {u_emu_system_top/core/ab_load_*}] -to [get_regs {u_emu_system_top/core/ab/*}] -setup -end 4
+set_multicycle_path -from [get_regs {u_emu_system_top/core/ab_load_*}] -to [get_regs {u_emu_system_top/core/ab/*}] -hold -end 3
+set_multicycle_path -from [get_regs {u_emu_system_top/core/ab_load_*}] -to [get_pins {u_emu_system_top/core/ab/*/AD* u_emu_system_top/core/ab/*/DI* u_emu_system_top/core/ab/*/WRE* u_emu_system_top/core/ab/*/CE*}] -setup -end 4
+set_multicycle_path -from [get_regs {u_emu_system_top/core/ab_load_*}] -to [get_pins {u_emu_system_top/core/ab/*/AD* u_emu_system_top/core/ab/*/DI* u_emu_system_top/core/ab/*/WRE* u_emu_system_top/core/ab/*/CE*}] -hold -end 3
+# the falling-edge RAM (after the general ones above: these are more specific)
+set_multicycle_path -from [get_regs {u_emu_system_top/core/ab/*}] -to [get_pins {u_emu_system_top/core/ab/i_cpu_ram_nib_*__ram/AD* u_emu_system_top/core/ab/i_cpu_ram_nib_*__ram/DI* u_emu_system_top/core/ab/i_cpu_ram_nib_*__ram/WRE* u_emu_system_top/core/ab/i_cpu_ram_nib_*__ram/CE*}] -setup -end 2
+set_multicycle_path -from [get_regs {u_emu_system_top/core/ab/*}] -to [get_pins {u_emu_system_top/core/ab/i_cpu_ram_nib_*__ram/AD* u_emu_system_top/core/ab/i_cpu_ram_nib_*__ram/DI* u_emu_system_top/core/ab/i_cpu_ram_nib_*__ram/WRE* u_emu_system_top/core/ab/i_cpu_ram_nib_*__ram/CE*}] -hold -end 1
+set_multicycle_path -through [get_pins {u_emu_system_top/core/ab/i_cpu_ram_nib_*__ram/DO*}] -to [get_regs {u_emu_system_top/core/ab/*}] -setup -end 2
+set_multicycle_path -through [get_pins {u_emu_system_top/core/ab/i_cpu_ram_nib_*__ram/DO*}] -to [get_regs {u_emu_system_top/core/ab/*}] -hold -end 1
+set_multicycle_path -through [get_pins {u_emu_system_top/core/ab/i_cpu_ram_nib_*__ram/DO*}] -to [get_regs {u_emu_system_top/core/cap_*}] -setup -end 2
+set_multicycle_path -through [get_pins {u_emu_system_top/core/ab/i_cpu_ram_nib_*__ram/DO*}] -to [get_regs {u_emu_system_top/core/cap_*}] -hold -end 1
+# The info block and the system number are written while nothing
 # ticks (S_INFO), then held for 4 clocks (S_SETTLE) before any use; they never change while
 # a game runs.
-set_multicycle_path -from [get_regs {u_emu_system_top/core/info_v_*}] -to [get_regs {u_emu_system_top/core/* u_emu_system_top/core/a26/* u_emu_system_top/core/sv/* u_emu_system_top/core/c8/* u_emu_system_top/core/ss/*}] -setup -end 2
-set_multicycle_path -from [get_regs {u_emu_system_top/core/info_v_*}] -to [get_regs {u_emu_system_top/core/* u_emu_system_top/core/a26/* u_emu_system_top/core/sv/* u_emu_system_top/core/c8/* u_emu_system_top/core/ss/*}] -hold -end 1
-set_multicycle_path -from [get_regs {u_emu_system_top/core/info_v_*}] -to [get_pins {u_emu_system_top/core/a26/*/AD* u_emu_system_top/core/a26/*/DI* u_emu_system_top/core/a26/*/CE* u_emu_system_top/core/a26/*/WRE* u_emu_system_top/core/sv/*/AD* u_emu_system_top/core/sv/*/DI* u_emu_system_top/core/sv/*/CE* u_emu_system_top/core/sv/*/WRE* u_emu_system_top/core/c8/*/AD* u_emu_system_top/core/c8/*/DI* u_emu_system_top/core/c8/*/CE* u_emu_system_top/core/c8/*/WRE*}] -setup -end 2
-set_multicycle_path -from [get_regs {u_emu_system_top/core/info_v_*}] -to [get_pins {u_emu_system_top/core/a26/*/AD* u_emu_system_top/core/a26/*/DI* u_emu_system_top/core/a26/*/CE* u_emu_system_top/core/a26/*/WRE* u_emu_system_top/core/sv/*/AD* u_emu_system_top/core/sv/*/DI* u_emu_system_top/core/sv/*/CE* u_emu_system_top/core/sv/*/WRE* u_emu_system_top/core/c8/*/AD* u_emu_system_top/core/c8/*/DI* u_emu_system_top/core/c8/*/CE* u_emu_system_top/core/c8/*/WRE*}] -hold -end 1
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sv_mask_*}] -to [get_regs {u_emu_system_top/core/* u_emu_system_top/core/a26/* u_emu_system_top/core/sv/* u_emu_system_top/core/c8/* u_emu_system_top/core/ss/*}] -setup -end 2
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sv_mask_*}] -to [get_regs {u_emu_system_top/core/* u_emu_system_top/core/a26/* u_emu_system_top/core/sv/* u_emu_system_top/core/c8/* u_emu_system_top/core/ss/*}] -hold -end 1
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sv_mask_*}] -to [get_pins {u_emu_system_top/core/a26/*/AD* u_emu_system_top/core/a26/*/DI* u_emu_system_top/core/a26/*/CE* u_emu_system_top/core/a26/*/WRE* u_emu_system_top/core/sv/*/AD* u_emu_system_top/core/sv/*/DI* u_emu_system_top/core/sv/*/CE* u_emu_system_top/core/sv/*/WRE* u_emu_system_top/core/c8/*/AD* u_emu_system_top/core/c8/*/DI* u_emu_system_top/core/c8/*/CE* u_emu_system_top/core/c8/*/WRE*}] -setup -end 2
-set_multicycle_path -from [get_regs {u_emu_system_top/core/sv_mask_*}] -to [get_pins {u_emu_system_top/core/a26/*/AD* u_emu_system_top/core/a26/*/DI* u_emu_system_top/core/a26/*/CE* u_emu_system_top/core/a26/*/WRE* u_emu_system_top/core/sv/*/AD* u_emu_system_top/core/sv/*/DI* u_emu_system_top/core/sv/*/CE* u_emu_system_top/core/sv/*/WRE* u_emu_system_top/core/c8/*/AD* u_emu_system_top/core/c8/*/DI* u_emu_system_top/core/c8/*/CE* u_emu_system_top/core/c8/*/WRE*}] -hold -end 1
-set_multicycle_path -from [get_regs {u_emu_system_top/core/system_*}] -to [get_regs {u_emu_system_top/core/* u_emu_system_top/core/a26/* u_emu_system_top/core/sv/* u_emu_system_top/core/c8/* u_emu_system_top/core/ss/*}] -setup -end 2
-set_multicycle_path -from [get_regs {u_emu_system_top/core/system_*}] -to [get_regs {u_emu_system_top/core/* u_emu_system_top/core/a26/* u_emu_system_top/core/sv/* u_emu_system_top/core/c8/* u_emu_system_top/core/ss/*}] -hold -end 1
-set_multicycle_path -from [get_regs {u_emu_system_top/core/system_*}] -to [get_pins {u_emu_system_top/core/a26/*/AD* u_emu_system_top/core/a26/*/DI* u_emu_system_top/core/a26/*/CE* u_emu_system_top/core/a26/*/WRE* u_emu_system_top/core/sv/*/AD* u_emu_system_top/core/sv/*/DI* u_emu_system_top/core/sv/*/CE* u_emu_system_top/core/sv/*/WRE* u_emu_system_top/core/c8/*/AD* u_emu_system_top/core/c8/*/DI* u_emu_system_top/core/c8/*/CE* u_emu_system_top/core/c8/*/WRE*}] -setup -end 2
-set_multicycle_path -from [get_regs {u_emu_system_top/core/system_*}] -to [get_pins {u_emu_system_top/core/a26/*/AD* u_emu_system_top/core/a26/*/DI* u_emu_system_top/core/a26/*/CE* u_emu_system_top/core/a26/*/WRE* u_emu_system_top/core/sv/*/AD* u_emu_system_top/core/sv/*/DI* u_emu_system_top/core/sv/*/CE* u_emu_system_top/core/sv/*/WRE* u_emu_system_top/core/c8/*/AD* u_emu_system_top/core/c8/*/DI* u_emu_system_top/core/c8/*/CE* u_emu_system_top/core/c8/*/WRE*}] -hold -end 1
+set_multicycle_path -from [get_regs {u_emu_system_top/core/info_v_*}] -to [get_regs {u_emu_system_top/core/* u_emu_system_top/core/a26/* u_emu_system_top/core/ab/* u_emu_system_top/core/c8/* u_emu_system_top/core/ss/*}] -setup -end 2
+set_multicycle_path -from [get_regs {u_emu_system_top/core/info_v_*}] -to [get_regs {u_emu_system_top/core/* u_emu_system_top/core/a26/* u_emu_system_top/core/ab/* u_emu_system_top/core/c8/* u_emu_system_top/core/ss/*}] -hold -end 1
+set_multicycle_path -from [get_regs {u_emu_system_top/core/info_v_*}] -to [get_pins {u_emu_system_top/core/a26/*/AD* u_emu_system_top/core/a26/*/DI* u_emu_system_top/core/a26/*/CE* u_emu_system_top/core/a26/*/WRE* u_emu_system_top/core/ab/*/AD* u_emu_system_top/core/ab/*/DI* u_emu_system_top/core/ab/*/CE* u_emu_system_top/core/ab/*/WRE* u_emu_system_top/core/c8/*/AD* u_emu_system_top/core/c8/*/DI* u_emu_system_top/core/c8/*/CE* u_emu_system_top/core/c8/*/WRE*}] -setup -end 2
+set_multicycle_path -from [get_regs {u_emu_system_top/core/info_v_*}] -to [get_pins {u_emu_system_top/core/a26/*/AD* u_emu_system_top/core/a26/*/DI* u_emu_system_top/core/a26/*/CE* u_emu_system_top/core/a26/*/WRE* u_emu_system_top/core/ab/*/AD* u_emu_system_top/core/ab/*/DI* u_emu_system_top/core/ab/*/CE* u_emu_system_top/core/ab/*/WRE* u_emu_system_top/core/c8/*/AD* u_emu_system_top/core/c8/*/DI* u_emu_system_top/core/c8/*/CE* u_emu_system_top/core/c8/*/WRE*}] -hold -end 1
+set_multicycle_path -from [get_regs {u_emu_system_top/core/system_*}] -to [get_regs {u_emu_system_top/core/* u_emu_system_top/core/a26/* u_emu_system_top/core/ab/* u_emu_system_top/core/c8/* u_emu_system_top/core/ss/*}] -setup -end 2
+set_multicycle_path -from [get_regs {u_emu_system_top/core/system_*}] -to [get_regs {u_emu_system_top/core/* u_emu_system_top/core/a26/* u_emu_system_top/core/ab/* u_emu_system_top/core/c8/* u_emu_system_top/core/ss/*}] -hold -end 1
+set_multicycle_path -from [get_regs {u_emu_system_top/core/system_*}] -to [get_pins {u_emu_system_top/core/a26/*/AD* u_emu_system_top/core/a26/*/DI* u_emu_system_top/core/a26/*/CE* u_emu_system_top/core/a26/*/WRE* u_emu_system_top/core/ab/*/AD* u_emu_system_top/core/ab/*/DI* u_emu_system_top/core/ab/*/CE* u_emu_system_top/core/ab/*/WRE* u_emu_system_top/core/c8/*/AD* u_emu_system_top/core/c8/*/DI* u_emu_system_top/core/c8/*/CE* u_emu_system_top/core/c8/*/WRE*}] -setup -end 2
+set_multicycle_path -from [get_regs {u_emu_system_top/core/system_*}] -to [get_pins {u_emu_system_top/core/a26/*/AD* u_emu_system_top/core/a26/*/DI* u_emu_system_top/core/a26/*/CE* u_emu_system_top/core/a26/*/WRE* u_emu_system_top/core/ab/*/AD* u_emu_system_top/core/ab/*/DI* u_emu_system_top/core/ab/*/CE* u_emu_system_top/core/ab/*/WRE* u_emu_system_top/core/c8/*/AD* u_emu_system_top/core/c8/*/DI* u_emu_system_top/core/c8/*/CE* u_emu_system_top/core/c8/*/WRE*}] -hold -end 1
 # one system runs at a time
-set_false_path -from [get_regs {u_emu_system_top/core/a26/*}] -to [get_regs {u_emu_system_top/core/sv/* u_emu_system_top/core/c8/*}]
-set_false_path -from [get_regs {u_emu_system_top/core/sv/*}] -to [get_regs {u_emu_system_top/core/a26/* u_emu_system_top/core/c8/*}]
-set_false_path -from [get_regs {u_emu_system_top/core/c8/*}] -to [get_regs {u_emu_system_top/core/a26/* u_emu_system_top/core/sv/*}]
+set_false_path -from [get_regs {u_emu_system_top/core/a26/*}] -to [get_regs {u_emu_system_top/core/ab/* u_emu_system_top/core/c8/*}]
+set_false_path -from [get_regs {u_emu_system_top/core/ab/*}] -to [get_regs {u_emu_system_top/core/a26/* u_emu_system_top/core/c8/*}]
+set_false_path -from [get_regs {u_emu_system_top/core/c8/*}] -to [get_regs {u_emu_system_top/core/a26/* u_emu_system_top/core/ab/*}]
 
 

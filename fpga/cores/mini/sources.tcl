@@ -59,7 +59,7 @@ add_file -type verilog "mini_board_core.sv"
 add_file -type verilog "lynx_state_engine.sv"
 # The systems: Gowin netlists with scan chains (tools/scanify.py; regenerate with tools/build_netlists.sh)
 add_file -type verilog "generated/a26_sys_ss.v"
-add_file -type verilog "generated/sv_sys_ss.v"
+add_file -type verilog "generated/ab_sys_ss.v"
 add_file -type verilog "generated/c8_sys_ss.v"
 add_file -type other "board-rtl/mini_a26_colors.hex"
 add_file -type other "board-rtl/mini_c8_font.hex"

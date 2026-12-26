@@ -28,7 +28,7 @@ STEPS = {
     'fpga_chromagic': ('FPGA PREP', 'Putting the ChroMagic core in place so the FPGA can be written safely.', 2.5),
     'fpga_gg': ('GAME GEAR CORE', 'Writing the Game Gear core to the FPGA.', 2.5),
     'fpga_nes': ('NES CORE', 'Writing the NES core to the FPGA.', 2),
-    'fpga_mini': ('2600 / SUPERVISION / CHIP-8', 'Writing the Atari 2600, Supervision and CHIP-8 core to the FPGA.', 2),
+    'fpga_mini': ('2600 / ARDUBOY / CHIP-8', 'Writing the Atari 2600, Arduboy and CHIP-8 core to the FPGA.', 2),
     'fpga_lynx': ('ATARI LYNX CORE', 'Writing the Atari Lynx core to the FPGA.', 2.5),
     'fpga_gb': ('GAME BOY CORE', 'Writing the Game Boy and Game Boy Color core to the FPGA.', 2.5),
     'table': ('SWITCH OVER', 'Switching the MCU over to the new firmware.', 0.3),
@@ -368,7 +368,7 @@ class App:
     # ---------- home ----------
     def show_home(self):
         self.clear(); self.mode = 'home'
-        self.label(self.screen, 'Game Boy, Game Boy Color, Game Gear, Master System, SG-1000, NES, Atari Lynx, Atari 2600, Supervision and CHIP-8 '
+        self.label(self.screen, 'Game Boy, Game Boy Color, Game Gear, Master System, SG-1000, NES, Atari Lynx, Atari 2600, Arduboy and CHIP-8 '
                    'on one Chromatic. What would you like to do?',
                    self.f_body_big, INK, wrap=840).pack(anchor='w', pady=(4, 8))
         note = tk.Frame(self.screen, bg=BG); note.pack(fill='x')
@@ -414,7 +414,7 @@ class App:
             words = tk.Frame(tile, bg=PANEL); words.pack(side='left', fill='x', expand=True, padx=16, pady=7)
             self.label(words, 'CARTRIDGE', self.f_pixel, AMBER).pack(anchor='w')
             self.label(words, 'Back up a rewritable Game Boy cart (ModRetro carts, most flash carts) and put Game '
-                       'Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Supervision, CHIP-8 and Game Boy games on it, with box '
+                       'Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Arduboy, CHIP-8 and Game Boy games on it, with box '
                        'art. No SD card needed to play them.', self.f_body, MUTED,
                        wrap=600).pack(anchor='w', pady=(3, 0))
             PixelButton(tile, 'OPEN ▶', self.show_cartridge, self.f_pixel, 'secondary').pack(side='right', padx=16)
@@ -448,7 +448,7 @@ class App:
         self.draw_routes()
         self.label(self.screen, '2. WHAT TO DO', self.f_pixel, ACCENT).pack(anchor='w', pady=(12, 4))
         for key, title, text, buttons in [
-                ('games', 'ADD GAMES', 'Pick game files (.gb .gbc .gg .sms .sg .nes .lnx .a26 .sv .ch8) or a folder of them. Zip files are '
+                ('games', 'ADD GAMES', 'Pick game files (.gb .gbc .gg .sms .sg .nes .lnx .a26 .hex .arduboy .ch8) or a folder of them. Zip files are '
                  'fine. No need to sort them: each game is put in its system\'s folder for you.',
                  [('FILES ▶', 'files'), ('FOLDER ▶', 'folder')]),
                 ('covers', 'GET BOX ART', 'Press START. It finds box art for every game on the card that has '
@@ -518,7 +518,7 @@ class App:
         sources = []
         if operation not in ('covers', 'cheats', 'remove'):
             if operation == 'games':
-                kinds = [('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.sv *.ch8 *.zip'), ('All files', '*')]
+                kinds = [('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.arduboy *.ch8 *.zip'), ('All files', '*')]
             else:
                 kinds = [('Video clips', ' '.join('*' + e for e in sorted(library.VIDEO_EXTENSIONS))), ('All files', '*')]
             what = 'games' if operation == 'games' else 'gameplay clips'   # used in the picker titles
@@ -1065,7 +1065,7 @@ class App:
                     'secondary').pack(side='right', padx=(0, 8))
         if state:
             return self.cart_editor(state)
-        self.label(self.screen, 'Put Game Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Supervision, CHIP-8 and Game Boy games on a '
+        self.label(self.screen, 'Put Game Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Arduboy, CHIP-8 and Game Boy games on a '
                    'rewritable Game Boy cart: a ModRetro cart or '
                    'most flash carts. A Chromatic with Magic '
                    'Trick lists them under Games > Cartridge and plays them, even without an SD card. First the '
@@ -1679,7 +1679,7 @@ class App:
 
     def cart_add_games(self):
         paths = list(ask_open_filenames(title='Choose games for the cart', filetypes=[
-            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.sv *.ch8 *.zip'), ('All files', '*')]))
+            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.arduboy *.ch8 *.zip'), ('All files', '*')]))
         if not paths:
             return
         have = {g.name.lower() for g in self.cart['games']}
@@ -1721,7 +1721,7 @@ class App:
             messagebox.showinfo('Replace ROM', 'Select one game on the cart first.')
             return
         path = ask_open_filename(title='Choose the replacement ROM', filetypes=[
-            ('Games', '*.gb *.gbc *.gg *.lnx *.lyx *.a26 *.sv *.ch8'), ('All files', '*')])
+            ('Games', '*.gb *.gbc *.gg *.lnx *.lyx *.a26 *.hex *.ch8'), ('All files', '*')])
         if not path:
             return
         path = Path(path)

@@ -65,7 +65,7 @@ static const char *NameAt(size_t Index) {
 }
 static bool IsDirectory(size_t Index) { if (SystemFixture && StrayFile && !Depth && Index==3) return false; return SystemFixture || (FolderFixture && Index == (Depth == 0 ? 1 : 0)); }
 static RomPlatform_t FixturePlatform;
-static RomPlatform_t FolderPlatform(size_t Index) { if (!IsDirectory(Index)) return kRomPlatformUnknown; { static const RomPlatform_t Six[]={kRomPlatformCart,kRomPlatformLynx,kRomPlatformSMS,kRomPlatformGG,kRomPlatformGBC,kRomPlatformGB}, Five[]={kRomPlatformCart,kRomPlatformLynx,kRomPlatformGG,kRomPlatformGBC,kRomPlatformGB}, All[]={kRomPlatformCart,kRomPlatformCH8,kRomPlatformSV,kRomPlatformA26,kRomPlatformLynx,kRomPlatformNES,kRomPlatformSG,kRomPlatformSMS,kRomPlatformGG,kRomPlatformGBC,kRomPlatformGB}; const size_t At=Depth ? SystemIndex : Index; if (SystemFixture && AllSystems) return All[At]; if (SystemFixture && SixSystems) return Six[At]; if (SystemFixture && FiveSystems) return Five[At]; if (SystemFixture && FourSystems) return Five[At+1]; } if (SystemFixture && (Depth ? SystemIndex : Index)==2) return kRomPlatformGG; if (SystemFixture) return (Depth ? SystemIndex : Index) ? kRomPlatformGB : kRomPlatformGBC; return IsDirectory(Index) ? FixturePlatform : kRomPlatformUnknown; }
+static RomPlatform_t FolderPlatform(size_t Index) { if (!IsDirectory(Index)) return kRomPlatformUnknown; { static const RomPlatform_t Six[]={kRomPlatformCart,kRomPlatformLynx,kRomPlatformSMS,kRomPlatformGG,kRomPlatformGBC,kRomPlatformGB}, Five[]={kRomPlatformCart,kRomPlatformLynx,kRomPlatformGG,kRomPlatformGBC,kRomPlatformGB}, All[]={kRomPlatformCart,kRomPlatformCH8,kRomPlatformAB,kRomPlatformA26,kRomPlatformLynx,kRomPlatformNES,kRomPlatformSG,kRomPlatformSMS,kRomPlatformGG,kRomPlatformGBC,kRomPlatformGB}; const size_t At=Depth ? SystemIndex : Index; if (SystemFixture && AllSystems) return All[At]; if (SystemFixture && SixSystems) return Six[At]; if (SystemFixture && FiveSystems) return Five[At]; if (SystemFixture && FourSystems) return Five[At+1]; } if (SystemFixture && (Depth ? SystemIndex : Index)==2) return kRomPlatformGG; if (SystemFixture) return (Depth ? SystemIndex : Index) ? kRomPlatformGB : kRomPlatformGBC; return IsDirectory(Index) ? FixturePlatform : kRomPlatformUnknown; }
 static bool AtRoot(void) { return Depth == 0; }
 static esp_err_t Enter(size_t Index, size_t *pCount) {
     assert(IsDirectory(Index)); if (SystemFixture && !Depth) SystemIndex=Index; ++Depth; return Open(pCount);
@@ -561,7 +561,7 @@ int main(void) {
      * and the cart folder, as plain-text names. */
     AllSystems=true;
     Menu.fnOnTransition(NULL); DrawScreen(&Menu,Screen);
-    assert(VisibleText(Screen,"CARTRIDGE") && VisibleText(Screen,"CHIP-8") && VisibleText(Screen,"SUPERVISION") &&
+    assert(VisibleText(Screen,"CARTRIDGE") && VisibleText(Screen,"CHIP-8") && VisibleText(Screen,"ARDUBOY") &&
            VisibleText(Screen,"ATARI 2600") && VisibleText(Screen,"ATARI LYNX") && !VisibleText(Screen,"NES"));
     for(unsigned I=0;I<3;++I) { Menu.fnOnButton(kButton_Up,kButtonState_Pressed,NULL); DrawScreen(&Menu,Screen); }
     Snapshot("systems-atari-2600");

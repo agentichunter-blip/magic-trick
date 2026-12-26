@@ -19,11 +19,22 @@ flattens that netlist and rewrites it so that
   a state save (the engine's own reads replace it in the RAM) and comes back
   with a state load.
 
-Usage: scanify.py NETLIST.vg TOP OUT.v OUT.json
+A block RAM clocked by the inverted system clock (an INV of it, as Gowin
+synthesises `posedge ~clk`) is a falling-edge RAM: it is moved to the board
+clock with its own clock enable `ss_cef` (an input then), which the board
+pulses half way between two ticks, after every tick.
+
+Usage: scanify.py NETLIST.vg TOP OUT.v OUT.json [--not-in-state REGEX]
+
+--not-in-state: block RAMs whose names match are left out of the state (no
+engine port), like a ROM: their contents must be the same when a state is
+loaded (the Arduboy's program flash, reloaded from the game file). Their read
+ports are still shadowed.
 
 Supported primitives: LUT1-4, MUX2, MUX2_LUT5-8, ALU, GND, VCC, DFF/DFFE and
-their R/S/C/P variants (positive edge), SP, DPB, SDPB, pROM. Anything else is an
-error, so a new primitive is never silently left without state.
+their R/S/C/P variants (positive edge), SP, DPB, SDPB, pROM, and MULT12X12 /
+MULTALU27X18 with every register bypassed. Anything else is an error, so a new
+primitive is never silently left without state.
 """
 import json
 import re
@@ -346,7 +357,7 @@ WITH_CE = {'DFF': 'DFFE', 'DFFR': 'DFFRE', 'DFFS': 'DFFSE', 'DFFC': 'DFFCE', 'DF
 COMB = {'INV', 'LUT1', 'LUT2', 'LUT3', 'LUT4', 'MUX2', 'MUX2_LUT5', 'MUX2_LUT6', 'MUX2_LUT7', 'MUX2_LUT8', 'ALU'}
 RAMS = {'SP', 'DPB', 'SDPB'}
 ROMS = {'pROM', 'pROMX9'}
-OUT_PINS = {'F', 'O', 'Q', 'SUM', 'COUT', 'DO', 'DOA', 'DOB', 'DOUT'}
+OUT_PINS = {'F', 'O', 'Q', 'SUM', 'COUT', 'DO', 'DOA', 'DOB', 'DOUT', 'CASO', 'SOA'}
 WIDTH_ABITS = {1: 14, 2: 13, 4: 12, 8: 11, 16: 10, 32: 9}
 MUX = 0xCA   # LUT3: I2 ? I1 : I0
 
@@ -367,7 +378,7 @@ class Emitter:
                            'pins': dict([('F', [out])] + [('I%d' % i, [x]) for i, x in enumerate(ins)])})
 
 
-def transform(f, ports):
+def transform(f, ports, not_in_state=None):
     e = Emitter()
     used = set()
     for p in f.prims:
@@ -382,7 +393,7 @@ def transform(f, ports):
 
     def gate(kind, net):
         """ce: CE' = scan | (CE & ss_ce);  sr: R' = R & ss_ce & ~scan;  ar: async R' = R & ~scan;
-        pce: RAM/ROM port CE & ss_ce."""
+        pce: RAM/ROM port CE & ss_ce; pcef: the same with ss_cef (falling-edge RAMs)."""
         key = (kind, net)
         if key in cache:
             return cache[key]
@@ -390,6 +401,8 @@ def transform(f, ports):
             out = 'ss_scan' if kind == 'ce' else 'GND'
         elif kind == 'pce' and net == 'VCC':
             out = 'ss_ce'
+        elif kind == 'pcef' and net == 'VCC':
+            out = 'ss_cef'
         else:
             out = e.wire(kind)
             if kind == 'ce':
@@ -399,7 +412,7 @@ def transform(f, ports):
             elif kind == 'ar':
                 e.lut(out, 0x2, net, 'ss_scan')
             else:
-                e.lut(out, 0x8, net, 'ss_ce')
+                e.lut(out, 0x8, net, 'ss_cef' if kind == 'pcef' else 'ss_ce')
         cache[key] = out
         return out
 
@@ -414,16 +427,31 @@ def transform(f, ports):
         return d2
 
     clocks, mems = set(), []
+    inverted = {p['pins']['O'][0]: p['pins']['I'][0] for p in f.prims if p['type'] == 'INV'}
+    fall = set()                       # falling-edge RAMs (clocked by an INV of the clock)
     for p in f.prims:
         t, pins = p['type'], p['pins']
         if t == 'GSR':
             if p['pins'].get('GSRI') != ['VCC']:
                 raise ValueError('scanify: GSR driven by logic')
             continue                       # global set/reset never asserted: drop it
-        if t == 'MULT12X12':
+        if t in ('MULT12X12', 'MULTALU27X18'):
             regs = [k for k, v in p['params'].items() if k.endswith('_CLK') and v.strip('"') != 'BYPASS']
+            regs += [k for k, v in p['params'].items() if k.endswith('_EN') and v.strip('"') != 'FALSE']
             if regs:
                 raise ValueError('scanify: %s has registers %s (not supported)' % (p['name'], regs))
+            if t == 'MULTALU27X18':
+                # only a plain multiplier: DOUT = A * B (the simulation model is no more)
+                for pin in ('C', 'D', 'CASI', 'SIA', 'ACCSEL', 'PSEL', 'ASEL', 'PADDSUB', 'CSEL', 'CASISEL', 'ADDSUB'):
+                    if any(b != 'GND' for b in pins.get(pin, [])):
+                        raise ValueError('scanify: %s uses %s (not supported)' % (p['name'], pin))
+                for k in ('DYN_P_SEL', 'DYN_P_ADDSUB', 'DYN_A_SEL', 'DYN_ADD_SUB_0', 'DYN_ADD_SUB_1', 'DYN_C_SEL',
+                          'DYN_CASI_SEL', 'DYN_ACC_SEL'):
+                    if p['params'].get(k, '"FALSE"').strip('"') != 'FALSE':
+                        raise ValueError('scanify: %s has %s (not supported)' % (p['name'], k))
+                for k in ('P_SEL', 'ACC_SEL', 'A_SEL', 'C_SEL', 'CASI_SEL', 'ADD_SUB_0', 'ADD_SUB_1', 'P_ADDSUB'):
+                    if k in p['params'] and parse_int(p['params'][k]) != 0:
+                        raise ValueError('scanify: %s has %s=%s (not supported)' % (p['name'], k, p['params'][k]))
             e.prims.append(p)              # all registers bypassed: combinational
             continue
         if t in COMB:
@@ -444,7 +472,14 @@ def transform(f, ports):
                 np['PRESET'] = [gate('ar', pins[ap][0])]
             e.prims.append({'type': WITH_CE.get(t, t), 'name': p['name'], 'params': p['params'], 'pins': np})
         elif t in RAMS or t in ROMS:
-            clocks.update(b for k in ('CLK', 'CLKA', 'CLKB') for b in pins.get(k, []))
+            cks = {b for k in ('CLK', 'CLKA', 'CLKB') for b in pins.get(k, [])} - {'GND'}
+            if cks and all(c in inverted for c in cks):
+                fall.add(p['name'])
+                cks = {inverted[c] for c in cks}
+                for k in ('CLK', 'CLKA', 'CLKB'):
+                    if k in pins:
+                        pins[k] = [inverted[pins[k][0]]]
+            clocks.update(cks)
             mems.append(p)
         else:
             raise ValueError('scanify: unsupported primitive %s (%s)' % (t, p['name']))
@@ -456,6 +491,8 @@ def transform(f, ports):
     rams, holds, do_cases = [], [], []
     for p in mems:
         t, prm = p['type'], p['params']
+        pk = 'pcef' if p['name'] in fall else 'pce'
+        ce_sig = 'ss_cef' if p['name'] in fall else 'ss_ce'
         pins = OrderedDict((k, list(v)) for k, v in p['pins'].items())
         dual = t == 'DPB'
         simple = t == 'SDPB'          # port A writes (CEA), port B reads (CEB, DO)
@@ -475,7 +512,7 @@ def transform(f, ports):
             hold = e.wire('hold')
             wmode = 0 if simple else parse_int(prm.get(('WRITE_MODE0' if sfx == 'A' else 'WRITE_MODE1') if dual else 'WRITE_MODE', '0'))
             holds.append((hold, pins['CEB' if simple else 'CE' + sfx][0], pins['WRE' + sfx][0] if 'WRE' + sfx in pins else 'GND', wmode,
-                          '%s.%s' % (p['name'], do_pin)))
+                          '%s.%s' % (p['name'], do_pin), ce_sig))
             for k in used_bits:
                 visible, raw, shadow = do[k], e.wire('raw'), e.wire('sh')
                 do[k] = raw
@@ -488,8 +525,10 @@ def transform(f, ports):
                 e.prims.append({'type': 'DFFE', 'name': 'r_' + shadow, 'params': {'INIT': "1'b0"},
                                 'pins': OrderedDict([('Q', [shadow]), ('D', [link(visible, shadow, '%s.%s[%d]' % (
                                     p['name'], do_pin, len(do) - 1 - k))]), ('CLK', [clock]), ('CE', [ce])])})
-        if t in ROMS:
-            pins['CE'] = [gate('pce', pins['CE'][0])]
+        if t in ROMS or (not_in_state and re.search(not_in_state, p['name'])):
+            if t not in ROMS and t != 'SP':
+                raise ValueError('scanify: %s: only SP RAMs can be left out of the state' % p['name'])
+            pins['CE'] = [gate(pk, pins['CE'][0])]
             e.prims.append({'type': t, 'name': p['name'], 'params': prm, 'pins': pins})
             continue
         idx = len(rams)
@@ -522,8 +561,8 @@ def transform(f, ports):
         if simple:
             # engine: write through A (CEA = ce & we), read through B (CEB = ce)
             cea, ceb = e.wire('rce'), e.wire('rce')
-            e.lines.append('  assign %s = %s ? (ss_ram_ce & ss_ram_we) : %s;' % (cea, sel, gate('pce', pins['CEA'][0])))
-            e.lines.append('  assign %s = %s ? ss_ram_ce : %s;' % (ceb, sel, gate('pce', pins['CEB'][0])))
+            e.lines.append('  assign %s = %s ? (ss_ram_ce & ss_ram_we) : %s;' % (cea, sel, gate(pk, pins['CEA'][0])))
+            e.lines.append('  assign %s = %s ? ss_ram_ce : %s;' % (ceb, sel, gate(pk, pins['CEB'][0])))
             pins['CEA'], pins['CEB'] = [cea], [ceb]
             for bs, key in (('BLKSELA', 'BLK_SEL_0'), ('BLKSELB', 'BLK_SEL_1')):
                 if bs in pins:
@@ -532,11 +571,11 @@ def transform(f, ports):
                     take(bs, ['VCC' if (blk >> (n - 1 - k)) & 1 else 'GND' for k in range(n)])
             do_cases.append((idx, pins['DO']))
             rams.append({'index': idx, 'name': p['name'], 'type': t, 'width': width, 'words': 1 << abits,
-                         'addr_bits': abits})
+                         'addr_bits': abits, 'fall': p['name'] in fall})
             e.prims.append({'type': t, 'name': p['name'], 'params': prm, 'pins': pins})
             continue
         ce = e.wire('rce')
-        e.lines.append('  assign %s = %s ? ss_ram_ce : %s;' % (ce, sel, gate('pce', pins['CE' + sfx][0])))
+        e.lines.append('  assign %s = %s ? ss_ram_ce : %s;' % (ce, sel, gate(pk, pins['CE' + sfx][0])))
         pins['CE' + sfx] = [ce]
         we = e.wire('rwe')
         e.lines.append('  assign %s = %s ? ss_ram_we : %s;' % (we, sel, pins['WRE' + sfx][0]))
@@ -547,10 +586,10 @@ def transform(f, ports):
             n = len(pins[bs])
             take(bs, ['VCC' if (blk >> (n - 1 - k)) & 1 else 'GND' for k in range(n)])
         if dual:
-            pins['CEB'] = [gate('pce', pins['CEB'][0])]
+            pins['CEB'] = [gate(pk, pins['CEB'][0])]
         do_cases.append((idx, pins['DO' + sfx]))
         rams.append({'index': idx, 'name': p['name'], 'type': t, 'width': width, 'words': 1 << abits,
-                     'addr_bits': abits})
+                     'addr_bits': abits, 'fall': p['name'] in fall})
         e.prims.append({'type': t, 'name': p['name'], 'params': prm, 'pins': pins})
 
     e.lines.append('  assign ss_out = %s;' % state['prev'])
@@ -562,19 +601,24 @@ def transform(f, ports):
     e.lines.append("      default: ss_ram_do = 32'd0;")
     e.lines.append('    endcase')
     e.lines.append('  end')
-    for hold, ce, wre, wmode, what in holds:
-        update = 'ss_ce & ~ss_ram_own' + ('' if ce == 'VCC' else ' & %s' % ce)
+    for hold, ce, wre, wmode, what, ce_sig in holds:
+        update = ce_sig + ' & ~ss_ram_own' + ('' if ce == 'VCC' else ' & %s' % ce)
         if wmode == 0 and wre != 'GND':
             update += ' & ~%s' % wre
         e.lines.append("  reg %s_r = 1'b0;  // %s" % (hold, what))
         e.lines.append('  assign %s = %s_r;' % (hold, hold))
         e.lines.append("  always @(posedge %s) if (ss_hold_set) %s_r <= 1'b1; else if (%s) %s_r <= 1'b0;"
                        % (clock, hold, update, hold))
-    return e, chain, rams, clock, len(holds)
+    return e, chain, rams, clock, len(holds), bool(fall)
 
 
 def main():
     src, top, out_v, out_json = sys.argv[1:5]
+    not_in_state = None
+    if len(sys.argv) > 5:
+        if sys.argv[5] != '--not-in-state' or len(sys.argv) != 7:
+            raise SystemExit('usage: scanify.py NETLIST.vg TOP OUT.v OUT.json [--not-in-state REGEX]')
+        not_in_state = sys.argv[6]
     mods = parse(open(src).read())
     f, ports = flatten(mods, top)
     # short legal names for every net (GND / VCC stay symbolic)
@@ -590,7 +634,7 @@ def main():
         p['pins'] = {k: [rename(b) for b in v] for k, v in p['pins'].items()}
     for port in ports:
         port['bits'] = [rename(b) for b in port['bits']]
-    e, chain, rams, clock, n_holds = transform(f, ports)
+    e, chain, rams, clock, n_holds, has_fall = transform(f, ports, not_in_state)
 
     def lit(s):
         return re.sub(r'\bGND\b', "1'b0", re.sub(r'\bVCC\b', "1'b1", s))
@@ -598,6 +642,8 @@ def main():
     for p in ports:
         rng = '' if p['range'] is None else '[%d:%d] ' % p['range']
         decl.append('  %s %s%s' % (p['dir'], rng, p['name']))
+    if has_fall:
+        decl.append('  input ss_cef,      // falling-edge RAMs: clock enable half way after each ss_ce')
     decl += ['  input ss_ce,       // system clock enable (the system runs on clock edges where it is 1)',
              '  input ss_run,      // the system is running (not frozen): shadows follow their RAM outputs',
              '  input ss_scan,     // shift the scan chain one bit per clock',

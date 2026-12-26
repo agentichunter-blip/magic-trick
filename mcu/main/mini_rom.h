@@ -1,15 +1,15 @@
 #pragma once
-/* Mini core games: Atari 2600 (.a26), Watara Supervision (.sv) and CHIP-8 /
- * SUPER-CHIP (.ch8) on one FPGA image (fpga/cores/mini/mini_board_core.sv).
- * The MCU writes a 4 KiB info block at the start of the PSRAM ROM window and
- * the game file at window offset 0x1000. Info block (little endian; the rest
- * of the 4 KiB is zero):
+/* Mini core games: Atari 2600 (.a26), Arduboy (.hex) and CHIP-8 / SUPER-CHIP
+ * (.ch8) on one FPGA image (fpga/cores/mini/mini_board_core.sv). The MCU
+ * writes a 4 KiB info block at the start of the PSRAM ROM window and the game
+ * at window offset 0x1000: the file itself, except an Arduboy game, whose
+ * Intel HEX text becomes the program flash image (MiniRom_HexNext). Info block
+ * (little endian; the rest of the 4 KiB is zero):
  *   0-3   'M','N','C','1'
- *   4-7   file size in bytes
- *   8     system: 1 Atari 2600, 2 Supervision, 3 CHIP-8
+ *   4-7   size in bytes (Arduboy: of the flash image)
+ *   8     system: 1 Atari 2600, 3 CHIP-8, 4 Arduboy (2 was the Supervision)
  *   9     2600: bits 3:0 bank scheme (A2601top.vhd force_bs; 0 = by size),
- *         bit 4 PAL, bit 5 Superchip RAM. Supervision: bit 0 large (Magnum)
- *         cartridge, more than 128 KiB (sv-rtl/supervision.sv magnum_addr)
+ *         bit 4 PAL, bit 5 Superchip RAM
  *   10    2600 switches: bit 0 left difficulty A, bit 1 right difficulty A,
  *         bit 2 black and white (0: colour, both difficulties B)
  *   11-12 CHIP-8 instructions per frame
@@ -17,8 +17,8 @@
  *         5 vblank wait (c8-rtl/c8_sys.v)
  *   14-21 CHIP-8 key (0-15) for Up, Down, Left, Right, A, B, Select, Start;
  *         bit 7 set = none
- *   22-29 four BGR555 colours: Supervision shades lightest to darkest;
- *         CHIP-8 background (0) and foreground (1); the 2600 ignores them
+ *   22-29 four BGR555 colours: CHIP-8 background (0) and foreground (1);
+ *         Arduboy pixel off (0) and on (1); the 2600 ignores them
  *
  * 2600 bank schemes the size alone can't tell are found from the code (own
  * heuristics, see MiniRom_A26Feed), and a file name tag such as "(E0)" or
@@ -39,16 +39,16 @@ enum {
     kMiniInfoBytes = 0x1000,
     kMiniFileAddress = 0x1000,
     kMiniSystemA26 = 1,
-    kMiniSystemSV = 2,
     kMiniSystemC8 = 3,
+    kMiniSystemAB = 4,
     /* The core refuses bigger files (mini_board_core.sv S_INFO). */
     kMiniA26MaxBytes = 0x10000,
-    kMiniSvMaxBytes = 0x80000,
     kMiniC8MaxBytes = 0xE00,
-    kMiniSvLargeBytes = 0x20000,
+    kMiniAbMaxBytes = 0x8000,       /* the ATmega32u4's flash */
+    kMiniAbMaxHexBytes = 0x40000,   /* a .hex file bigger than this is not an Arduboy game */
+    kMiniHexRecordMax = 64,         /* data bytes in one .hex line */
     kMiniA26FlagPal = 0x10,
     kMiniA26FlagSc = 0x20,
-    kMiniSvFlagLarge = 0x01,
     kMiniKeyNone = 0x80,
     kMiniQuirkShift = 0x01,
     kMiniQuirkLoadStore = 0x02,
@@ -86,14 +86,14 @@ static inline uint8_t MiniRom_SystemForPath(const char *pPath)
     const char *pDot = pPath ? strrchr(pPath, '.') : NULL;
     const char *pSlash = pPath ? strrchr(pPath, '/') : NULL;
     if (!pDot || (pSlash && pDot < pSlash)) return 0;
-    return !strcasecmp(pDot, ".a26") ? kMiniSystemA26 : !strcasecmp(pDot, ".sv") ? kMiniSystemSV :
+    return !strcasecmp(pDot, ".a26") ? kMiniSystemA26 : !strcasecmp(pDot, ".hex") ? kMiniSystemAB :
         !strcasecmp(pDot, ".ch8") ? kMiniSystemC8 : 0;
 }
 
 /* Plain-text system names (game titles in state files and the menu). */
 static inline const char *MiniRom_SystemName(uint8_t System)
 {
-    return System == kMiniSystemA26 ? "ATARI 2600" : System == kMiniSystemSV ? "SUPERVISION" :
+    return System == kMiniSystemA26 ? "ATARI 2600" : System == kMiniSystemAB ? "ARDUBOY" :
         System == kMiniSystemC8 ? "CHIP-8" : "MINI";
 }
 
@@ -118,12 +118,7 @@ static inline void MiniRom_Defaults(uint8_t System, uint32_t Size, MiniRomInfo_t
     /* Octo's layout (W A S D = 5 7 8 9, E = 6, Q = 4). */
     static const uint8_t Keys[8] = {0x5, 0x8, 0x7, 0x9, 0x6, 0x4, kMiniKeyNone, kMiniKeyNone};
     memcpy(pInfo->Keys, Keys, sizeof(Keys));
-    if (System == kMiniSystemSV) {
-        /* Grey LCD shades, lightest to darkest. */
-        pInfo->Colors[0] = MiniRom_Bgr555(0xf0f0f0); pInfo->Colors[1] = MiniRom_Bgr555(0xa8a8a8);
-        pInfo->Colors[2] = MiniRom_Bgr555(0x585858); pInfo->Colors[3] = MiniRom_Bgr555(0x101010);
-        if (Size > kMiniSvLargeBytes) pInfo->Flags |= kMiniSvFlagLarge;
-    } else if (System == kMiniSystemC8) {
+    if (System == kMiniSystemC8 || System == kMiniSystemAB) {
         pInfo->Colors[0] = MiniRom_Bgr555(0x000000); pInfo->Colors[1] = MiniRom_Bgr555(0xffffff);
     }
 }
@@ -287,6 +282,115 @@ static inline uint8_t MiniRom_A26Flags(const MiniA26Scan_t *pScan, uint32_t Size
     return (uint8_t)((Scheme & 0x0f) | (Sc ? kMiniA26FlagSc : 0) | (NesRom_PalRegion(pPath) ? kMiniA26FlagPal : 0));
 }
 
+/* ------------------------------------------------------------ Arduboy .hex */
+
+/* Intel HEX, read one record at a time: data records (00) give flash bytes,
+ * extended segment (02) and linear (04) addresses move the base, the end
+ * record (01) stops; start addresses (03, 05) are ignored. Every line's
+ * checksum must be right. The reader also takes the CRC-32 of the whole
+ * file (pCrc, as StateFile_Crc32 would: the game's identity for its state
+ * files and the cartridge's check). */
+typedef struct {
+    FILE *pFile;
+    uint32_t Base;
+    bool Done;
+    bool Bad;
+    uint32_t (*Crc)(uint32_t, const uint8_t *, size_t);
+    uint32_t CrcValue;
+    uint32_t Bytes;          /* file bytes read */
+} MiniHex_t;
+
+static inline void MiniRom_HexBegin(MiniHex_t *pHex, FILE *pFile, uint32_t (*Crc)(uint32_t, const uint8_t *, size_t))
+{
+    memset(pHex, 0, sizeof(*pHex));
+    pHex->pFile = pFile;
+    pHex->Crc = Crc;
+}
+
+static inline int MiniRom_HexByte(const char *p)
+{
+    const int Hi = p[0] >= '0' && p[0] <= '9' ? p[0] - '0' : p[0] >= 'a' && p[0] <= 'f' ? p[0] - 'a' + 10 :
+                   p[0] >= 'A' && p[0] <= 'F' ? p[0] - 'A' + 10 : -1;
+    const int Lo = p[1] >= '0' && p[1] <= '9' ? p[1] - '0' : p[1] >= 'a' && p[1] <= 'f' ? p[1] - 'a' + 10 :
+                   p[1] >= 'A' && p[1] <= 'F' ? p[1] - 'A' + 10 : -1;
+    return Hi < 0 || Lo < 0 ? -1 : Hi << 4 | Lo;
+}
+
+/* The next data record: up to kMiniHexRecordMax bytes (avr-objcopy writes
+ * 16, other tools 32) for flash address *pAddress.
+ * Returns the count, 0 at the end of the file (after the end record), or
+ * -1 for a damaged file. */
+static inline int MiniRom_HexNext(MiniHex_t *pHex, uint32_t *pAddress, uint8_t Data[kMiniHexRecordMax])
+{
+    char Line[2 * (kMiniHexRecordMax + 5) + 8];
+    while (!pHex->Done && !pHex->Bad) {
+        if (!fgets(Line, sizeof(Line), pHex->pFile)) { pHex->Bad = true; break; }   /* no end record */
+        size_t n = strlen(Line);
+        pHex->Bytes += (uint32_t)n;
+        if (pHex->Crc) pHex->CrcValue = pHex->Crc(pHex->CrcValue, (const uint8_t *)Line, n);
+        if (n == sizeof(Line) - 1 && Line[n - 1] != '\n') { pHex->Bad = true; break; }
+        while (n && (Line[n - 1] == '\n' || Line[n - 1] == '\r' || Line[n - 1] == ' ' || Line[n - 1] == '\t')) --n;
+        if (!n) continue;
+        if (Line[0] != ':' || n < 11 || (n - 1) % 2) { pHex->Bad = true; break; }
+        uint8_t Record[kMiniHexRecordMax + 5];
+        const size_t Count = (n - 1) / 2;
+        if (Count > sizeof(Record)) { pHex->Bad = true; break; }
+        uint8_t Sum = 0;
+        for (size_t i = 0; i < Count; ++i) {
+            const int b = MiniRom_HexByte(Line + 1 + 2 * i);
+            if (b < 0) { pHex->Bad = true; break; }
+            Record[i] = (uint8_t)b;
+            Sum = (uint8_t)(Sum + b);
+        }
+        if (pHex->Bad) break;
+        const unsigned Length = Record[0], Type = Record[3];
+        if (Sum != 0 || Count != Length + 5u) { pHex->Bad = true; break; }
+        const uint32_t Offset = (uint32_t)Record[1] << 8 | Record[2];
+        if (Type == 0x00) {
+            if (!Length) continue;
+            *pAddress = pHex->Base + Offset;
+            memcpy(Data, Record + 4, Length);
+            return (int)Length;
+        } else if (Type == 0x01) {
+            pHex->Done = true;
+        } else if (Type == 0x02 && Length == 2) {
+            pHex->Base = ((uint32_t)Record[4] << 8 | Record[5]) << 4;
+        } else if (Type == 0x04 && Length == 2) {
+            pHex->Base = ((uint32_t)Record[4] << 8 | Record[5]) << 16;
+        } else if (Type != 0x03 && Type != 0x05) {
+            pHex->Bad = true;
+        }
+    }
+    if (pHex->Bad) return -1;
+    /* The rest of the file (blank lines after the end record) still counts in the CRC. */
+    char Rest[64];
+    size_t Got;
+    while ((Got = fread(Rest, 1, sizeof(Rest), pHex->pFile)) > 0) {
+        pHex->Bytes += (uint32_t)Got;
+        if (pHex->Crc) pHex->CrcValue = pHex->Crc(pHex->CrcValue, (const uint8_t *)Rest, Got);
+    }
+    return 0;
+}
+
+/* The flash image size of an Arduboy .hex file (its highest address + 1),
+ * from the start of the file: ESP_ERR_INVALID_SIZE if it is empty or more
+ * than the 32 KiB flash, ESP_ERR_INVALID_RESPONSE if it is not valid HEX. */
+static inline esp_err_t MiniRom_HexSize(FILE *pFile, uint32_t *pSize)
+{
+    MiniHex_t Hex;
+    MiniRom_HexBegin(&Hex, pFile, NULL);
+    uint8_t Data[kMiniHexRecordMax];
+    uint32_t Address, End = 0;
+    int Count;
+    while ((Count = MiniRom_HexNext(&Hex, &Address, Data)) > 0) {
+        if (Address + (uint32_t)Count > kMiniAbMaxBytes) return ESP_ERR_INVALID_SIZE;
+        if (Address + (uint32_t)Count > End) End = Address + (uint32_t)Count;
+    }
+    if (Count < 0) return ESP_ERR_INVALID_RESPONSE;
+    *pSize = End;
+    return End ? ESP_OK : ESP_ERR_INVALID_SIZE;
+}
+
 /* ------------------------------------------------------------ options file */
 
 static inline int MiniRom_Hex(char c)
@@ -311,8 +415,8 @@ static inline bool MiniRom_Rgb(const char *p, size_t n, uint32_t *pRgb)
  *                            vblank; "none" for none)
  *   keys=5879 64--           CHIP-8 keys for Up Down Left Right A B Select
  *                            Start: hex digits, '-' for none (spaces ignored)
- *   colors=#000000,#FFFFFF   CHIP-8 background, foreground; Supervision
- *                            shades lightest to darkest (up to four)
+ *   colors=#000000,#FFFFFF   CHIP-8 background, foreground; Arduboy pixel
+ *                            off, on
  *   pal=1  bw=1  left=A  right=A   2600 TV type and console switches
  *   scheme=F8SC              2600 bank scheme (as the name tags)
  * Unknown names and bad values are ignored. */
@@ -416,7 +520,8 @@ static inline bool MiniRom_SchipTag(const char *pPath)
     return false;
 }
 
-/* Inspects a mini core game. Scan: read the 2600 file for its bank scheme
+/* Inspects a mini core game. An Arduboy .hex file is read through for its
+ * flash image size (ESP_ERR_INVALID_RESPONSE if it is not valid HEX). Scan: read the 2600 file for its bank scheme
  * (false when only the size is known, e.g. a cartridge game replayed from
  * PSRAM, whose info block is already staged). Then the options file
  * "<path>.cfg" if there is one (pConfigPath NULL: none). */
@@ -428,9 +533,17 @@ static inline esp_err_t MiniRom_Inspect(FILE *pRom, const char *pPath, const cha
     if (!pRom || fseek(pRom, 0, SEEK_END)) return ESP_FAIL;
     const long Size = ftell(pRom);
     if (Size <= 0 || fseek(pRom, 0, SEEK_SET)) return ESP_ERR_INVALID_SIZE;
-    const uint32_t Limit = System == kMiniSystemA26 ? kMiniA26MaxBytes : System == kMiniSystemSV ? kMiniSvMaxBytes : kMiniC8MaxBytes;
+    const uint32_t Limit = System == kMiniSystemA26 ? kMiniA26MaxBytes : System == kMiniSystemAB ? kMiniAbMaxHexBytes : kMiniC8MaxBytes;
     MiniRom_Defaults(System, (uint32_t)Size, pInfo);
     if ((uint32_t)Size > Limit) return ESP_ERR_INVALID_SIZE;
+    if (System == kMiniSystemAB) {
+        /* The size the core gets is the flash image's, not the text's. */
+        uint32_t Image = 0;
+        const esp_err_t Result = MiniRom_HexSize(pRom, &Image);
+        if (Result != ESP_OK) return Result;
+        pInfo->Size = Image;
+        if (fseek(pRom, 0, SEEK_SET)) return ESP_FAIL;
+    }
     if (System == kMiniSystemA26 && Scan) {
         MiniA26Scan_t A26;
         MiniRom_A26Begin(&A26);

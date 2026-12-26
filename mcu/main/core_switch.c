@@ -33,8 +33,8 @@ CoreSystem_t CoreSwitch_SystemForPath(const char *Path)
     if (Extension && (!strcasecmp(Extension, ".lnx") || !strcasecmp(Extension, ".lyx") ||
                       !strcasecmp(Extension, ".o"))) return kCoreSystem_Lynx;
     if (Extension && !strcasecmp(Extension, ".nes")) return kCoreSystem_NES;
-    /* Atari 2600, Supervision and CHIP-8 share the mini core. */
-    if (Extension && (!strcasecmp(Extension, ".a26") || !strcasecmp(Extension, ".sv") ||
+    /* Atari 2600, Arduboy and CHIP-8 share the mini core. */
+    if (Extension && (!strcasecmp(Extension, ".a26") || !strcasecmp(Extension, ".hex") ||
                       !strcasecmp(Extension, ".ch8"))) return kCoreSystem_Mini;
     return kCoreSystem_GB;
 }

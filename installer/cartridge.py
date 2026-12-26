@@ -1,4 +1,4 @@
-"""Magic Trick carts: Game Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Supervision, CHIP-8 and Game Boy
+"""Magic Trick carts: Game Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Arduboy, CHIP-8 and Game Boy
 games on a reflashable Game Boy cart (ModRetro carts), for the installer's Cartridge tab and mcu/tools/mtcart.py.
 
 A cart either keeps its own Game Boy game (games go in the flash after it) or
@@ -33,10 +33,10 @@ DIR2_MAGIC, ENTRY2_MAGIC = b'MAGICTRICKCART02', b'MTE2'
 SLOTS1, SLOT1_BASE, SLOT1_SIZE = 10, 64, 96
 DIR2_HEADER, ENTRY2_SIZE = 64, 128
 SYSTEMS = {'.gg': 1, '.sms': 1, '.sg': 1, '.nes': 3, '.lnx': 2, '.lyx': 2, '.o': 2, '.gb': 0, '.gbc': 0,
-           '.a26': 4, '.sv': 4, '.ch8': 4}
-# System 4: the mini core (Atari 2600, Supervision and CHIP-8 on one FPGA image; mcu/main/mini_rom.h).
+           '.a26': 4, '.hex': 4, '.ch8': 4}
+# System 4: the mini core (Atari 2600, Arduboy and CHIP-8 on one FPGA image; mcu/main/mini_rom.h).
 SYSTEM_NAMES = {0: 'Game Boy', 1: 'Game Gear', 2: 'Atari Lynx', 3: 'NES', 4: 'Mini core'}
-MINI_NAMES = {'.a26': 'Atari 2600', '.sv': 'Supervision', '.ch8': 'CHIP-8'}
+MINI_NAMES = {'.a26': 'Atari 2600', '.hex': 'Arduboy', '.ch8': 'CHIP-8'}
 ART_SIZE = 16 + 128 * 92 * 2         # the menu's .cma box art (library.COVER_BYTES)
 ASSETS = Path(__file__).resolve().parent / 'assets'
 
@@ -95,7 +95,7 @@ class Game:
 
     @property
     def system_name(self):
-        """Master System and SG-1000 games share the Game Gear core (system 1), and Atari 2600, Supervision and
+        """Master System and SG-1000 games share the Game Gear core (system 1), and Atari 2600, Arduboy and
         CHIP-8 games the mini core (system 4), but each keeps its own name."""
         return {'.sms': 'Master System', '.sg': 'SG-1000', **MINI_NAMES}.get(Path(self.name).suffix.lower(),
                                                                              SYSTEM_NAMES[self.system])
@@ -123,7 +123,7 @@ def check_name(name):
     if not 0 < len(raw) < NAME_SIZE or '/' in name or '\\' in name or name.startswith('.'):
         raise CartError('Game names must be 1 to %d characters: %r' % (NAME_SIZE - 1, name))
     if Path(name).suffix.lower() not in SYSTEMS:
-        raise CartError('Not a Game Boy, Game Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Supervision or CHIP-8 '
+        raise CartError('Not a Game Boy, Game Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Arduboy or CHIP-8 '
                         'game: %s' % name)
     return raw
 
@@ -179,14 +179,69 @@ def gb_problem(data):
 
 
 # Largest files the mini core takes (mcu/main/mini_rom.h, mini_board_core.sv).
-MINI_LIMITS = {'.a26': 64 * 1024, '.sv': 512 * 1024, '.ch8': 0xE00}
+MINI_LIMITS = {'.a26': 64 * 1024, '.hex': 256 * 1024, '.ch8': 0xE00}
+ARDUBOY_FLASH = 32 * 1024
+
+
+def arduboy_image(data):
+    """The flash image an Arduboy .hex file makes, as the firmware builds it (mcu/main/mini_rom.h MiniRom_HexNext,
+    virtual_cart.c UploadArduboyHex): data records (00), segment (02) and linear (04) addresses, the end record (01);
+    start addresses (03, 05) ignored; every checksum checked; records in 1 KiB-block order. Raises ValueError."""
+    image, base, block, done = bytearray(b'\xff' * ARDUBOY_FLASH), 0, 0, False
+    end = 0
+    for number, line in enumerate(data.decode('ascii', 'replace').splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        if done:
+            break
+        if not line.startswith(':') or len(line) < 11 or (len(line) - 1) % 2:
+            raise ValueError('line %d is not an Intel HEX record' % number)
+        try:
+            record = bytes.fromhex(line[1:])
+        except ValueError:
+            raise ValueError('line %d is not an Intel HEX record' % number)
+        if len(record) > 64 + 5 or len(record) != record[0] + 5 or sum(record) & 255:
+            raise ValueError('line %d is damaged (length or checksum)' % number)
+        kind, offset, payload = record[3], record[1] << 8 | record[2], record[4:-1]
+        if kind == 0:
+            address = base + offset
+            if address + len(payload) > ARDUBOY_FLASH:
+                raise ValueError('it needs %s bytes of flash and the Arduboy has %s' % (
+                    format(address + len(payload), ','), format(ARDUBOY_FLASH, ',')))
+            for k, b in enumerate(payload):
+                start = (address + k) & ~1023
+                if start < block:
+                    raise ValueError('its records are out of order (line %d)' % number)
+                block = start
+                image[address + k] = b
+            end = max(end, address + len(payload))
+        elif kind == 1:
+            done = True
+        elif kind == 2 and len(payload) == 2:
+            base = (payload[0] << 8 | payload[1]) << 4
+        elif kind == 4 and len(payload) == 2:
+            base = (payload[0] << 8 | payload[1]) << 16
+        elif kind not in (3, 5):
+            raise ValueError('line %d has record type %02X' % (number, kind))
+    if not done:
+        raise ValueError('it has no end record')
+    if not end:
+        raise ValueError('it has no program in it')
+    return bytes(image[:end])
 
 
 def mini_problem(name, data):
-    """Why the mini core can't run this Atari 2600, Supervision or CHIP-8 file, or None (the firmware's size checks)."""
+    """Why the mini core can't run this Atari 2600, Arduboy or CHIP-8 file, or None (the firmware's checks)."""
     ext = Path(name).suffix.lower()
     if not data:
         return 'the file is empty'
+    if ext == '.hex' and len(data) <= MINI_LIMITS[ext]:
+        try:
+            arduboy_image(data)
+        except ValueError as e:
+            return 'it is not an Arduboy game the Chromatic can load: %s' % e
+        return None
     if len(data) > MINI_LIMITS[ext]:
         return 'the file is %s bytes and %s games can be at most %s' % (
             format(len(data), ','), MINI_NAMES[ext], format(MINI_LIMITS[ext], ','))

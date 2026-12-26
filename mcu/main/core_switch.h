@@ -11,7 +11,7 @@ typedef enum {
     kCoreSystem_GG = 2,   /* Game Gear, flash 0x100000 */
     kCoreSystem_Lynx = 3, /* Atari Lynx, flash 0x200000 */
     kCoreSystem_NES = 4,  /* NES, flash 0x300000 */
-    kCoreSystem_Mini = 5, /* mini core: Atari 2600, Supervision, CHIP-8 */
+    kCoreSystem_Mini = 5, /* mini core: Atari 2600, Arduboy, CHIP-8 */
 } CoreSystem_t;
 
 /* Only the explicitly qualified multiboot protocol advertises major 50. */
@@ -24,7 +24,7 @@ bool CoreSwitch_IsCore(CoreSystem_t System);
 static inline bool CoreSwitch_HasCartStub(void) { return CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_NES) || CoreSwitch_IsCore(kCoreSystem_Mini); }
 CoreSystem_t CoreSwitch_Current(void);
 /* The core a game file needs (.gg/.sms/.sg Game Gear; .lnx/.lyx/.o Lynx; .nes NES;
- * .a26/.sv/.ch8 mini; else GB). */
+ * .a26/.hex/.ch8 mini; else GB). */
 CoreSystem_t CoreSwitch_SystemForPath(const char *Path);
 /* A reload boots the running image's static next slot, so the cores form a
  * cycle GB -> GG -> NES -> MINI -> Lynx -> GB; reaching a core can take four reloads. */

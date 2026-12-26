@@ -172,15 +172,17 @@ module emu_system_top
     // Paused for the menu (quiesce) or a save state (frozen); the adapter
     // freezes the system itself while it saves or loads.
     wire core_pause=(quiet_x[1] && !engine_saving) || engine_frozen;
+    wire panel_frame_go;
     mini_board_core core(.clk(xclk),.reset_n(!core_reset_x),.quiesce(core_pause),
         .buttons(buttons_x),
         .rom_read(core_rom_read),.rom_address(core_rom_address),.rom_data(rom_byte),
         .rom_ready(rom_ready && !state_owns_rom),
         .pix_we(pix_we),.pix_x(pix_x),.pix_y(pix_y),.pix_c(pix_c),.system(mini_system),.colors(mini_colors),
+        .frame_go(panel_frame_go),
         .running(running),.audio_l(audio_left),.audio_r(audio_right),.bad_image(bad_image),
         .save_req(save_req),.load_req(load_req),.state_loaded(state_loaded),.state_busy(state_busy),
         .ss_din(ss_din),.ss_dout(ss_dout),.ss_adr(ss_adr),.ss_rnw(ss_rnw),.ss_ena(ss_ena),.ss_done(ss_done));
-    // Largest image: Supervision, 16,472 bytes (generated/mini_ss_table.vh) = 17 blocks.
+    // 17 blocks (the MCU's 17 KiB mini payload); the largest image is now the Arduboy's, 8,384 bytes.
     lynx_state_engine #(.STAGE(24'h200000),.BLOCKS(17)) state_engine(.clk(xclk),.reset(core_reset_x),
         .freeze_toggle(virtual_state_freeze_toggle),.release_toggle(virtual_state_release_toggle),
         .load_toggle(virtual_state_load_toggle),.block_toggle(virtual_snapshot_request_toggle),
@@ -203,7 +205,7 @@ module emu_system_top
         .pix_we(pix_we),.pix_x(pix_x),.pix_y(pix_y),.pix_c(pix_c),
         .overflow(video_overflow),.lcd_pixel(gb_lcd_clkena),.lcd_data(gb_lcd_data),
         .lcd_repeat(gb_lcd_repeat),
-        .lcd_mode(gb_lcd_mode),.lcd_on(gb_lcd_on),.lcd_vsync(gb_lcd_vsync));
+        .lcd_mode(gb_lcd_mode),.lcd_on(gb_lcd_on),.lcd_vsync(gb_lcd_vsync),.frame_go(panel_frame_go));
     gg_audio_bridge audio_cdc(.xclk(xclk),.xreset(core_reset_x),
         .stereo({audio_left,audio_right}),.hclk(hclk),.hreset(reset_h_sync[1]),
         .sample({mini_left_raw,mini_right_raw}));

@@ -93,7 +93,7 @@ static bool IsRomName(const char *pName)
            (strcasecmp(pDot, ".gb") == 0 || strcasecmp(pDot, ".gbc") == 0 || strcasecmp(pDot, ".gg") == 0 ||
             strcasecmp(pDot, ".sms") == 0 || strcasecmp(pDot, ".sg") == 0 || strcasecmp(pDot, ".nes") == 0 ||
             strcasecmp(pDot, ".lnx") == 0 || strcasecmp(pDot, ".lyx") == 0 || strcasecmp(pDot, ".o") == 0 ||
-            strcasecmp(pDot, ".a26") == 0 || strcasecmp(pDot, ".sv") == 0 || strcasecmp(pDot, ".ch8") == 0);
+            strcasecmp(pDot, ".a26") == 0 || strcasecmp(pDot, ".hex") == 0 || strcasecmp(pDot, ".ch8") == 0);
 }
 
 static int CompareNames(const void *pLeft, const void *pRight)
@@ -199,7 +199,7 @@ static RecentSystem_t CurrentSystem(void)
     return !strcasecmp(Name,"GB") ? kRecentGB : !strcasecmp(Name,"GBC") ? kRecentGBC :
         !strcasecmp(Name,"GG") ? kRecentGG : !strcasecmp(Name,"SMS") ? kRecentSMS : !strcasecmp(Name,"SG") ? kRecentSG : !strcasecmp(Name,"NES") ? kRecentNES :
         !strcasecmp(Name,"LYNX") ? kRecentLynx : !strcasecmp(Name,"A26") ? kRecentA26 :
-        !strcasecmp(Name,"SV") ? kRecentSV : !strcasecmp(Name,"CH8") ? kRecentCH8 : kRecentNone;
+        !strcasecmp(Name,"ARDUBOY") ? kRecentAB : !strcasecmp(Name,"CH8") ? kRecentCH8 : kRecentNone;
 }
 
 /* At most 20 stat calls, on the existing worker-owned SD mount. */
@@ -570,7 +570,7 @@ static RomPlatform_t FolderPlatform(size_t Index)
     if (Length == 3 && strncasecmp(Name, "NES", 3) == 0) return kRomPlatformNES;
     if (Length == 4 && strncasecmp(Name, "LYNX", 4) == 0) return kRomPlatformLynx;
     if (Length == 3 && strncasecmp(Name, "A26", 3) == 0) return kRomPlatformA26;
-    if (Length == 2 && strncasecmp(Name, "SV", 2) == 0) return kRomPlatformSV;
+    if (Length == 7 && strncasecmp(Name, "ARDUBOY", 7) == 0) return kRomPlatformAB;
     if (Length == 3 && strncasecmp(Name, "CH8", 3) == 0) return kRomPlatformCH8;
     return kRomPlatformUnknown;
 }

@@ -1,9 +1,20 @@
-/* Mini core games (main/mini_rom.h): info block, 2600 bank schemes, options file. */
+/* Mini core games (main/mini_rom.h): info block, 2600 bank schemes, Arduboy .hex files, options file. */
 #include <assert.h>
 #include <unistd.h>
 #include "mini_rom.h"
 
 static uint8_t Rom[65536];
+
+/* One Intel HEX line (with its checksum) for type/address/data. */
+static void HexLine(FILE *f, unsigned Type, unsigned Address, const uint8_t *pData, unsigned n)
+{
+    unsigned Sum = n + (Address >> 8) + (Address & 255) + Type;
+    fprintf(f, ":%02X%04X%02X", n, Address & 0xffff, Type);
+    for (unsigned i = 0; i < n; ++i) { fprintf(f, "%02X", pData[i]); Sum += pData[i]; }
+    fprintf(f, "%02X\r\n", (256 - (Sum & 255)) & 255);
+}
+
+static uint32_t SumCrc(uint32_t Crc, const uint8_t *p, size_t n) { while (n--) Crc += *p++; return Crc; }
 
 static uint8_t Flags(uint32_t Size, const char *Name)
 {
@@ -35,7 +46,8 @@ int main(void)
     MiniRomInfo_t I;
 
     assert(MiniRom_SystemForPath("/sdcard/CHROMAGIC/BACKUPS/A26/Pitfall! (USA).A26") == kMiniSystemA26);
-    assert(MiniRom_SystemForPath("x/Game.sv") == kMiniSystemSV && MiniRom_SystemForPath("Pong.ch8") == kMiniSystemC8);
+    assert(MiniRom_SystemForPath("x/Game.HEX") == kMiniSystemAB && MiniRom_SystemForPath("Pong.ch8") == kMiniSystemC8);
+    assert(!MiniRom_SystemForPath("x/Crystball.sv"));   /* the Supervision is no longer in the core */
     assert(!MiniRom_SystemForPath("Game.bin") && !MiniRom_SystemForPath("/a.ch8/game") && !MiniRom_SystemForPath(NULL));
 
     /* Info block layout. */
@@ -47,11 +59,10 @@ int main(void)
     assert(Info[20] == 0x80 && Info[21] == 0x80);
     assert(Info[22] == 0 && Info[23] == 0 && Info[24] == 0xff && Info[25] == 0x7f);
     assert(MiniRom_Bgr555(0xff0000) == 0x001f && MiniRom_Bgr555(0x00ff00) == 0x03e0 && MiniRom_Bgr555(0x0000ff) == 0x7c00);
-    MiniRom_Defaults(kMiniSystemSV, 0x80000, &I);
+    MiniRom_Defaults(kMiniSystemAB, 0x7000, &I);
     MiniRom_InfoBlock(&I, Info);
-    assert(Info[8] == 2 && Info[9] == kMiniSvFlagLarge && Info[6] == 0x08);
-    MiniRom_Defaults(kMiniSystemSV, 0x20000, &I);
-    assert(I.Flags == 0 && I.Colors[0] > I.Colors[3]);
+    assert(Info[8] == 4 && Info[9] == 0 && Info[4] == 0 && Info[5] == 0x70);
+    assert(Info[22] == 0 && Info[23] == 0 && Info[24] == 0xff && Info[25] == 0x7f);   /* black, white */
 
     /* 2600: by size, with explicit schemes. */
     Fill(65536);
@@ -185,7 +196,54 @@ int main(void)
     assert(MiniRom_Inspect(f, Path, NULL, true, &I) == ESP_ERR_INVALID_SIZE);
     fclose(f);
     unlink(Path);
+
+    /* Arduboy: .hex records become the flash image; its size is the core's. */
+    snprintf(Path, sizeof(Path), "%s/Arduventure.hex", Dir);
+    uint8_t Bytes[16];
+    for (unsigned i = 0; i < 16; ++i) Bytes[i] = (uint8_t)(0x40 + i);
+    f = fopen(Path, "wb");
+    HexLine(f, 0, 0x0000, Bytes, 16);
+    HexLine(f, 0, 0x0010, Bytes, 16);
+    HexLine(f, 0, 0x6ff0, Bytes, 16);      /* last line ends at 0x7000 */
+    HexLine(f, 3, 0x0000, Bytes, 4);       /* start address: ignored */
+    HexLine(f, 1, 0x0000, NULL, 0);
+    fputs("\r\n", f);
+    fclose(f);
+    f = fopen(Path, "rb");
+    assert(MiniRom_Inspect(f, Path, NULL, true, &I) == ESP_OK && I.System == kMiniSystemAB && I.Size == 0x7000 && ftell(f) == 0);
+    {
+        MiniHex_t Hex;
+        MiniRom_HexBegin(&Hex, f, SumCrc);
+        uint8_t Data[kMiniHexRecordMax];
+        uint32_t At, Seen = 0;
+        int n;
+        while ((n = MiniRom_HexNext(&Hex, &At, Data)) > 0) { assert(n == 16 && Data[15] == 0x4f); Seen += At; }
+        assert(n == 0 && Seen == 0x0000 + 0x0010 + 0x6ff0);
+        /* the CRC covers every byte of the file */
+        fseek(f, 0, SEEK_END);
+        const long Length = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        uint32_t Sum = 0; int c;
+        while ((c = fgetc(f)) != EOF) Sum += (uint8_t)c;
+        assert(Hex.CrcValue == Sum && Hex.Bytes == (uint32_t)Length);
+    }
+    fclose(f);
+    /* an extended linear address past the flash, a bad checksum, no end record, too big: refused */
+    f = fopen(Path, "wb");
+    const uint8_t Upper[2] = {0x00, 0x01};
+    HexLine(f, 4, 0, Upper, 2); HexLine(f, 0, 0, Bytes, 16); HexLine(f, 1, 0, NULL, 0);
+    fclose(f);
+    f = fopen(Path, "rb"); assert(MiniRom_Inspect(f, Path, NULL, true, &I) == ESP_ERR_INVALID_SIZE); fclose(f);
+    f = fopen(Path, "wb"); fputs(":10000000404142434445464748494A4B4C4D4E4F00\n:00000001FF\n", f); fclose(f);
+    f = fopen(Path, "rb"); assert(MiniRom_Inspect(f, Path, NULL, true, &I) == ESP_ERR_INVALID_RESPONSE); fclose(f);
+    f = fopen(Path, "wb"); HexLine(f, 0, 0, Bytes, 16); fclose(f);
+    f = fopen(Path, "rb"); assert(MiniRom_Inspect(f, Path, NULL, true, &I) == ESP_ERR_INVALID_RESPONSE); fclose(f);
+    f = fopen(Path, "wb"); HexLine(f, 0, 0x7ff8, Bytes, 16); HexLine(f, 1, 0, NULL, 0); fclose(f);
+    f = fopen(Path, "rb"); assert(MiniRom_Inspect(f, Path, NULL, true, &I) == ESP_ERR_INVALID_SIZE); fclose(f);
+    f = fopen(Path, "wb"); fputs("not a hex file\n", f); fclose(f);
+    f = fopen(Path, "rb"); assert(MiniRom_Inspect(f, Path, NULL, true, &I) == ESP_ERR_INVALID_RESPONSE); fclose(f);
+    unlink(Path);
     rmdir(Dir);
-    puts("PASS: mini core info block, 2600 bank schemes, options file");
+    puts("PASS: mini core info block, 2600 bank schemes, Arduboy .hex, options file");
     return 0;
 }

@@ -107,10 +107,16 @@ bool StateFile_PayloadSignatureOk(const uint8_t *pPayload, size_t Size)
 bool StateFile_GamePayloadSignatureOk(const StateFileGame_t *pGame,
                                       const uint8_t *pPayload, size_t Size)
 {
-    /* Mini: this game's system and the image version (its length differs per system). */
+    /* Mini: this game's system and the image version (its length differs per system).
+     * The core numbers the Arduboy 2 (the Supervision's old slot) with image
+     * version 2, so a Supervision image (2, version 1) is never taken for one. */
     if (pGame->Engine == kStateEngine_Mini)
-        return Size >= 8 && !memcmp(pPayload, "MSS1", 4) && pPayload[4] == pGame->CartType &&
-            pPayload[5] == kStateFileMiniVersion;
+    {
+        const bool Arduboy = pGame->CartType == kStateFileMiniSystemArduboy;
+        return Size >= 8 && !memcmp(pPayload, "MSS1", 4) &&
+            pPayload[4] == (Arduboy ? kStateFileMiniCoreArduboy : pGame->CartType) &&
+            pPayload[5] == (Arduboy ? kStateFileMiniVersionArduboy : kStateFileMiniVersion);
+    }
     return Size >= 8 && Get32(pPayload + 4) == EngineSignature(pGame);
 }
 

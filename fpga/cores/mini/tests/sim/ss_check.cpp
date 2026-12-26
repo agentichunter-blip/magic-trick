@@ -1,4 +1,5 @@
-// Scan-chain save-state check for a scanify.py netlist (here the Atari 2600).
+// Scan-chain save-state check for a scanify.py netlist (Atari 2600 by default;
+// SYS_SV, SYS_C8, SYS_AB for the others).
 //
 // 1. Clock-enable equivalence: the system run with ss_ce on every clock and
 //    with ss_ce on a random half of the clocks gives the same outputs, tick for
@@ -15,6 +16,9 @@ typedef Vsv_sys_ss Top;
 #elif defined(SYS_C8)
 #include "Vc8_sys_ss.h"
 typedef Vc8_sys_ss Top;
+#elif defined(SYS_AB)
+#include "Vab_sys_ss.h"
+typedef Vab_sys_ss Top;
 #else
 #include "Va26_sys_ss.h"
 typedef Va26_sys_ss Top;
@@ -28,7 +32,7 @@ typedef Va26_sys_ss Top;
 #include <random>
 
 static Top *d;
-static std::vector<uint8_t> rom(65536, 0xff);
+static std::vector<uint8_t> rom(65536, 0xff);   // Arduboy: the program flash image
 static size_t rom_len;
 static uint64_t clocks;
 
@@ -39,6 +43,8 @@ static void settle() { d->eval(); if (d->rom_read) d->rom_dout = rom_latch = rom
 #elif defined(SYS_C8)
 static void settle() { d->eval(); }
 static uint32_t vid_counter;
+#elif defined(SYS_AB)
+static void settle() { d->eval(); }
 #else
 static void settle() { d->rom_do = rom[d->rom_a % (rom_len ? rom_len : 1)]; d->eval(); d->rom_do = rom[d->rom_a % rom_len]; d->eval(); }
 #endif
@@ -59,6 +65,12 @@ static Out sample() {
     // the board's video port walks the framebuffer; compare what it reads
     return Out{(uint32_t)d->vid_data | (uint32_t)d->vid_addr << 16,
                (uint8_t)(d->hires | d->halted << 1 | d->frame_tick << 2), (uint8_t)d->beep};
+#elif defined(SYS_AB)
+    // a display write is one tick long: the byte, where it goes, and the display flags
+    return Out{(uint32_t)d->oled_byte | (uint32_t)d->oled_x << 8 | (uint32_t)d->oled_page << 15 |
+               (uint32_t)d->oled_flip_y << 18 | (uint32_t)(d->oled_we && d->oled_frame) << 19,
+               (uint8_t)(d->oled_we | d->oled_on << 1 | d->oled_inv << 2 | d->oled_allon << 3),
+               (uint8_t)(d->spk_a | d->spk_b << 1)};
 #else
     return Out{(uint32_t)d->colu,
                (uint8_t)(d->vsync | d->hsync << 1 | d->hblank << 2 | d->vblank << 3),
@@ -66,7 +78,22 @@ static Out sample() {
 #endif
 }
 
-#if !defined(SYS_SV) && !defined(SYS_C8)
+#if defined(SYS_AB)
+// AB_PGM=file: the display after the last frame start, as a 128x64 picture
+static void a26_capture(const Out &o) {
+    static const char *path = getenv("AB_PGM");
+    static uint8_t ram[8][128];
+    if (!path) return;
+    if (o.sync & 1) {
+        if (o.rgb >> 19 & 1) {
+            FILE *f = fopen(path, "wb"); fprintf(f, "P5 128 64 255\n");
+            for (int y = 0; y < 64; y++) for (int x = 0; x < 128; x++) fputc(ram[y >> 3][x] >> (y & 7) & 1 ? 255 : 0, f);
+            fclose(f);
+        }
+        ram[o.rgb >> 15 & 7][o.rgb >> 8 & 127] = o.rgb & 255;
+    }
+}
+#elif !defined(SYS_SV) && !defined(SYS_C8)
 // A26_PPM=file: every complete frame (all lines, 160 visible pixels from the end
 // of HBLANK) written as a picture, for comparing with the board's capture
 static void a26_capture(const Out &o) {
@@ -92,6 +119,9 @@ static void a26_capture(const Out &o) {
 #else
 static void a26_capture(const Out &) {}
 #endif
+#if defined(SYS_AB)
+#define HAVE_CEF 1
+#endif
 static std::mt19937 rng(1);
 // one system tick; with gaps, a random number of idle clocks first
 static Out tick(bool gaps) {
@@ -100,6 +130,11 @@ static Out tick(bool gaps) {
     d->vid_addr = vid_counter++ & 511;
 #endif
     d->ss_ce = 1; clock1(); d->ss_ce = 0;
+#if defined(HAVE_CEF)
+    // falling-edge RAMs: their own enable between this tick and the next
+    if (gaps) while (rng() & 1) clock1();
+    d->ss_cef = 1; clock1(); d->ss_cef = 0;
+#endif
     Out o = sample(); a26_capture(o); return o;
 }
 
@@ -116,6 +151,14 @@ static void reset_system() {
         tick(false);
     }
     d->load_we = 0; tick(false);
+#elif defined(SYS_AB)
+    // the program flash, as the board's loader writes it; then the data RAM clears
+    for (int a = 0; a < 32768; a++) {
+        d->load_we = 1; d->load_addr = a; d->load_data = a < (int)rom_len ? rom[a] : 0xff;
+        tick(false);
+    }
+    d->load_we = 0;
+    for (int i = 0; i < 4200; i++) tick(false);
 #endif
     d->reset = 0;
 }
@@ -130,6 +173,8 @@ static void init() {
     vid_counter = 0;
     d->keys = 0; d->ipf = atoi(getenv("C8_IPF") ? getenv("C8_IPF") : "20"); d->q_shift = 0; d->q_loadstore = 0; d->q_jump = 0;
     d->q_logic = 0; d->q_clip = 0; d->q_vblank = 0; d->load_we = 0; d->load_addr = 0; d->load_data = 0; d->vid_addr = 0;
+#elif defined(SYS_AB)
+    d->ss_cef = 0; d->btn = 0; d->noise = 0x5a; d->load_we = 0; d->load_addr = 0; d->load_data = 0;
 #else
     d->joy_n = 0x1f; d->p_start = 1; d->p_select = 1; d->p_color = 1; d->p_dif = 0; d->pal = 0; d->sc = 0;
     d->force_bs = 0; d->rom_size = rom_len;
@@ -141,6 +186,8 @@ static void init() {
 static void press(bool on) { d->joystick = on ? 0x14 : 0; }   // down + B
 #elif defined(SYS_C8)
 static void press(bool on) { d->keys = on ? 0x0170 : 0; }   // 4, 5, 6, 8
+#elif defined(SYS_AB)
+static void press(bool on) { d->btn = on ? 0x30 : 0; }   // A + B
 #else
 static void press(bool on) { d->joy_n = on ? 0x0f : 0x1f; }    // fire
 #endif
@@ -208,12 +255,55 @@ static int compare(const char *what, const std::vector<Out> &a, const std::vecto
     return bad ? 1 : 0;
 }
 
+#if defined(SYS_AB)
+// AB_PLAY=dir: play instead of checking. argv[2] = milliseconds to run; AB_SCRIPT =
+// "from_ms:to_ms:mask,..." holds buttons (mask bits: up down left right A B).
+// Every frame start after AB_FROM ms is written as dir/fNNNNN.pgm, and each
+// frame's start time and display-write count go to stdout.
+static int play(const char *dir, long ms) {
+    struct Hold { long a, b; int m; };
+    std::vector<Hold> holds;
+    if (const char *sc = getenv("AB_SCRIPT")) {
+        long a, b; int m, n;
+        while (sscanf(sc, "%ld:%ld:%i%n", &a, &b, &m, &n) == 3) { holds.push_back({a, b, m}); sc += n; if (*sc == ',') sc++; else break; }
+    }
+    long from = getenv("AB_FROM") ? atol(getenv("AB_FROM")) : 0;
+    init();
+    static uint8_t ram[8][128];
+    long writes = 0, last_start = 0, last_write = 0, mid_write = 0; int frame = 0;
+    for (long t = 0; t < ms * 16000; t++) {
+        long now = t / 16000; int m = 0;
+        for (auto &h : holds) if (now >= h.a && now < h.b) m |= h.m;
+        d->btn = m;
+        Out o = tick(false);
+        if (o.sync & 1) {
+            if (o.rgb >> 19 & 1) {
+                if (now >= from) {
+                    char path[512]; snprintf(path, sizeof path, "%s/f%05d.pgm", dir, frame);
+                    FILE *f = fopen(path, "wb"); fprintf(f, "P5 128 64 255\n");
+                    for (int y = 0; y < 64; y++) for (int x = 0; x < 128; x++) fputc(ram[y >> 3][x] >> (y & 7) & 1 ? 255 : 0, f);
+                    fclose(f);
+                    printf("frame %d at %.3f ms (+%.3f), %ld writes, write 512 at +%.3f, last at +%.3f\n", frame, t / 16000.0,
+                           (t - last_start) / 16000.0, writes, (mid_write - last_start) / 16000.0, (last_write - last_start) / 16000.0);
+                }
+                frame++; writes = 0; last_start = t;
+            }
+            ram[o.rgb >> 15 & 7][o.rgb >> 8 & 127] = o.rgb & 255; writes++; last_write = t; if (writes == 512) mid_write = t;
+        }
+    }
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     if (argc < 2) { fprintf(stderr, "usage: ss_check ROM [before] [after]\n"); return 2; }
     FILE *f = fopen(argv[1], "rb");
     if (!f) { perror(argv[1]); return 2; }
     rom_len = fread(rom.data(), 1, rom.size(), f); fclose(f);
+#if defined(SYS_AB)
+    if (getenv("AB_PLAY")) return play(getenv("AB_PLAY"), argc > 2 ? atol(argv[2]) : 1000);
+#endif
     long before = argc > 2 ? atol(argv[2]) : 300000, after = argc > 3 ? atol(argv[3]) : 200000;
     int fails = 0;
 

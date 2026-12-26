@@ -107,7 +107,7 @@ int main(void) {
  assert(CoreSwitch_NextCore(kCoreSystem_Lynx)==kCoreSystem_GB && CoreSwitch_NextCore(kCoreSystem_GG)==kCoreSystem_NES &&
         CoreSwitch_NextCore(kCoreSystem_NES)==kCoreSystem_Mini && CoreSwitch_NextCore(kCoreSystem_Mini)==kCoreSystem_Lynx &&
         CoreSwitch_NextCore(kCoreSystem_GB)==kCoreSystem_GG);
- assert(CoreSwitch_SystemForPath("/x/Pitfall.A26")==kCoreSystem_Mini && CoreSwitch_SystemForPath("/x/Game.sv")==kCoreSystem_Mini &&
+ assert(CoreSwitch_SystemForPath("/x/Pitfall.A26")==kCoreSystem_Mini && CoreSwitch_SystemForPath("/x/Game.hex")==kCoreSystem_Mini &&
         CoreSwitch_SystemForPath("/x/Pong.ch8")==kCoreSystem_Mini && CoreSwitch_SystemForPath("/x/Game.bin")==kCoreSystem_GB);
  assert(CoreSwitch_SystemForPath("/x/Game.NES")==kCoreSystem_NES && CoreSwitch_SystemForPath("/x/Game.sms")==kCoreSystem_GG);
  assert(CoreSwitch_SystemForPath("/x/Game.SG")==kCoreSystem_GG);

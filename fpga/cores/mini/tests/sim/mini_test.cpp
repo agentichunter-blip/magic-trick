@@ -2,8 +2,8 @@
 // panel frames, then save a state through the MCU command path (17 blocks),
 // play on, load it back, and check the replay shows the same frames.
 // usage: mini_test GAME OUTDIR [frames]   (absolute paths)
-// env: MINI_SYS 1 (2600) / 2 (Supervision) / 3 (CHIP-8, default from the file
-//      extension), MINI_FLAGS (info byte 9), MINI_IPF, MINI_QUIRKS, MINI_K
+// env: MINI_SYS 1 (2600) / 4 (Arduboy, a flash binary) / 3 (CHIP-8, default
+//      from the file extension: .a26, .bin, else CHIP-8), MINI_FLAGS (info byte 9), MINI_IPF, MINI_QUIRKS, MINI_K
 //      (frames compared after save/load), MINI_KEYS (buttons held while playing on)
 #include "Vmini_sim_top.h"
 #include "verilated.h"
@@ -103,7 +103,8 @@ int main(int argc, char **argv) {
     std::vector<uint8_t> file; int c; while ((c = fgetc(f)) != EOF) file.push_back(c); fclose(f);
     std::string name = argv[1];
     int sys = getenv("MINI_SYS") ? atoi(getenv("MINI_SYS")) :
-              name.size() > 4 && name.substr(name.size() - 4) == ".a26" ? 1 : name.size() > 3 && name.substr(name.size() - 3) == ".sv" ? 2 : 3;
+              name.size() > 4 && name.substr(name.size() - 4) == ".a26" ? 1 : name.size() > 4 && name.substr(name.size() - 4) == ".bin" ? 4 : 3;
+    int core_sys = sys == 4 ? 2 : sys;   // the board's own number (the state header's)
 
     t->xreset = 1; t->reset_n = 0; t->keys = 0; t->quiesce = 0;
     run(64);
@@ -118,9 +119,8 @@ int main(int argc, char **argv) {
     info[13] = getenv("MINI_QUIRKS") ? strtol(getenv("MINI_QUIRKS"), 0, 0) : 0;
     const uint8_t keymap[8] = {5, 8, 7, 9, 6, 4, 0x80, 0x80};   // up down left right A B select start
     memcpy(info + 14, keymap, 8);
-    const uint16_t colors[4] = {0x0000, 0x7fff, 0x2108, 0x5294};  // CHIP-8: black, white; SV: shades below
-    const uint16_t sv_colors[4] = {0x7fff, 0x5294, 0x2108, 0x0000};
-    for (int i = 0; i < 4; i++) { uint16_t v = sys == 2 ? sv_colors[i] : colors[i]; info[22 + 2 * i] = v; info[23 + 2 * i] = v >> 8; }
+    const uint16_t colors[4] = {0x0000, 0x7fff, 0x2108, 0x5294};  // CHIP-8 and Arduboy: black, white
+    for (int i = 0; i < 4; i++) { uint16_t v = colors[i]; info[22 + 2 * i] = v; info[23 + 2 * i] = v >> 8; }
     for (int i = 0; i < 32; i++) psram_write(base + i, info[i]);
     for (uint32_t i = 0; i < n; i++) psram_write(base + 0x1000 + i, file[i]);
     t->xreset = 0; run(64); t->reset_n = 1;
@@ -143,7 +143,7 @@ int main(int argc, char **argv) {
     { std::string sp = outdir + "/state.bin"; FILE *sf = fopen(sp.c_str(), "wb"); fwrite(st.data(), 1, st.size(), sf); fclose(sf); }
     unsigned words = st[6] | st[7] << 8;
     printf("state header %.4s system %d version %d, %u words\n", (const char *)st.data(), st[4], st[5], words);
-    if (memcmp(st.data(), "MSS1", 4) || st[4] != sys) { printf("FAIL state header\n"); return 1; }
+    if (memcmp(st.data(), "MSS1", 4) || st[4] != core_sys) { printf("FAIL state header\n"); return 1; }
     t->release_t = !t->release_t;
     if (!wait_status(2, 0, 1000000)) { printf("FAIL release\n"); return 1; }
     std::vector<uint64_t> a, b;
@@ -170,7 +170,7 @@ int main(int argc, char **argv) {
     // a damaged image must be refused (fault), the game left as it is
     t->freeze_t = !t->freeze_t;
     if (!wait_status(2, 2, 20000000)) { printf("FAIL freeze3\n"); return 1; }
-    psram_write(0x220000 + 4, sys == 1 ? 2 : 1);
+    psram_write(0x220000 + 4, core_sys == 1 ? 2 : 1);
     t->load_t = !t->load_t;
     bool refused = wait_status(0x05, 0x04, 30000000);
     printf("%s wrong-system image refused (status %x)\n", refused ? "PASS" : "FAIL", t->state_status);

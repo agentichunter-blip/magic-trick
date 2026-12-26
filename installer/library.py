@@ -21,9 +21,9 @@ import chip8_archive
 
 GAMES, ART, VIDEO, CHEATS = 'CHROMAGIC/BACKUPS', 'CHROMAGIC/ART', 'CHROMAGIC/VIDEO', 'CHROMAGIC/CHEATS'
 EXTENSIONS = {'.gb': 'GB', '.gbc': 'GBC', '.gg': 'GG', '.sms': 'SMS', '.sg': 'SG', '.nes': 'NES', '.lnx': 'LYNX', '.lyx': 'LYNX',
-              '.a26': 'A26', '.sv': 'SV', '.ch8': 'CH8'}
+              '.a26': 'A26', '.hex': 'ARDUBOY', '.ch8': 'CH8'}
 SYSTEM_NAMES = {'GB': 'Game Boy', 'GBC': 'Game Boy Color', 'GG': 'Game Gear', 'SMS': 'Master System', 'SG': 'SG-1000', 'NES': 'NES', 'LYNX': 'Lynx',
-                'A26': 'Atari 2600', 'SV': 'Supervision', 'CH8': 'CHIP-8'}
+                'A26': 'Atari 2600', 'ARDUBOY': 'Arduboy', 'CH8': 'CHIP-8'}
 VIDEO_EXTENSIONS = {'.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v'}
 
 # Which pack catalogues to try for each system folder, in order (PACK_FORMAT.md "Shared catalogues").
@@ -37,9 +37,9 @@ PACKS = {
     'SG': [('sega', 'SG-1000')],
     'NES': [('nintendo-consoles', 'NES')],
     'LYNX': [('atari', 'AtariLynx')],
-    # The mini core's systems (Atari 2600, Supervision, CHIP-8): no box art catalogue yet.
+    # The mini core's systems (Atari 2600, Arduboy, CHIP-8): no box art catalogue yet.
     'A26': [],
-    'SV': [],
+    'ARDUBOY': [],
     'CH8': [],
 }
 ART_CREDIT = 'Box art: ScreenScraper, via the MiSTer Artwork Pack by chipster6502.'
@@ -646,6 +646,8 @@ def collect_games(sources):
             ext = f.suffix.lower()
             if ext in EXTENSIONS:
                 found.append((f.name, f.read_bytes, f.stat().st_size))
+            elif ext == '.arduboy':
+                found += arduboy_package(f)
             elif ext == '.zip':
                 try:
                     with zipfile.ZipFile(f) as z:
@@ -657,6 +659,22 @@ def collect_games(sources):
                 except zipfile.BadZipFile:
                     print('Skipped %s: not a readable zip file.' % f.name)
     return found
+
+
+def arduboy_package(path):
+    """The game in an .arduboy package (a zip with info.json and the .hex): [(name, loader, size)], named after the
+    package (Game.arduboy -> Game.hex). A package with several .hex files gives each under its own name."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            hexes = [i for i in z.infolist() if not i.is_dir() and Path(i.filename).suffix.lower() == '.hex']
+    except zipfile.BadZipFile:
+        print('Skipped %s: not a readable .arduboy package.' % path.name)
+        return []
+    if not hexes:
+        print('Skipped %s: no .hex game inside.' % path.name)
+        return []
+    return [((path.stem + '.hex') if len(hexes) == 1 else Path(i.filename).name,
+             lambda n=i.filename: zipfile.ZipFile(path).read(n), i.file_size) for i in hexes]
 
 
 LETTER_RANGE = re.compile(r'^([0-9A-Z])-([0-9A-Z])$', re.I)
@@ -688,7 +706,7 @@ def add_games(target, sources, log=print, cheats=True):
     emit('step', key='lib_scan')
     games = collect_games(sources)
     if not games:
-        raise ValueError('No games found there. Pick .gb, .gbc, .gg, .sms, .sg, .nes, .lnx, .lyx, .a26, .sv or .ch8 files, '
+        raise ValueError('No games found there. Pick .gb, .gbc, .gg, .sms, .sg, .nes, .lnx, .lyx, .a26, .hex, .arduboy or .ch8 files, '
                          'or zip files with them inside.')
     on_card = {}
     for path, size, system in card_games(target):

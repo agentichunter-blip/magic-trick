@@ -1,0 +1,5 @@
+6e5b3a2d283c4e66cf7d0869afb63aa1af4482b2
+https://github.com/MiSTer-devel/Arduboy_MiSTer (GPL-2.0-or-later headers on the rtl/avr files)
+Copied: LICENSE, README.md, rtl/avr except ring_counter.v and unstable_counters.v (Altera copyright, not GPL;
+replaced by ab-rtl/ab_noise.v). Not copied: the MiSTer framework (sys/), release bitstreams, the bundled game
+(rtl/Arduventure.mif) and the board files without licence headers (arduboy_board.v, vgaHdmi.v).

@@ -7,7 +7,7 @@ RELEASE = '1.0.0-beta.21'          # firmware this installer installs
 INSTALLER_VERSION = '1.0.0-beta.37'
 FIRMWARE_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'firmware'
 IMAGES = {
-    'mcu': ('magic-trick-1.0.0-beta.21-mcu.bin', '4754bea519e77c07e1b2cc1c77129847bac8e2d687257b85f4168e985cc77fc4'),
+    'mcu': ('magic-trick-1.0.0-beta.21-mcu.bin', '7c79def3ebb77f9378769e24606dcb458fcb626fe9dd5e4de40024e012faa8f7'),
     'table_three_systems': ('partition-table-three-systems.bin', '20e934b5a603f40f0851baf5e5037dd36f9f1c4c2f413f6ca47757de986203a6'),
     'table_stock': ('partition-table-stock.bin', '7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820'),
     # .bin: the bytes openFPGALoader writes (the same as an .fs decodes to). GB/GBC in slot 0 is
@@ -17,7 +17,7 @@ IMAGES = {
     'fpga_gb': ('magic-trick-gb-gbc.bin', 'f2ee9e89969630896814c243d328f2eca44b682b8657a364c695eb98aaf5eba8'),
     'fpga_gg': ('magic-trick-game-gear.bin', '635cc1807a83265b76c69ca2b972e2dbe5c7042607181b02ebce412a5c8b4a8d'),
     'fpga_nes': ('magic-trick-nes.bin', '4bebf1f0d98d82aa6a037fb673e9ed85ddf0eb9fe06830d8962a934064edb131'),
-    'fpga_mini': ('magic-trick-mini.bin', '37efb1ede8e9077d99d54dfac93a7252fd1e79c13f5e3353e5ec6911480111b2'),
+    'fpga_mini': ('magic-trick-mini.bin', '95be340568547215e28bb2ba26d969e41300e3faf6576cf8ac2a5bb360586425'),
     'fpga_lynx': ('magic-trick-lynx.bin', '304040b84caf2bfaf57556769bf09356ad895f14bd8ce4399c49cfbbf698b4d0'),
     # Put in slot 0 while the other slots are written (see install), then replaced.
     'fpga_chromagic': ('chromagic-1.0.1-fpga.fs', '79791d915060a9898c9be6adc7ab22f298cbea9619c6bb765b8667db62c337a2'),
@@ -28,7 +28,7 @@ THREE_SYSTEMS_APP = (0x260000, 0x1A0000)
 DATA_PARTITIONS = [(1, 2, 0x9000, 0x6000), (1, 1, 0xF000, 0x1000)]   # nvs, phy_init
 SLOT_GB, SLOT_GG, SLOT_NES, SLOT_MINI, SLOT_LYNX = 0x000000, 0x0F0000, 0x1B0000, 0x270000, 0x330000
 # Five slots in the 4 MiB FPGA flash (sizes 0xF0000, then 0xC0000 each; 0x3F0000-0x400000 unused).
-# Each core boots the next one on a reload: GB -> GG -> NES -> mini (2600, Supervision,
+# Each core boots the next one on a reload: GB -> GG -> NES -> mini (2600, Arduboy,
 # CHIP-8) -> Lynx -> GB (static multiboot addresses); a power-on always starts the GB/GBC
 # core in slot 0. Installers up to 1.0.0-beta.36 used four 1 MiB slots (GB 0, GG
 # 0x100000, Lynx 0x200000, NES 0x300000); their record names none of today's slots
@@ -36,7 +36,7 @@ SLOT_GB, SLOT_GG, SLOT_NES, SLOT_MINI, SLOT_LYNX = 0x000000, 0x0F0000, 0x1B0000,
 SLOT_SIZE = {SLOT_GB: 0xF0000, SLOT_GG: 0xC0000, SLOT_NES: 0xC0000, SLOT_MINI: 0xC0000, SLOT_LYNX: 0xC0000}
 # The cores written before Game Boy, in order: (image, slot, label).
 OTHER_CORES = [('fpga_gg', SLOT_GG, 'Game Gear'), ('fpga_nes', SLOT_NES, 'NES'),
-               ('fpga_mini', SLOT_MINI, 'Atari 2600 / Supervision / CHIP-8'), ('fpga_lynx', SLOT_LYNX, 'Atari Lynx')]
+               ('fpga_mini', SLOT_MINI, 'Atari 2600 / Arduboy / CHIP-8'), ('fpga_lynx', SLOT_LYNX, 'Atari Lynx')]
 # Which bundled core each FPGA slot holds, as written and verified by this installer. Reading
 # the FPGA flash back isn't repeatable while a core runs, so the installer keeps its own record
 # in an MCU flash sector that no partition uses (0x110000-0x260000 is free in both layouts).
@@ -493,6 +493,24 @@ def write_record(port, folder, slots, log):
     return write_and_verify(port, CORE_RECORD_OFFSET, path, log)
 
 
+def write_record_after_fpga(port, folder, slots, log, sleep):
+    """The core record after the FPGA writes: first straight away, and only if that fails after an
+    FPGA restart (issue #11). The restart also restarts the MCU, which resumes the last game about
+    11 s later; if that game runs on a core without USB (Lynx, mini) the port is gone for good, so
+    the restart is the fallback, not the rule."""
+    path = Path(folder) / 'core-record.bin'
+    path.write_bytes(core_record(slots))
+    try:
+        run_tool(port, ['--before', 'default_reset', '--after', 'hard_reset', 'write_flash', '--flash_mode', 'dio',
+                        '--flash_freq', '40m', '--flash_size', '4MB', hex(CORE_RECORD_OFFSET), str(path)])
+        run_tool(port, ['verify_flash', hex(CORE_RECORD_OFFSET), str(path)])
+        return port
+    except ValueError as exc:
+        log(f'MCU write after the FPGA writes failed ({exc}).')
+    port = reconnect_after_fpga(log, sleep)
+    return write_and_verify(port, CORE_RECORD_OFFSET, path, log, sleep)
+
+
 def wait_for_device(log, sleep, timeout=45):
     """After an FPGA write the USB serial port (provided by the FPGA) disappears while the
     FPGA reboots, and can come back under a new name. Wait for exactly one Chromatic."""
@@ -737,9 +755,9 @@ def install(port, backup_dir, log, sleep=time.sleep):
         raise ValueError('The FPGA write did not finish. The device can still be reached over USB: run the installer again. ' + str(exc)) from exc
 
     if steps:
-        port = reconnect_after_fpga(log, sleep)
-        port = write_record(port, s.folder, dict([(SLOT_GB, IMAGES['fpga_gb'][1])] +
-                                                 [(slot, IMAGES[k][1]) for k, slot, _ in OTHER_CORES]), log)
+        port = write_record_after_fpga(port, s.folder, dict([(SLOT_GB, IMAGES['fpga_gb'][1])] +
+                                                            [(slot, IMAGES[k][1]) for k, slot, _ in OTHER_CORES]),
+                                       log, sleep)
         s.checkpoint('core_record_written')
     # 3. Partition table last: this switches the MCU to the new application.
     if layout == 'stock':

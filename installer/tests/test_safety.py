@@ -238,9 +238,28 @@ class Flows(unittest.TestCase):
             self.assertEqual(self.records, [BOTH_CORES])
             self.assertEqual(events[:3], ['read_flash', ('verify', 0), ('write', 0x260000, core.IMAGES['mcu'][0])])
             self.assertIn(('verify', 0x8000), events); self.assertEqual(events[-1], 'reset')
-            # issue #11: the FPGA is restarted after the cores are written, before the MCU is written again
+            # the core record goes straight after the cores: no FPGA restart (that restart resumes the
+            # last game, and a Lynx or mini game has no USB); the restart is only the fallback (#11)
             last_fpga = max(i for i, e in enumerate(events) if isinstance(e, tuple) and e[0] == 'fpga')
-            self.assertEqual(events[last_fpga + 1], 'reset')
+            self.assertEqual(events[last_fpga + 1], ('write', core.CORE_RECORD_OFFSET, 'core-record.bin'))
+
+    def test_core_record_after_fpga_restarts_only_when_the_write_fails(self):
+        import tempfile
+        from unittest import mock
+        for fails, restarts in [(0, 0), (1, 1)]:
+            calls = []
+            def tool(port, args, idle_timeout=None, left=[fails]):
+                calls.append(args[-2] if 'write_flash' in args else args[0])
+                if left[0]:
+                    left[0] -= 1
+                    raise ValueError('A fatal error occurred: Serial data stream stopped')
+            with tempfile.TemporaryDirectory() as folder, mock.patch.object(core, 'run_tool', tool), \
+                    mock.patch.object(core, 'reconnect_after_fpga', return_value='/dev/new') as reconnect:
+                port = core.write_record_after_fpga('/dev/old', folder, {core.SLOT_GB: 'x'}, lambda m: None,
+                                                    lambda s: None)
+            self.assertEqual(reconnect.call_count, restarts)
+            self.assertEqual(port, '/dev/new' if restarts else '/dev/old')
+            self.assertEqual(calls[-2:], [hex(core.CORE_RECORD_OFFSET), 'verify_flash'])
 
     def test_upgrade_keeps_table_and_never_writes_slot1_behind_multiboot(self):
         for running in [MB1, None]:

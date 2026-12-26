@@ -841,7 +841,7 @@ esp_err_t CartStore_StageCommit(uint32_t RomCrc)
         printf("CARTSTORE crc_mismatch upload=%08lx entry=%08lx\n", (unsigned long)RomCrc, (unsigned long)Record->EntryCrc);
         /* The mini core's games are uploaded whole, from their first byte, too. */
         if (pExtension && (!strcasecmp(pExtension, ".gg") || !strcasecmp(pExtension, ".sms") || !strcasecmp(pExtension, ".sg") ||
-                           !strcasecmp(pExtension, ".a26") || !strcasecmp(pExtension, ".sv") || !strcasecmp(pExtension, ".ch8")))
+                           !strcasecmp(pExtension, ".a26") || !strcasecmp(pExtension, ".hex") || !strcasecmp(pExtension, ".ch8")))
             Result = ESP_ERR_INVALID_CRC;
     }
     Record->RomCrc = RomCrc;
@@ -1525,7 +1525,7 @@ static bool GameName(const char *pName)
 {
     const char *pDot = strrchr(pName, '.');
     static const char *const Extensions[] = {".gg", ".sms", ".sg", ".nes", ".lnx", ".lyx", ".o", ".gb", ".gbc",
-                                             ".a26", ".sv", ".ch8"};
+                                             ".a26", ".hex", ".ch8"};
     for (size_t i = 0; pDot && i < sizeof(Extensions) / sizeof(Extensions[0]); ++i)
         if (!strcasecmp(pDot, Extensions[i])) return true;
     return false;

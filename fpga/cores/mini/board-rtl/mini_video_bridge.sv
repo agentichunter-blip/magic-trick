@@ -5,9 +5,10 @@
 // frame buffer here (pix_we at panel x/y). The meaning of an index depends
 // on the system:
 //   Atari 2600   {pal, hue[3:0], lum[2:0]}: mini_a26_colors.hex (the TIA's table)
-//   Supervision  0-3: shades, colours 0-3 from the MCU's info block
-//   CHIP-8       0-16: share of the pixel lit, in 16ths (scaled picture), mixing
-//                colour 0 (background) and 1 (foreground); 17: black border
+//   CHIP-8 and Arduboy  0-16: share of the pixel lit, in 16ths (scaled
+//                picture), mixing colour 0 (background / pixel off) and 1
+//                (foreground / on; the board core applies the Arduboy display's
+//                invert and off commands to them); 17: black border
 //
 // Panel frames: the panel reads one row every 7296 xclk, so a frame takes
 // about 15.4 ms to emit, while a system writes its 144 rows in anything from
@@ -17,6 +18,14 @@
 // that the emitter never overtakes the writer; the full buffer then shows each
 // system frame whole, without tearing (the next frame overwrites rows only
 // after the emitter has read them).
+// Arduboy: games run at their own rate (Arduventure's rooms at ~45 fps), and
+// panel frames that follow them misshow on hardware (rows shifted sideways,
+// flickering: the panel's own row ring wants regular frames). So the
+// Arduboy's panel frames run free at 60 Hz (FRAME_XCLK apart, as CHIP-8's
+// are), each a live copy of this buffer. frame_go marks each one's start: the
+// board core then redraws the buffer from its copy of the display once the
+// game isn't writing it (within ~2 ms, before the emitter reaches the picture
+// at row 32), so every panel frame shows one whole game frame.
 // While the core is paused (menu, save state) or produces no frames, the
 // bridge repeats the previous picture from the PSRAM framebuffer (lcd_repeat)
 // at 60 Hz so the menu overlay keeps drawing (as lynx_video_bridge.sv).
@@ -26,16 +35,18 @@ module mini_video_bridge #(
  parameter integer MIN_DELAY=16384,
  parameter integer MARGIN=16384,
  parameter integer REPEAT_XCLK=1118481, // 60 Hz (2^26/60)
+ parameter integer FRAME_XCLK=1118481,  // Arduboy panel frames, 60 Hz
  parameter integer TIMEOUT_XCLK=2013265 // 30 ms without a frame
 )(
  input wire xclk,xreset,hclk,hreset,enable,
  input wire paused,
- input wire [1:0] system,              // 1 2600, 2 Supervision, 3 CHIP-8 (constant while running)
- input wire [59:0] colors,             // 4 x BGR555 (Supervision shades, CHIP-8 background/foreground)
+ input wire [1:0] system,              // 1 2600, 2 Arduboy, 3 CHIP-8 (constant while running)
+ input wire [59:0] colors,             // 4 x BGR555 (Arduboy off/on/border, CHIP-8 background/foreground)
  input wire pix_we, input wire [7:0] pix_x, input wire [7:0] pix_y, input wire [7:0] pix_c,
  output wire overflow,
  output reg lcd_pixel,output reg [14:0] lcd_data,output reg lcd_repeat,
- output reg [1:0] lcd_mode,output reg lcd_on,output reg lcd_vsync);
+ output reg [1:0] lcd_mode,output reg lcd_on,output reg lcd_vsync,
+ output reg frame_go);                 // a live panel frame starts (one xclk)
 
  // ---------------- frame buffer ----------------
  function [14:0] index_of(input [7:0] y, input [7:0] x);
@@ -78,6 +89,7 @@ module mini_video_bridge #(
  reg busy=0, live=0, have_picture=0;
  reg [7:0] row=0; reg [12:0] row_t=0; reg [7:0] col=0; reg [3:0] pix_t=0;
  reg [23:0] idle_t=0;
+ reg [23:0] since_start=0;     // xclk since the last panel frame started
  reg event_valid=0; reg [19:0] event_data=0;
  reg [14:0] rd_index=0; reg [7:0] q=0; reg [14:0] a26_q=0;
  always @(posedge xclk) begin
@@ -92,21 +104,21 @@ module mini_video_bridge #(
  wire [14:0] bg=colors[14:0], fg=colors[29:15];
  reg [7:0] q_d=0;
  wire [14:0] rgb=system==2'd1 ? a26_q :
-                 system==2'd2 ? colors[q_d[1:0]*15 +: 15] :
                  q_d>8'd16 ? 15'd0 : {mix16(fg[14:10],bg[14:10],q_d[4:0]),mix16(fg[9:5],bg[9:5],q_d[4:0]),mix16(fg[4:0],bg[4:0],q_d[4:0])};
  always @(posedge xclk or posedge xreset) begin
   if(xreset) begin busy<=0;live<=0;have_picture<=0;row<=0;row_t<=0;col<=0;pix_t<=0;
-   idle_t<=0;event_valid<=0;event_data<=0;rd_index<=0;q_d<=0;end
+   idle_t<=0;event_valid<=0;event_data<=0;rd_index<=0;q_d<=0;since_start<=0;frame_go<=0;end
   else begin
-   event_valid<=0;
+   event_valid<=0; frame_go<=0;
+   if(since_start!=24'hffffff) since_start<=since_start+1'b1;
    if(!busy) begin
     if(idle_t!=24'hffffff) idle_t<=idle_t+1'b1;
     if(!enable) begin idle_t<=0;have_picture<=0;end
-    else if(start_live && !paused) begin
-     busy<=1;live<=1;have_picture<=1;row<=0;row_t<=0;idle_t<=0;
+    else if(system==2'd2 ? (!paused && since_start>=FRAME_XCLK) : (start_live && !paused)) begin
+     busy<=1;live<=1;have_picture<=1;row<=0;row_t<=0;idle_t<=0;since_start<=0;frame_go<=1;
     end else if((paused && idle_t>=REPEAT_XCLK) || idle_t>=TIMEOUT_XCLK) begin
      // Repeat the last picture (black if there never was one).
-     busy<=1;live<=0;row<=0;row_t<=0;idle_t<=0;
+     busy<=1;live<=0;row<=0;row_t<=0;idle_t<=0;since_start<=0;
     end
    end else begin
     row_t<=row_t+1'b1;

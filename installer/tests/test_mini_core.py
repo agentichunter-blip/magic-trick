@@ -1,4 +1,4 @@
-"""The mini core's games (.a26 Atari 2600, .sv Supervision, .ch8 CHIP-8): library folders, the CHIP-8 Archive
+"""The mini core's games (.a26 Atari 2600, .hex Arduboy, .ch8 CHIP-8): library folders, the CHIP-8 Archive
 options files written next to CHIP-8 games, and cart support."""
 import shutil
 import sys
@@ -16,6 +16,18 @@ import chip8_archive  # noqa: E402
 import library  # noqa: E402
 
 PONG = bytes(range(64)) * 4
+
+
+def hex_line(kind, address, data=b''):
+    record = bytes([len(data), address >> 8 & 255, address & 255, kind]) + data
+    return ':%s%02X\r\n' % (record.hex().upper(), -sum(record) & 255)
+
+
+def arduboy_hex(size=0x100):
+    """An Intel HEX game of size bytes (16 per line), as avr-objcopy writes them."""
+    body = bytes((i * 7 + 1) & 255 for i in range(size))
+    text = ''.join(hex_line(0, a, body[a:a + 16]) for a in range(0, size, 16)) + hex_line(1, 0)
+    return text.encode(), body
 PONG_ENTRY = ('pong-test', 'Pong Test', len(PONG), 'schip', 30, 'shift,clip', '#102030', '#F0E0D0')
 
 
@@ -33,22 +45,23 @@ class MiniLibraryTest(unittest.TestCase):
         patcher.start(); self.addCleanup(patcher.stop)
 
     def test_folders_and_names(self):
-        self.assertEqual([library.EXTENSIONS[e] for e in ('.a26', '.sv', '.ch8')], ['A26', 'SV', 'CH8'])
-        self.assertEqual([library.SYSTEM_NAMES[s] for s in ('A26', 'SV', 'CH8')],
-                         ['Atari 2600', 'Supervision', 'CHIP-8'])
-        for system in ('A26', 'SV', 'CH8'):
+        self.assertEqual([library.EXTENSIONS[e] for e in ('.a26', '.hex', '.ch8')], ['A26', 'ARDUBOY', 'CH8'])
+        self.assertEqual([library.SYSTEM_NAMES[s] for s in ('A26', 'ARDUBOY', 'CH8')],
+                         ['Atari 2600', 'Arduboy', 'CHIP-8'])
+        self.assertNotIn('.sv', library.EXTENSIONS)   # the Supervision left the core
+        for system in ('A26', 'ARDUBOY', 'CH8'):
             self.assertEqual(library.PACKS[system], [])   # no box art catalogue
 
     def test_add_games_sorts_them_and_writes_chip8_options(self):
         src = self.tmp / 'in'; src.mkdir()
         (src / 'Combat.a26').write_bytes(bytes(2048))
-        (src / 'Crystball.sv').write_bytes(bytes(32768))
+        (src / 'Arduventure.hex').write_bytes(arduboy_hex()[0])
         (src / 'Pong.ch8').write_bytes(PONG)
         (src / 'Own Game.ch8').write_bytes(b'\x00\xe0\x12\x00')
         result = library.add_games(library.FolderTarget(self.card), [src], log=lambda *a: None)
         games = self.card / 'CHROMAGIC/BACKUPS'
         self.assertTrue((games / 'A26/Combat.a26').is_file())
-        self.assertTrue((games / 'SV/Crystball.sv').is_file())
+        self.assertTrue((games / 'ARDUBOY/Arduventure.hex').is_file())
         self.assertEqual((games / 'CH8/Pong.ch8').read_bytes(), PONG)
         self.assertEqual((games / 'CH8/Pong.ch8.cfg').read_text(), (
             '# Pong Test, from the CHIP-8 Archive (CC0)\nplatform=schip\nipf=30\nquirks=shift,clip\n'
@@ -59,8 +72,19 @@ class MiniLibraryTest(unittest.TestCase):
         self.assertIn('2 CHIP-8', result)
         # The options file isn't a game; the games are.
         found = sorted(p for p, _, _ in library.card_games(library.FolderTarget(self.card)))
-        self.assertEqual(found, ['CHROMAGIC/BACKUPS/A26/Combat.a26', 'CHROMAGIC/BACKUPS/CH8/Own Game.ch8',
-                                 'CHROMAGIC/BACKUPS/CH8/Pong.ch8', 'CHROMAGIC/BACKUPS/SV/Crystball.sv'])
+        self.assertEqual(found, ['CHROMAGIC/BACKUPS/A26/Combat.a26', 'CHROMAGIC/BACKUPS/ARDUBOY/Arduventure.hex',
+                                 'CHROMAGIC/BACKUPS/CH8/Own Game.ch8', 'CHROMAGIC/BACKUPS/CH8/Pong.ch8'])
+
+    def test_arduboy_package_gives_its_hex(self):
+        import zipfile
+        text, _ = arduboy_hex()
+        package = self.tmp / 'Mystic Balloon.arduboy'
+        with zipfile.ZipFile(package, 'w') as z:
+            z.writestr('info.json', '{"title": "Mystic Balloon"}')
+            z.writestr('MysticBalloon.hex', text)
+            z.writestr('banner.png', b'png')
+        library.add_games(library.FolderTarget(self.card), [package], log=lambda *a: None)
+        self.assertEqual((self.card / 'CHROMAGIC/BACKUPS/ARDUBOY/Mystic Balloon.hex').read_bytes(), text)
 
     def test_existing_options_file_is_kept(self):
         path = self.card / 'CHROMAGIC/BACKUPS/CH8/Pong.ch8.cfg'
@@ -120,7 +144,7 @@ class Chip8ArchiveTest(unittest.TestCase):
 
 class MiniCartTest(unittest.TestCase):
     def test_cart_uses_the_mini_core_with_own_names(self):
-        for name, label in (('Combat.a26', 'Atari 2600'), ('Crystball.sv', 'Supervision'), ('Pong.ch8', 'CHIP-8')):
+        for name, label in (('Combat.a26', 'Atari 2600'), ('Arduventure.hex', 'Arduboy'), ('Pong.ch8', 'CHIP-8')):
             game = cartridge.Game(name, bytes(1024))
             self.assertEqual(game.system, 4)
             self.assertEqual(game.system_name, label)
@@ -129,8 +153,18 @@ class MiniCartTest(unittest.TestCase):
     def test_size_limits(self):
         self.assertIsNone(cartridge.game_problem('a.a26', bytes(64 * 1024)))
         self.assertIn('at most 65,536', cartridge.game_problem('a.a26', bytes(64 * 1024 + 1)))
-        self.assertIsNone(cartridge.game_problem('a.sv', bytes(512 * 1024)))
-        self.assertIsNotNone(cartridge.game_problem('a.sv', bytes(512 * 1024 + 1)))
+        text, body = arduboy_hex(0x7000)
+        self.assertIsNone(cartridge.game_problem('a.hex', text))
+        self.assertEqual(cartridge.arduboy_image(text), body)
+        self.assertIn('32,768', cartridge.game_problem('a.hex', hex_line(0, 0x7ff8, bytes(16)).encode() +
+                                                       hex_line(1, 0).encode()))
+        self.assertIn('checksum', cartridge.game_problem('a.hex', b':10000000' + b'00' * 16 + b'01\n:00000001FF\n'))
+        self.assertIn('end record', cartridge.game_problem('a.hex', hex_line(0, 0, bytes(16)).encode()))
+        self.assertIn('not an Arduboy game', cartridge.game_problem('a.hex', b'hello\n'))
+        # linear address records (04) and start addresses (03, 05) as other tools write them
+        extended = (hex_line(4, 0, b'\x00\x00') + hex_line(0, 0x10, b'\xaa') + hex_line(5, 0, bytes(4)) +
+                    hex_line(1, 0)).encode()
+        self.assertEqual(cartridge.arduboy_image(extended), b'\xff' * 16 + b'\xaa')
         self.assertIsNone(cartridge.game_problem('a.ch8', bytes(0xE00)))
         self.assertIsNotNone(cartridge.game_problem('a.ch8', bytes(0xE01)))
         self.assertEqual(cartridge.game_problem('a.ch8', b''), 'the file is empty')
@@ -140,7 +174,7 @@ class MiniCartTest(unittest.TestCase):
         self.assertEqual(cartridge.save_bytes(game), 3 * 20480)   # 64 + 17 KiB, in 4 KiB clusters
 
     def test_replacement_keeps_the_system(self):
-        for ext in ('.a26', '.sv', '.ch8'):
+        for ext in ('.a26', '.hex', '.ch8'):
             self.assertEqual([k for k in cart_replacement.SAME_KIND if ext in k], [{ext}])
         game = cartridge.Game('Combat.a26', bytes(2048))
         with self.assertRaises(cartridge.CartError):

@@ -804,7 +804,7 @@ static bool LynxCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_Lynx); }
  * screen showed garbage until the next game (reported 2026-12-05 in Super Mario Bros.). Like the Lynx
  * core (no USB at all), the NES core keeps its game and the menu says why instead. */
 static bool NesCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_NES); }
-/* The mini core (Atari 2600, Supervision, CHIP-8) has no USB either, like the Lynx core. */
+/* The mini core (Atari 2600, Arduboy, CHIP-8) has no USB either, like the Lynx core. */
 static bool MiniCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_Mini); }
 static bool NoUsbCoreLoaded(void) { return LynxCoreLoaded() || NesCoreLoaded() || MiniCoreLoaded(); }
 static const char *NoUsbText(void)

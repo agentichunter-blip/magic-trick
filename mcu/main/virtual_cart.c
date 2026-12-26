@@ -800,9 +800,54 @@ static esp_err_t UploadNes(FILE *pRom, const VirtualCartInfo_t *pInfo, UploadMod
     return ESP_OK;
 }
 
+static esp_err_t WriteMiniBlock(uint32_t Offset, UploadMode_t Mode)
+{
+    if (Mode == kUploadCapture) CartStore_StageBlock(kRomBase + kMiniFileAddress + Offset, TransferBuffer);
+    return CartBulk_WritePSRAMBlock(kRomBase + kMiniFileAddress + Offset, TransferBuffer);
+}
+
+/* Arduboy: the .hex file's records become the flash image (Size bytes, gaps
+ * 0xFF as erased flash), one 1 KiB block at a time. Linkers write the
+ * records in address order; a record for a block already written means a
+ * file this can't stage (refused, as damaged). The CRC is the file's, as
+ * for every other game. */
+static esp_err_t UploadArduboyHex(FILE *pRom, uint32_t Size, UploadMode_t Mode)
+{
+    MiniHex_t Hex;
+    MiniRom_HexBegin(&Hex, pRom, StateFile_Crc32);
+    uint8_t Data[kMiniHexRecordMax];
+    uint32_t Address, Block = 0;
+    int Count;
+    memset(TransferBuffer, 0xff, sizeof(TransferBuffer));
+    while ((Count = MiniRom_HexNext(&Hex, &Address, Data)) > 0) {
+        for (int i = 0; i < Count; ++i) {
+            const uint32_t At = Address + (uint32_t)i;
+            if (At >= Size) return ESP_ERR_INVALID_RESPONSE;
+            const uint32_t Start = At & ~(uint32_t)(sizeof(TransferBuffer) - 1);
+            if (Start < Block) return ESP_ERR_INVALID_RESPONSE;
+            while (Block < Start) {
+                ESP_RETURN_ON_ERROR(WriteMiniBlock(Block, Mode), TAG, "Arduboy upload");
+                Block += sizeof(TransferBuffer);
+                memset(TransferBuffer, 0xff, sizeof(TransferBuffer));
+                RomBrowserUI_SetProgress(Block, Size);
+            }
+            TransferBuffer[At - Block] = Data[i];
+        }
+    }
+    if (Count < 0) return ESP_ERR_INVALID_RESPONSE;
+    for (; Block < Size; Block += sizeof(TransferBuffer)) {
+        ESP_RETURN_ON_ERROR(WriteMiniBlock(Block, Mode), TAG, "Arduboy upload");
+        memset(TransferBuffer, 0xff, sizeof(TransferBuffer));
+    }
+    RomBrowserUI_SetProgress(Size, Size);
+    GGRomCrc = Hex.CrcValue;
+    return ESP_OK;
+}
+
 /* Mini core: the 4 KiB info block (mini_rom.h) at the window start, the
- * game file from window offset 0x1000. Cartridge games staged in another
- * core (Capture) are replayed like the NES's. */
+ * game file from window offset 0x1000 (an Arduboy game's flash image).
+ * Cartridge games staged in another core (Capture) are replayed like the
+ * NES's. */
 static esp_err_t UploadMini(FILE *pRom, const VirtualCartInfo_t *pInfo, UploadMode_t Mode, uint32_t ReplayCrc)
 {
     const uint32_t Size = pInfo->MiniRom.Size;
@@ -819,6 +864,7 @@ static esp_err_t UploadMini(FILE *pRom, const VirtualCartInfo_t *pInfo, UploadMo
            (unsigned)pInfo->MiniRom.Switches, (unsigned)pInfo->MiniRom.Ipf, (unsigned)pInfo->MiniRom.Quirks);
     GGRomCrc = 0;
     if (fseek(pRom, 0, SEEK_SET)) return ESP_FAIL;
+    if (pInfo->MiniRom.System == kMiniSystemAB) return UploadArduboyHex(pRom, Size, Mode);
     for (uint32_t Offset = 0; Offset < Size; Offset += sizeof(TransferBuffer))
     {
         const size_t Count = Size - Offset < sizeof(TransferBuffer) ? Size - Offset : sizeof(TransferBuffer);
@@ -2133,6 +2179,8 @@ static esp_err_t RunLoad(const char *pPath)
         if (Result==ESP_ERR_INVALID_SIZE)
             (void)snprintf(LoadFailDetail,sizeof(LoadFailDetail),"%s FILE IS\nEMPTY OR TOO BIG",
                            MiniRom_SystemName(MiniRom_SystemForPath(pPath)));
+        else if (Result==ESP_ERR_INVALID_RESPONSE)
+            (void)snprintf(LoadFailDetail,sizeof(LoadFailDetail),"NOT AN ARDUBOY\nHEX FILE");
         Info.RomSize=Info.MiniRom.Size;
         Info.MappedRomSize=Info.RomSize;
         snprintf(Info.Title,sizeof(Info.Title),"%s",MiniRom_SystemName(Info.MiniRom.System));

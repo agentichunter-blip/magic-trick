@@ -69,7 +69,7 @@ static unsigned Held(void) {
 static bool AtRoot(void) { return !C.Source.AtRoot || C.Source.AtRoot(); }
 /* Plain-text names (no third-party logos), indexed from kRomPlatformGB. */
 static const char *const kSystemNames[kSystems]={"GAME BOY","GAME BOY COLOR","GAME GEAR","MASTER SYSTEM","SG-1000","NES","ATARI LYNX",
-                                                   "ATARI 2600","SUPERVISION","CHIP-8","CARTRIDGE"};
+                                                   "ATARI 2600","ARDUBOY","CHIP-8","CARTRIDGE"};
 static bool Directory(size_t Index) { return C.Source.IsDirectory && C.Source.IsDirectory(Index); }
 /* The root shows one tile per system folder (plus the Cartridge folder) when
  * every entry is one, in a fixed order; otherwise it falls back to the list. */
@@ -196,7 +196,7 @@ static void DisplayName(size_t Index, char Output[256]) {
     const bool Folder = Directory(Index);
     /* System folders at the root read as their full names (GAME BOY, not GB),
      * also when stray files there turn the tiles into a list. */
-    static const char *const kSystemFolders[kSystems-1]={"GB","GBC","GG","SMS","SG","NES","LYNX","A26","SV","CH8"};
+    static const char *const kSystemFolders[kSystems-1]={"GB","GBC","GG","SMS","SG","NES","LYNX","A26","ARDUBOY","CH8"};
     if (Folder && AtRoot() && C.Source.FolderPlatform) {
         const RomPlatform_t Platform = C.Source.FolderPlatform(Index);
         if (Platform >= kRomPlatformGB && Platform <= kRomPlatformCH8 &&
