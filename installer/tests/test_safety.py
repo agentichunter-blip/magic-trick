@@ -7,6 +7,7 @@ FW = Path(__file__).resolve().parents[1] / 'firmware'
 STOCK = {'mcu': 'v0.13.4', 'fpga': '18.37', 'chromatic': 'v4.2'}
 ART31 = {'mcu': 'v0.13.4-art31', 'fpga': '18.38', 'chromatic': '1.0.1-art31 (4.2)'}
 MB1 = {'mcu': 'vthree-systems-mb1', 'fpga': '50.1', 'chromatic': 'Three systems (MB1)'}
+MODRETRO_BETA = {'mcu': 'v0.33.0', 'fpga': '19.21', 'chromatic': 'v5.13'}   # ModRetro's beta channel, December 2026
 
 
 def put_app(data, offset, version, project=b'mcu_fw'):
@@ -85,6 +86,11 @@ class Layouts(unittest.TestCase):
             self.assertTrue(core.known_running(dict(core.TARGET, fpga=fpga)), fpga)
         for v in [{'mcu': 'v9', 'fpga': '18.38'}, {'mcu': 'v0.13.4', 'fpga': '51.1'}, dict(core.TARGET, fpga='50.5')]:
             self.assertFalse(core.known_running(v), v)
+            self.assertFalse(core.newer_modretro(v), v)
+        self.assertFalse(core.known_running(MODRETRO_BETA))
+        self.assertTrue(core.newer_modretro(MODRETRO_BETA))
+        for v in [STOCK, ART31, MB1, core.TARGET, {'mcu': 'v0.13.8', 'fpga': '18.14', 'chromatic': 'v4.6'}]:
+            self.assertFalse(core.newer_modretro(v), v)
 
 
 class Programmer(unittest.TestCase):
@@ -339,6 +345,19 @@ class Flows(unittest.TestCase):
         events, _, error, _ = self.perform(damaged_image=True)
         self.assertIsNotNone(error); self.assertEqual(events, [])
 
+    def test_modretro_beta_is_refused_with_its_own_message(self):
+        for running in [MODRETRO_BETA, dict(MODRETRO_BETA, mcu='0.33.0'), dict(STOCK, fpga='19.21'),
+                        dict(MODRETRO_BETA, fpga='0.0')]:
+            for op in ('install', 'uninstall'):
+                events, writes, error, _ = self.perform(op, running=running)
+                self.assertIsInstance(error, core.NewerModRetro, (op, running))
+                self.assertIn('beta firmware', str(error)); self.assertIn('Nothing was written', str(error))
+                self.assertEqual(events, []); self.assertEqual(writes, [])
+        # No version answer: the backup shows the beta's application, and nothing is written either.
+        events, writes, error, _ = self.perform(running=None, app='0.33.0')
+        self.assertIsInstance(error, core.NewerModRetro); self.assertIn('MCU 0.33.0', str(error))
+        self.assertEqual(writes, [])
+
     def test_unknown_firmware_and_multiple_devices(self):
         for kwargs in [{'running': {'mcu': 'v9', 'fpga': '1.0', 'chromatic': 'x'}}, {'ports': ['test', 'other']}]:
             events, _, error, _ = self.perform(**kwargs)
@@ -449,6 +468,12 @@ class Restore(unittest.TestCase):
                           ('write', 0x8000, 0x400000 - 0x8000), ('verify', 0x8000)])
         self.assertEqual(events[2], 'reset')   # issue #11: restart the FPGA before writing the MCU
         self.assertNotIn('restore-0x8000.bin', left)
+
+    def test_backup_of_modretro_beta_is_refused(self):
+        events, error, _, _ = self.perform(app='0.33.0')
+        self.assertIsNotNone(error); self.assertNotIsInstance(error, core.NewerModRetro)
+        self.assertIn('beta firmware', str(error)); self.assertIn('Nothing was written', str(error))
+        self.assertEqual(events, [])
 
     def test_works_without_serial_port(self):
         events, error, stage, _ = self.perform(ports=([], [], ['test']), after={'mcu': 'v0.13.8', 'fpga': '18.38', 'chromatic': 'x'})

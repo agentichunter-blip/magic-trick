@@ -14,7 +14,7 @@ One app installs Magic Trick 1.0 beta on a ModRetro Chromatic, updates an earlie
 - After your first install, copy its backup folder somewhere safe. Its `mcu-backup.bin` is your way back to how the device was (see [recovery](../docs/recovery.md)).
 - Use a data-capable USB cable. Power the Chromatic on and close other device apps (ModRetro's updater, ChroMagician, serial monitors).
 - **Windows:** you may need ModRetro's MRUpdater USB driver setup before the programmer can reach the device. **Linux:** allow USB access once first (see [Linux: USB permissions](#linux-usb-permissions)). The app checks access before it writes anything.
-- Supported starting points: stock 4.2, 4.5 and 4.6, ChroMagic 1.0.1 and art-series firmware, or Magic Trick 1.0 beta. Anything else is refused before anything is written.
+- Supported starting points: stock 4.2, 4.5 and 4.6, ChroMagic 1.0.1 and art-series firmware, or Magic Trick 1.0 beta. Anything else is refused before anything is written. ModRetro's beta firmware (the updater's BETA channel, 5.13: MCU 0.33.0, FPGA 19.21) isn't supported yet: installing over it would erase the save states it keeps in the Chromatic's internal memory, so the installer stops and explains. Set ModRetro's updater back to the current release first.
 
 ## Linux: USB permissions
 

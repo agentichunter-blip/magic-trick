@@ -53,6 +53,31 @@ INSTALLED = dict(TARGET, fpga=('50.1', '50.2', '50.3', '50.4'))
 KNOWN_APP = re.compile(r'0\.13\.[0-8](?:-art\d+(?:-wifi\d+)?)?|three-systems-mb\d+|1\.0\.0-beta(?:\.\d+)?')
 KNOWN_RUNNING_MCU = re.compile(r'v(?:' + KNOWN_APP.pattern + r')')
 KNOWN_RUNNING_FPGA = re.compile(r'18\.\d+|50\.[1234]')
+# ModRetro firmware newer than stock 4.6 (MCU 0.13.8, FPGA 18.14), such as their beta channel
+# ("Chromatic Preview Firmware" 5.13 of December 2026: MCU 0.33.0, FPGA 19.21). Its save states
+# are kept in the Chromatic's internal flash, where Magic Trick puts its Lynx and NES cores, and
+# Uninstall can only bring back an application it knows, so an install over it is refused.
+NEWER_MODRETRO_APP = re.compile(r'0\.(?:1[4-9]|[2-9]\d|\d{3,})\.\d+')
+NEWER_MODRETRO_FPGA = re.compile(r'(?:19|[2-4]\d)\.\d+')
+
+
+def newer_modretro(running):
+    """True if the running versions are ModRetro firmware newer than what this installer supports."""
+    return (NEWER_MODRETRO_APP.fullmatch(running.get('mcu', '').removeprefix('v')) is not None or
+            NEWER_MODRETRO_FPGA.fullmatch(running.get('fpga', '')) is not None)
+
+
+class NewerModRetro(ValueError):
+    """The Chromatic (or a backup of it) holds ModRetro firmware newer than this installer supports."""
+
+
+def newer_modretro_message(mcu, fpga=None):
+    found = f'MCU {mcu}' + (f', FPGA {fpga}' if fpga else '')
+    return (f'This Chromatic runs ModRetro\'s beta firmware ({found}), which this installer doesn\'t support yet. '
+            'Installing Magic Trick would erase the save states the beta keeps in the Chromatic\'s internal memory, '
+            'and Uninstall couldn\'t bring the beta back. To install Magic Trick, first open ModRetro\'s Chromatic '
+            'Firmware Updater, set Channel back to the current release and update, then run this installer again. '
+            'Nothing was written.')
 
 
 def image(key):
@@ -277,6 +302,10 @@ def validate_backup(data):
     layout = classify(parse_table(data[TABLE_OFFSET:TABLE_OFFSET + 0xC00]))
     offset = STOCK_APP[0] if layout == 'stock' else THREE_SYSTEMS_APP[0]
     info = app_info(data, offset)
+    if (not known_app(info) and info is not None and info[0] == 'mcu_fw'
+            and NEWER_MODRETRO_APP.fullmatch(info[1]) is not None):
+        # Reached when the beta didn't answer the version question before the backup.
+        raise NewerModRetro(newer_modretro_message(info[1]))
     if not known_app(info):
         raise ValueError('Unsupported MCU application ' + (info[1] if info else 'image') + '. Nothing was written.')
     return layout, info[1]
@@ -593,6 +622,9 @@ def preconditions(port, log, keys):
         running = version(port)
     except ValueError:
         running = None   # older stock firmware has no fwversion command
+    if running is not None and not known_running(running) and newer_modretro(running):
+        log('Device versions: ' + json.dumps(running))
+        raise NewerModRetro(newer_modretro_message(running.get('mcu', '?'), running.get('fpga')))
     if running is not None and not known_running(running):
         raise ValueError('Unsupported firmware: ' + json.dumps(running) + '. Nothing was written.')
     log('Device versions: ' + json.dumps(running))
@@ -813,7 +845,11 @@ def check_restore_backup(path):
     Magic Trick 1.0 was first installed) can be restored. Returns (data, app version)."""
     path = Path(path)
     data = path.read_bytes()
-    layout, app = validate_backup(data)
+    try:
+        layout, app = validate_backup(data)
+    except NewerModRetro:
+        raise ValueError('This backup holds ModRetro\'s beta firmware, not one this installer can restore. Choose the '
+                         'mcu-backup.bin from your first Magic Trick install. Nothing was written.') from None
     if layout != 'stock':
         raise ValueError('This backup was made while Magic Trick 1.0 was installed. Choose the mcu-backup.bin '
                          'from your first install (its backup.json says "layout": "stock"). Nothing was written.')
