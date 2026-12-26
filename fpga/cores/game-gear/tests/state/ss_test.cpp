@@ -171,6 +171,7 @@ int main(int argc, char **argv) {
     s.screenshot("captured.ppm");
     s.panelshot("panel-captured.ppm");
     std::printf("panel frames good=%d bad=%d\n", s.good_frames, s.bad_frames);
+    if (std::getenv("GG_SHOT_ONLY")) return 0;   // game sweeps: the screenshots only
     Payload a = s.save();
     check(diff(a, s.save(), "frozen re-read") == 0, "frozen state changed while reading");
     std::printf("captured cycle=%llu pc=%02x%02x\n", (unsigned long long)s.cycles, a[8 + 5], a[8 + 4]);

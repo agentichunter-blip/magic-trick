@@ -43,6 +43,7 @@ enum {
     kMiniSystemAB = 4,
     /* The core refuses bigger files (mini_board_core.sv S_INFO). */
     kMiniA26MaxBytes = 0x10000,
+    kMiniA26SuperchargerLoad = 8448,   /* a Supercharger tape load: 8 KiB + 256-byte header (refused) */
     kMiniC8MaxBytes = 0xE00,
     kMiniAbMaxBytes = 0x8000,       /* the ATmega32u4's flash */
     kMiniAbMaxHexBytes = 0x40000,   /* a .hex file bigger than this is not an Arduboy game */
@@ -155,7 +156,8 @@ typedef struct {
     uint16_t F6;         /* $1FF6-$1FF9 */
     uint16_t F0;         /* $1FF0 (Dynacom F0: next bank) */
     uint16_t Ua;         /* $0220 / $0240 (UA Limited) */
-    uint16_t JsrD[2], JsrF[2]; /* JSR $Dxxx / $Fxxx in the first and second 4 KiB */
+    uint8_t Window[5];   /* the last five bytes */
+    uint16_t SigE0, SigE7, SigFE, SigCV; /* byte sequences of known E0/E7/FE/CV carts (Stella's CartDetector) */
     uint8_t BankFirst[16];
     uint16_t BankSame;   /* bank n's first 256 bytes all equal (Superchip RAM area) */
 } MiniA26Scan_t;
@@ -165,7 +167,7 @@ static inline void MiniRom_A26Begin(MiniA26Scan_t *pScan)
     memset(pScan, 0, sizeof(*pScan));
 }
 
-static inline void MiniRom_A26Instruction(MiniA26Scan_t *pScan, uint32_t At, uint8_t Op, uint8_t Lo, uint8_t Hi)
+static inline void MiniRom_A26Instruction(MiniA26Scan_t *pScan, uint8_t Op, uint8_t Lo, uint8_t Hi)
 {
     const uint16_t Hot = (uint16_t)((Lo | Hi << 8) & 0x1fff);
     const bool Access = Op == 0xad || Op == 0x8d || Op == 0x2c || Op == 0x0c;
@@ -180,10 +182,28 @@ static inline void MiniRom_A26Instruction(MiniA26Scan_t *pScan, uint32_t At, uin
     } else if (Indexed && (Hot == 0x1fe0 || Hot == 0x1fe8 || Hot == 0x1ff0)) {
         ++pScan->E0;
         if (Hot != 0x1ff0) ++pScan->E7;
-    } else if (Op == 0x20 && At < 0x2000) {
-        if ((Hi & 0xf0) == 0xd0) ++pScan->JsrD[At >> 12];
-        if ((Hi & 0xf0) == 0xf0) ++pScan->JsrF[At >> 12];
     }
+}
+
+/* Stella's (CartDetector.cxx) signatures: the hotspot instructions these
+ * schemes' games are known to use, matched as raw bytes anywhere. */
+static inline void MiniRom_A26Signatures(MiniA26Scan_t *pScan, const uint8_t w[5], uint32_t Seen)
+{
+    static const uint8_t E0[][3] = {{0x8d, 0xe0, 0x1f}, {0x8d, 0xe0, 0x5f}, {0x8d, 0xe9, 0xff}, {0x0c, 0xe0, 0x1f},
+                                    {0xad, 0xe0, 0x1f}, {0xad, 0xe9, 0xff}, {0xad, 0xed, 0xff}, {0xad, 0xf3, 0xbf}};
+    static const uint8_t E7[][3] = {{0xad, 0xe2, 0xff}, {0xad, 0xe5, 0xff}, {0xad, 0xe5, 0x1f}, {0xad, 0xe7, 0x1f},
+                                    {0x0c, 0xe7, 0x1f}, {0x8d, 0xe7, 0xff}, {0x8d, 0xe7, 0x1f}};
+    static const uint8_t FE[][5] = {{0x20, 0x00, 0xd0, 0xc6, 0xc5}, {0x20, 0xc3, 0xf8, 0xa5, 0x82},
+                                    {0xd0, 0xfb, 0x20, 0x73, 0xfe}, {0x20, 0x00, 0xf0, 0x84, 0xd6}};
+    /* CommaVid: STA $F3FF,X (MagiCard), STA $F400,Y (Video Life): writes to its 1 KiB RAM */
+    static const uint8_t CV[][3] = {{0x9d, 0xff, 0xf3}, {0x99, 0x00, 0xf4}};
+    if (Seen >= 3) {
+        for (unsigned i = 0; i < sizeof(CV) / 3; ++i) if (!memcmp(w + 2, CV[i], 3)) ++pScan->SigCV;
+        for (unsigned i = 0; i < sizeof(E0) / 3; ++i) if (!memcmp(w + 2, E0[i], 3)) ++pScan->SigE0;
+        for (unsigned i = 0; i < sizeof(E7) / 3; ++i) if (!memcmp(w + 2, E7[i], 3)) ++pScan->SigE7;
+    }
+    if (Seen >= 5)
+        for (unsigned i = 0; i < sizeof(FE) / 5; ++i) if (!memcmp(w, FE[i], 5)) ++pScan->SigFE;
 }
 
 static inline void MiniRom_A26Feed(MiniA26Scan_t *pScan, const uint8_t *pData, size_t Count)
@@ -195,7 +215,10 @@ static inline void MiniRom_A26Feed(MiniA26Scan_t *pScan, const uint8_t *pData, s
         if (Within == 0) { pScan->BankFirst[Bank] = Byte; pScan->BankSame |= (uint16_t)(1u << Bank); }
         else if (Within < 256 && Byte != pScan->BankFirst[Bank]) pScan->BankSame &= (uint16_t)~(1u << Bank);
         if (At >= 1 && pScan->Last[1] == 0x85 && Byte == 0x3f) ++pScan->Sta3F;
-        if (At >= 2) MiniRom_A26Instruction(pScan, At - 2, pScan->Last[0], pScan->Last[1], Byte);
+        if (At >= 2) MiniRom_A26Instruction(pScan, pScan->Last[0], pScan->Last[1], Byte);
+        memmove(pScan->Window, pScan->Window + 1, 4);
+        pScan->Window[4] = Byte;
+        MiniRom_A26Signatures(pScan, pScan->Window, At + 1);
         pScan->Last[0] = pScan->Last[1];
         pScan->Last[1] = Byte;
     }
@@ -239,11 +262,13 @@ static inline bool MiniRom_A26Tag(const char *pPath, int *pScheme, bool *pSc)
  * file of Size bytes, from its name tags and the scan of its contents:
  * - 10,240 or 10,495 bytes: Pitfall II's DPC (8 KiB + 2 KiB graphics, plus
  *   the 255-byte sound table in the longer dump).
+ * Stella's byte signatures (MiniRom_A26Signatures) win first: CV for 2 and
+ * 4 KiB, an E0 one for 8 KiB (then 3F), FE and E7 for 8 KiB, E7 for 16 KiB.
+ * FE is found only by its signatures: a guess from JSR targets picked F8
+ * games (Blueprint, Solar Fox, Tapper...) in a sweep of 841 dumps.
  * - 8 KiB: 3F if it writes $3F (unused by the TIA) twice or more; E0 if it
  *   touches the slice hotspots at least three times and more often than the
- *   F8 ones; UA likewise for $0220/$0240; FE (Activision, banks chosen by the
- *   JSR/RTS return address) when nothing touches $1FF8/$1FF9 and the two
- *   halves call into different 8 KiB pages ($Dxxx and $Fxxx); else F8.
+ *   F8 ones; UA likewise for $0220/$0240; else F8.
  * - 16 KiB: E7 when its hotspots ($1FE0-$1FEB) are used at least three times
  *   and more than the F6 ones; else F6. 32 KiB F4, 12 KiB FA, 2 KiB 2K.
  * - 64 KiB: F0 when $1FF0 is touched twice or more; else the core's choice.
@@ -257,17 +282,19 @@ static inline uint8_t MiniRom_A26Flags(const MiniA26Scan_t *pScan, uint32_t Size
     const bool Tagged = Scheme >= 0;
     if (!Tagged) {
         if (Size == 10240 || Size == 10495) Scheme = kMiniBankP2;
+        else if ((Size == 2048 || Size == 4096) && pScan->SigCV) Scheme = kMiniBankCV;
         else if (Size == 8192) {
-            const unsigned D0 = pScan->JsrD[0], F0 = pScan->JsrF[0], D1 = pScan->JsrD[1], F1 = pScan->JsrF[1];
-            const int Page0 = D0 > F0 ? 'D' : F0 > D0 ? 'F' : 0, Page1 = D1 > F1 ? 'D' : F1 > D1 ? 'F' : 0;
-            if (pScan->Sta3F >= 2) Scheme = kMiniBank3F;
+            if (pScan->SigE0) Scheme = kMiniBankE0;
+            else if (pScan->Sta3F >= 2) Scheme = kMiniBank3F;
+            else if (pScan->SigFE) Scheme = kMiniBankFE;
+            /* 8 KiB M Network (Bump 'n' Jump): its hotspots are inside E0's range */
+            else if (pScan->SigE7) Scheme = kMiniBankE7;
             else if (pScan->E0 >= 3 && pScan->E0 > pScan->F8) Scheme = kMiniBankE0;
             else if (pScan->Ua >= 2 && pScan->Ua > pScan->F8) Scheme = kMiniBankUA;
-            else if (!pScan->F8 && Page0 && Page1 && Page0 != Page1 &&
-                     (D0 > F0 ? D0 : F0) >= 2 && (D1 > F1 ? D1 : F1) >= 2) Scheme = kMiniBankFE;
             else Scheme = kMiniBankF8;
         }
-        else if (Size == 16384) Scheme = pScan->E7 >= 3 && pScan->E7 > pScan->F6 ? kMiniBankE7 : kMiniBankF6;
+        else if (Size == 16384)
+            Scheme = pScan->SigE7 || (pScan->E7 >= 3 && pScan->E7 > pScan->F6) ? kMiniBankE7 : kMiniBankF6;
         else if (Size == 32768) Scheme = kMiniBankF4;
         else if (Size == 12288) Scheme = kMiniBankFA;
         else if (Size == 2048) Scheme = kMiniBank2K;
@@ -536,6 +563,8 @@ static inline esp_err_t MiniRom_Inspect(FILE *pRom, const char *pPath, const cha
     const uint32_t Limit = System == kMiniSystemA26 ? kMiniA26MaxBytes : System == kMiniSystemAB ? kMiniAbMaxHexBytes : kMiniC8MaxBytes;
     MiniRom_Defaults(System, (uint32_t)Size, pInfo);
     if ((uint32_t)Size > Limit) return ESP_ERR_INVALID_SIZE;
+    /* Starpath Supercharger tape images (8,448 bytes a load) need its RAM and BIOS. */
+    if (System == kMiniSystemA26 && Size % kMiniA26SuperchargerLoad == 0) return ESP_ERR_INVALID_RESPONSE;
     if (System == kMiniSystemAB) {
         /* The size the core gets is the flash image's, not the text's. */
         uint32_t Image = 0;

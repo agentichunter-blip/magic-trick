@@ -99,18 +99,41 @@ int main(void)
     Fill(8192);
     Put(0x300, 0x8d, 0x40, 0x02); Put(0x1300, 0xad, 0x20, 0x02);
     assert(Flags(8192, "Pleiades.a26") == kMiniBankUA);
-    /* FE: no F8 hotspots, first half calls $Fxxx, second half $Dxxx, with cross calls. */
+    /* FE: only Stella's signatures (JSR $D000; DEC $C5 in Decathlon), across a piece boundary. */
+    Fill(8192);
+    memcpy(Rom + 330, (const uint8_t[]){0x20, 0x00, 0xd0, 0xc6, 0xc5}, 5);
+    assert(Flags(8192, "Decathlon.a26") == kMiniBankFE);
+    /* JSR targets alone (no F8 hotspots, halves calling $Fxxx and $Dxxx) stay F8: the
+     * old guess from them picked Blueprint, Solar Fox, Tapper... */
     Fill(8192);
     Put(0x100, 0x20, 0x00, 0xf1); Put(0x200, 0x20, 0x40, 0xf2); Put(0x300, 0x20, 0x00, 0xd0);
     Put(0x1100, 0x20, 0x00, 0xd1); Put(0x1200, 0x20, 0x40, 0xd2); Put(0x1300, 0x20, 0x00, 0xd3); Put(0x1400, 0x20, 0x00, 0xf0);
-    assert(Flags(8192, "Decathlon.a26") == kMiniBankFE);
-    /* The same calls with an F8 hotspot access: F8 (bank 1 assembled at $D000). */
-    Put(0x1500, 0xad, 0xf8, 0xff);
-    assert(Flags(8192, "x.a26") == kMiniBankF8);
-    /* Same page in both halves: F8. */
+    assert(Flags(8192, "Blueprint.a26") == kMiniBankF8);
+    /* 8 KiB E7 (Bump 'n' Jump): an E7 signature beats the E0 slice count its hotspots make. */
     Fill(8192);
-    Put(0x100, 0x20, 0x00, 0xf1); Put(0x200, 0x20, 0x40, 0xf2); Put(0x1100, 0x20, 0x00, 0xf1); Put(0x1200, 0x20, 0x40, 0xf2);
-    assert(Flags(8192, "x.a26") == kMiniBankF8);
+    Put(0x100, 0xad, 0xe5, 0xff); Put(0x200, 0xad, 0xe4, 0xff); Put(0x1300, 0xad, 0xe6, 0xff); Put(0x1400, 0xad, 0xe0, 0xff);
+    assert(Flags(8192, "Bump 'n' Jump.a26") == kMiniBankE7);
+    /* Starpath Supercharger tape images (8,448 bytes a load) are refused. */
+    {
+        char Path[] = "/tmp/mini_ar_XXXXXX.a26";
+        const int Fd = mkstemps(Path, 4);
+        assert(Fd >= 0);
+        static uint8_t Load[2 * 8448];
+        assert(write(Fd, Load, sizeof(Load)) == (ssize_t)sizeof(Load));
+        close(Fd);
+        FILE *f = fopen(Path, "rb");
+        MiniRomInfo_t Info;
+        assert(MiniRom_Inspect(f, Path, NULL, true, &Info) == ESP_ERR_INVALID_RESPONSE);
+        fclose(f);
+        unlink(Path);
+    }
+    /* CommaVid: RAM writes through $F3FF,X (2 KiB) or $F400,Y (4 KiB). */
+    Fill(2048);
+    Put(0x100, 0x9d, 0xff, 0xf3);
+    assert(Flags(2048, "MagiCard.a26") == kMiniBankCV);
+    Fill(4096);
+    Put(0x100, 0x99, 0x00, 0xf4);
+    assert(Flags(4096, "Video Life.a26") == kMiniBankCV);
     /* E7 vs F6 (16 KiB). */
     Fill(16384);
     Put(0x100, 0xad, 0xe4, 0x1f); Put(0x2100, 0x8d, 0xe8, 0x1f); Put(0x3100, 0x2c, 0xe7, 0xff);

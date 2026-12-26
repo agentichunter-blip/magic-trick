@@ -153,6 +153,8 @@ class MiniCartTest(unittest.TestCase):
     def test_size_limits(self):
         self.assertIsNone(cartridge.game_problem('a.a26', bytes(64 * 1024)))
         self.assertIn('at most 65,536', cartridge.game_problem('a.a26', bytes(64 * 1024 + 1)))
+        self.assertIn('Supercharger', cartridge.game_problem('Fireball (USA).a26', bytes(8448)))
+        self.assertIn('Supercharger', cartridge.game_problem('Survival Island.a26', bytes(3 * 8448)))
         text, body = arduboy_hex(0x7000)
         self.assertIsNone(cartridge.game_problem('a.hex', text))
         self.assertEqual(cartridge.arduboy_image(text), body)

@@ -177,7 +177,10 @@ static void init() {
     d->ss_cef = 0; d->btn = 0; d->noise = 0x5a; d->load_we = 0; d->load_addr = 0; d->load_data = 0;
 #else
     d->joy_n = 0x1f; d->p_start = 1; d->p_select = 1; d->p_color = 1; d->p_dif = 0; d->pal = 0; d->sc = 0;
-    d->force_bs = 0; d->rom_size = rom_len;
+    // A26_BS / A26_SC / A26_PAL: what the firmware sends in info byte 9 (mini_rom.h)
+    d->force_bs = getenv("A26_BS") ? atoi(getenv("A26_BS")) : 0; d->rom_size = rom_len;
+    if (getenv("A26_SC")) d->sc = atoi(getenv("A26_SC"));
+    if (getenv("A26_PAL")) d->pal = atoi(getenv("A26_PAL"));
 #endif
     reset_system();
 }
@@ -304,6 +307,12 @@ int main(int argc, char **argv) {
 #if defined(SYS_AB)
     if (getenv("AB_PLAY")) return play(getenv("AB_PLAY"), argc > 2 ? atol(argv[2]) : 1000);
 #endif
+    // RUN_ONLY=ticks: just run (for game sweeps with A26_PPM / A26_LINES / AB_PGM)
+    if (const char *r = getenv("RUN_ONLY")) {
+        init();
+        for (long i = 0, n = atol(r); i < n; i++) tick(false);
+        return 0;
+    }
     long before = argc > 2 ? atol(argv[2]) : 300000, after = argc > 3 ? atol(argv[3]) : 200000;
     int fails = 0;
 

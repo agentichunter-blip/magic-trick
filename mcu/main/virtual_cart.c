@@ -2180,7 +2180,9 @@ static esp_err_t RunLoad(const char *pPath)
             (void)snprintf(LoadFailDetail,sizeof(LoadFailDetail),"%s FILE IS\nEMPTY OR TOO BIG",
                            MiniRom_SystemName(MiniRom_SystemForPath(pPath)));
         else if (Result==ESP_ERR_INVALID_RESPONSE)
-            (void)snprintf(LoadFailDetail,sizeof(LoadFailDetail),"NOT AN ARDUBOY\nHEX FILE");
+            (void)snprintf(LoadFailDetail,sizeof(LoadFailDetail),"%s",
+                           MiniRom_SystemForPath(pPath)==kMiniSystemA26 ? "SUPERCHARGER GAMES\nAREN'T SUPPORTED" :
+                           "NOT AN ARDUBOY\nHEX FILE");
         Info.RomSize=Info.MiniRom.Size;
         Info.MappedRomSize=Info.RomSize;
         snprintf(Info.Title,sizeof(Info.Title),"%s",MiniRom_SystemName(Info.MiniRom.System));

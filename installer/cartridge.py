@@ -242,6 +242,8 @@ def mini_problem(name, data):
         except ValueError as e:
             return 'it is not an Arduboy game the Chromatic can load: %s' % e
         return None
+    if ext == '.a26' and len(data) % 8448 == 0:
+        return 'it is a Starpath Supercharger game, which needs the Supercharger\'s RAM and BIOS'
     if len(data) > MINI_LIMITS[ext]:
         return 'the file is %s bytes and %s games can be at most %s' % (
             format(len(data), ','), MINI_NAMES[ext], format(MINI_LIMITS[ext], ','))
