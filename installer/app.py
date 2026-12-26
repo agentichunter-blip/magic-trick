@@ -239,7 +239,15 @@ class PixelButton(tk.Label if tk else object):
 class App:
     def __init__(self):
         loaded = load_pixel_font(ASSETS / 'unscii-8.ttf')
+        if sys.platform.startswith('linux'):
+            # Issue #16: on Linux, Tk asks the input method (IBus over XIM) about every window it
+            # creates or focuses. If IBus ever fails to answer, Tk waits forever and the window
+            # freezes (py-spy: XGetICValues -> _XimRead -> poll). The app needs no input method:
+            # the only typing is codes and names.
+            os.environ['XMODIFIERS'] = '@im=none'
         self.root = tk.Tk()
+        if self.root.tk.call('tk', 'windowingsystem') == 'x11':
+            self.root.tk.call('tk', 'useinputmethods', False)
         self.root.title('Magic Trick Installer ' + core.INSTALLER_VERSION)
         self.root.geometry('900x700'); self.root.minsize(820, 660)
         self.root.configure(bg=BG)
@@ -924,8 +932,10 @@ class App:
             self.details_toggle.configure(text='▸ SHOW DETAILS')
 
     def draw_steps(self):
-        for child in self.step_rows.winfo_children():
-            child.destroy()
+        """The step list, redrawn by animate() about twice a second for the blinking marker. The labels
+        are made once per plan and then only changed: making new ones each time made the list flicker,
+        and every new window is another round trip to the X server and its input method (issue #16)."""
+        rows = []
         for key in self.plan:
             name = STEPS[key][0]
             if key == 'fpga_chromagic' and self.operation != 'install':
@@ -938,8 +948,18 @@ class App:
                 mark, colour = '▶' if self.tick % 2 == 0 else ' ', ACCENT
             else:
                 mark, colour = '□', FAINT
-            self.label(self.step_rows, f'{mark} {name}', self.f_pixel, colour if key != self.current else INK,
-                       PANEL).pack(anchor='w', pady=3)
+            rows.append((f'{mark} {name}', colour if key != self.current else INK))
+        labels = [child for child in self.step_rows.winfo_children() if isinstance(child, tk.Label)]
+        if len(labels) != len(rows) or len(labels) != len(self.step_rows.winfo_children()):
+            for child in self.step_rows.winfo_children():
+                child.destroy()
+            labels = []
+            for _ in rows:
+                labels.append(self.label(self.step_rows, '', self.f_pixel, INK, PANEL))
+                labels[-1].pack(anchor='w', pady=3)
+        for label, (text, colour) in zip(labels, rows):
+            if label.cget('text') != text or label.cget('fg') != colour:
+                label.configure(text=text, fg=colour)
 
     def progress(self):
         """Overall fraction and minutes left, from step durations and any measured progress in the current step."""
