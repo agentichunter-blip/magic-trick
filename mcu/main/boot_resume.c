@@ -36,10 +36,27 @@
  * user opening the menu. */
 static void (*CardHide)(void);
 
+/* Something else has the Chromatic: a PC session, a game loading or running,
+ * or the user in the menu. */
+static bool Busy(void)
+{
+    return CartBackup_IsPCModeActive() ||
+        VirtualCart_IsBusy() || VirtualCart_IsActive() || (OSD_IsVisible() && !CardHide);
+}
+
+/* Busy, or USB TRANSFERS on: no game is started then. */
 static bool Interrupted(void)
 {
-    return PCBackup_IsEnabled() || CartBackup_IsPCModeActive() ||
-        VirtualCart_IsBusy() || VirtualCart_IsActive() || (OSD_IsVisible() && !CardHide);
+    return PCBackup_IsEnabled() || Busy();
+}
+
+/* What keeps the start-up menu closed: a game loading or running, or the user
+ * already in the menu. Not PC mode: with USB TRANSFERS on, pc_backup.c's
+ * keepalive holds the cartridge bus in PC mode (CartBackup_IsPCModeActive)
+ * all the time, with or without a computer, and the menu works then too. */
+static bool MenuBlocked(void)
+{
+    return VirtualCart_IsBusy() || VirtualCart_IsActive() || (OSD_IsVisible() && !CardHide);
 }
 
 static bool OpenBusHeader(const uint8_t *Block)
@@ -179,9 +196,11 @@ static void OpenMenu(void)
     /* The existing core cancels a menu toggle whenever a game button is held.
      * Latch the bypass in this path and wait for release before pulsing Menu.
      * Never resume the game just because B was subsequently released. */
+    /* USB TRANSFERS on doesn't stop the menu opening (issue #16: with it left on,
+     * every start-up without a cartridge stayed on the core's blank screen). */
     unsigned Released = 0;
     bool Waiting = false;
-    while (!Interrupted())
+    while (!MenuBlocked() && (PCBackup_IsEnabled() || !CartBackup_IsPCModeActive()))
     {
         uint16_t Held;
         if (!FreshButtons(&Held))
@@ -189,7 +208,7 @@ static void OpenMenu(void)
             printf("BOOT_RESUME menu=buttons_unknown\n");
             return;
         }
-        if (Interrupted()) return;
+        if (MenuBlocked()) return;
         /* Bits 0..7 are game buttons; bit 8 is the physical Menu button.
          * Bit 9 reports menu-closed state and must not block opening it. */
         if (Held & 0x1ffu)
@@ -375,7 +394,18 @@ void BootResume_Run(const BootResumeCartridge_t *Cartridge)
     if (!(PendingResult == ESP_OK && CartStore_IsCartPath(Path) && CoreSwitch_IsCore(Target) &&
           CartStore_CanReadCart() && CoreSwitch_SystemForPath(Path) != kCoreSystem_GB))
         BootResume_ReleaseCartridge(); /* (a Game Boy cart game loads here like any other: no hold) */
-    if (Interrupted()) { LYNX_DIAG("boot interrupted"); BootResume_ReleaseCartridge(); (void)EndCard(false); return; }
+    if (Interrupted()) {
+        LYNX_DIAG("boot interrupted");
+        BootResume_ReleaseCartridge();
+        /* USB TRANSFERS on, nothing else: no game starts, and a cartridge's
+         * game can't either (PC mode holds the cartridge for the computer), so
+         * open the menu rather than leave the core's blank screen. */
+        const bool Menu = !EndCard(false) && PCBackup_IsEnabled() && !MenuBlocked() &&
+            PendingResult == ESP_ERR_NVS_NOT_FOUND;
+        printf("BOOT_RESUME skip=pc_mode menu=%d\n", Menu ? 1 : 0);
+        if (Menu) OpenMenu();
+        return;
+    }
     PwrMgr_InhibitSleep();
     if (PendingResult == ESP_OK) {
         if (!CoreSwitch_IsCore(Target)) {

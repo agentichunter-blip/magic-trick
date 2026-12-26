@@ -122,7 +122,7 @@ esp_err_t FPGA_Tx_RequestButtons(void) {
 }
 esp_err_t FPGA_Tx_PulseButtons(uint16_t Buttons) {
     if(CardMode) { assert(Buttons==kButtonBits_MenuEnAlt); ++CardPulses; Visible=!Visible; return ESP_OK; }
-    assert(Buttons==kButtonBits_MenuEnAlt && !Visible && !Busy && !Active && !PC && !PCActive);
+    assert(Buttons==kButtonBits_MenuEnAlt && !Visible && !Busy && !Active && (PC || !PCActive));
     /* Model the real core: a held game button cancels a Menu toggle. */
     assert(!(Held & 0x1ffu));
     ++MenuOpens;
@@ -198,7 +198,13 @@ int main(void) {
     Reset(); BAt=1; PulseRejected=true; Skipped(); assert(MenuOpens==1 && !Visible);
     Reset(); NoButtons=true; Skipped(); assert(!MenuOpens && Clock<=1000);
     Reset(); RequestFailed=true; Skipped(); assert(!MenuOpens);
-    Reset(); PC=true; Skipped(); assert(!Pings && !MenuOpens);
+    /* USB TRANSFERS on (issue #16): no game starts, but the menu opens. */
+    Reset(); PC=true; Skipped(); assert(!Pings && MenuOpens==1 && Visible);
+    /* ...as on the device, where the keepalive holds PC mode active all the time. */
+    Reset(); PC=true; PCActive=true; Skipped(); assert(!Pings && MenuOpens==1 && Visible);
+    Reset(); PC=true; Present=true; Skipped(); assert(MenuOpens==1);   /* PC mode holds the cart */
+    Reset(); PC=true; UnknownCart=true; Skipped(); assert(MenuOpens==1);
+    Reset(); PC=true; ManualMenu=true; Skipped(); assert(MenuOpens<=1);
     Reset(); PCActive=true; Skipped(); assert(!Pings && !MenuOpens);
     Reset(); Visible=true; Skipped(); assert(!Pings && !MenuOpens);
     Reset(); ManualMenu=true; Skipped(); assert(!MenuOpens);
@@ -223,7 +229,7 @@ int main(void) {
     Reset(); Present=MagicCart=true; CartGames=3; Skipped(); assert(MenuOpens==1 && DirectoryReads==1);
     Reset(); Present=MagicCart=true; CartGames=0; Skipped(); assert(MenuOpens==1);
     Reset(); Present=MagicCart=true; FailLoad=true; Run(); assert(Starts==1 && MenuOpens==1 && !SleepLocks);
-    Reset(); Present=MagicCart=true; PC=true; Skipped(); assert(!MenuOpens && !DirectoryReads);
+    Reset(); Present=MagicCart=true; PC=true; Skipped(); assert(MenuOpens==1 && !DirectoryReads);
     Reset(); MagicCart=true; Run(); assert(Starts==1 && !strcmp(StartedPath,Game) && !DirectoryReads); /* empty slot */
     Reset(); Present=MagicCart=true; BootResumeCartridge_t Magic=BootResume_CheckCartridge();
     assert(Magic.Present && Magic.MagicTrick && !Entered); MagicCart=false;   /* never held */
@@ -265,9 +271,10 @@ int main(void) {
     assert(Pings==5 && !Enters && !Starts && MenuOpens==1 && !SleepLocks);
     Reset(); BootResume_Run(NULL); assert(!Pings && !Starts && MenuOpens==1 && !SleepLocks);
 
-    /* Manual/PC activity that starts between the phases keeps priority. */
+    /* Manual activity that starts between the phases keeps priority; USB TRANSFERS
+     * turned on then still starts no game, but opens the menu (issue #16). */
     Reset(); Cartridge=BootResume_CheckCartridge(); PC=true;
-    BootResume_Run(&Cartridge); assert(Pings==1 && Enters==1 && !Starts && !MenuOpens && !SleepLocks);
+    BootResume_Run(&Cartridge); assert(Pings==1 && Enters==1 && !Starts && MenuOpens==1 && !SleepLocks);
     Reset(); Cartridge=BootResume_CheckCartridge(); Visible=true;
     BootResume_Run(&Cartridge); assert(Pings==1 && Enters==1 && !Starts && !MenuOpens && !SleepLocks);
     Reset(); PC=true; Cartridge=BootResume_CheckCartridge(); PC=false;
