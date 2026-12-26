@@ -248,7 +248,7 @@ class Flows(unittest.TestCase):
             self.assertIsNone(error); self.assertEqual(stage, 'complete')
             self.assertNotIn(0x8000, [w[1] for w in writes])
             self.assertEqual([w for w in writes if w[0] == 'fpga'],
-                             [('fpga', core.SLOT_GB, core.IMAGES['fpga_prep'][0]),
+                             [('fpga', core.SLOT_GB, core.IMAGES['fpga_chromagic'][0]),
                               ('fpga', core.SLOT_GG, core.IMAGES['fpga_gg'][0]),
                               ('fpga', core.SLOT_NES, core.IMAGES['fpga_nes'][0]),
                               ('fpga', core.SLOT_MINI, core.IMAGES['fpga_mini'][0]),
@@ -281,22 +281,22 @@ class Flows(unittest.TestCase):
         self.assertLess(writes.index(('write', core.CORE_RECORD_OFFSET, 'core-record.bin')),
                         writes.index(('fpga', core.SLOT_GB, core.IMAGES['fpga_gb'][0])))
 
-    def test_game_gear_change_rewrites_it_through_the_prep_core(self):
+    def test_game_gear_change_rewrites_it_through_temporary_chromagic(self):
         _, writes, error, _ = self.perform(**self.UPDATE, record={core.SLOT_GB: GB, core.SLOT_GG: '1' * 64,
                                                                  core.SLOT_NES: NES, core.SLOT_MINI: MINI,
                                                                  core.SLOT_LYNX: LYNX})
         self.assertIsNone(error)
-        self.assertEqual(self.fpga_writes(writes), [(core.SLOT_GB, core.IMAGES['fpga_prep'][0]),
+        self.assertEqual(self.fpga_writes(writes), [(core.SLOT_GB, core.IMAGES['fpga_chromagic'][0]),
                                                     (core.SLOT_GG, core.IMAGES['fpga_gg'][0]),
                                                     (core.SLOT_GB, core.IMAGES['fpga_gb'][0])])
         # Both slots are forgotten before writing: slot 0 briefly holds the temporary core.
         self.assertEqual(self.records, [{core.SLOT_NES: NES, core.SLOT_MINI: MINI, core.SLOT_LYNX: LYNX}, BOTH_CORES])
 
-    def test_lynx_change_rewrites_lynx_through_the_prep_core(self):
+    def test_lynx_change_rewrites_lynx_through_temporary_chromagic(self):
         _, writes, error, _ = self.perform(**self.UPDATE, record={core.SLOT_GB: GB, core.SLOT_GG: GG, core.SLOT_NES: NES,
                                                                  core.SLOT_MINI: MINI})
         self.assertIsNone(error)
-        self.assertEqual(self.fpga_writes(writes), [(core.SLOT_GB, core.IMAGES['fpga_prep'][0]),
+        self.assertEqual(self.fpga_writes(writes), [(core.SLOT_GB, core.IMAGES['fpga_chromagic'][0]),
                                                     (core.SLOT_LYNX, core.IMAGES['fpga_lynx'][0]),
                                                     (core.SLOT_GB, core.IMAGES['fpga_gb'][0])])
         self.assertEqual(self.records, [{core.SLOT_GG: GG, core.SLOT_NES: NES, core.SLOT_MINI: MINI}, BOTH_CORES])
@@ -306,19 +306,26 @@ class Flows(unittest.TestCase):
         old = {0x000000: '2' * 64, 0x100000: '3' * 64, 0x200000: '4' * 64, 0x300000: '5' * 64}
         _, writes, error, _ = self.perform(**self.UPDATE, record=old)
         self.assertIsNone(error)
-        self.assertEqual(self.fpga_writes(writes), [(core.SLOT_GB, core.IMAGES['fpga_prep'][0])] +
+        self.assertEqual(self.fpga_writes(writes), [(core.SLOT_GB, core.IMAGES['fpga_chromagic'][0])] +
                          [(slot, core.IMAGES[k][0]) for k, slot, _ in core.OTHER_CORES] +
                          [(core.SLOT_GB, core.IMAGES['fpga_gb'][0])])
         # The old offsets are not kept: 0x100000 is inside today's Game Gear slot.
         self.assertEqual(self.records, [{}, BOTH_CORES])
 
     def test_bundled_cores_fit_their_slots(self):
-        for key, slot, _ in core.OTHER_CORES + [('fpga_gb', core.SLOT_GB, ''), ('fpga_prep', core.SLOT_GB, '')]:
+        for key, slot, _ in core.OTHER_CORES + [('fpga_gb', core.SLOT_GB, ''), ('fpga_chromagic', core.SLOT_GB, '')]:
             self.assertLessEqual(core.fpga_image_size(core.image(key)), core.SLOT_SIZE[slot], key)
         slots = sorted(core.SLOT_SIZE.items())
         for (a, size), (b, _) in zip(slots, slots[1:]):
             self.assertEqual(a + size, b)
-        self.assertEqual(slots[-1][0] + slots[-1][1], 0x400000)
+        self.assertLessEqual(slots[-1][0] + slots[-1][1], 0x400000)
+
+    def test_slot_zero_core_is_uncompressed(self):
+        # A compressed core in slot 0 makes JTAG writes to the other slots fail. Gowin sets
+        # bit 0x20 of header byte 0x32 in compressed bitstreams.
+        data = core.image('fpga_gb').read_bytes()[:0x40]
+        self.assertEqual(data[0x30:0x32], b'\x00\xae')
+        self.assertEqual(data[0x32] & 0x20, 0)
 
     def test_record_is_ignored_unless_layout_and_running_core_agree(self):
         for kwargs in [dict(self.UPDATE, running=dict(core.TARGET, fpga='18.38')),   # ChroMagic core running
@@ -344,7 +351,7 @@ class Flows(unittest.TestCase):
     def test_interrupted_install_with_new_fpga_bounces_too(self):
         _, writes, error, _ = self.perform(running=dict(ART31, fpga='50.1'))
         self.assertIsNone(error)
-        self.assertEqual(writes[1], ('fpga', core.SLOT_GB, core.IMAGES['fpga_prep'][0]))
+        self.assertEqual(writes[1], ('fpga', core.SLOT_GB, core.IMAGES['fpga_chromagic'][0]))
 
     def test_never_touches_bootloader_or_erases(self):
         for kwargs in [{}, {'layout': 'three-systems', 'app': '1.0.0-beta', 'running': core.TARGET}]:

@@ -10,30 +10,30 @@ IMAGES = {
     'mcu': ('magic-trick-1.0.0-beta.21-mcu.bin', '4754bea519e77c07e1b2cc1c77129847bac8e2d687257b85f4168e985cc77fc4'),
     'table_three_systems': ('partition-table-three-systems.bin', '20e934b5a603f40f0851baf5e5037dd36f9f1c4c2f413f6ca47757de986203a6'),
     'table_stock': ('partition-table-stock.bin', '7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820'),
-    # GB, GG, NES and mini are compressed bitstreams (.bin: the bytes openFPGALoader writes,
-    # the same as an .fs decodes to). Lynx stays uncompressed (compressed, it misses timing).
-    'fpga_gb': ('magic-trick-gb-gbc.bin', '510ee23f0060106c5f40bf338382925540118934e1b7e0583c71e6110cfb2bdd'),
-    'fpga_gg': ('magic-trick-game-gear.bin', 'c442476cec9a90db8719085afd796a0d28443d8ccf0e8a136569ef42beb1476c'),
-    'fpga_nes': ('magic-trick-nes.bin', '6855a23aaa78388dfd7beeb44b202a4cb208b6a69dc18e923eb95ed20d8a7f75'),
-    'fpga_mini': ('magic-trick-mini.bin', 'd700a6a93b25f22ee12a1a1158aca2419fa6756b9ce69de5ff5530b9d8b4b5cd'),
-    'fpga_lynx': ('magic-trick-lynx.fs', '9dc68edd11b90f21625764439e84c81f8eee1f69485b16faabbaf0b3653d9518'),
-    # The Game Boy core without multiboot, compressed to fit below the Game Gear slot: put in
-    # slot 0 while the other slots are written (see install), then replaced.
-    'fpga_prep': ('magic-trick-prep.bin', '90d8846db07ce36c5c0da7855dc998762da8aad1b5bb6519492b41ba7eb0f53d'),
+    # .bin: the bytes openFPGALoader writes (the same as an .fs decodes to). GB/GBC in slot 0 is
+    # uncompressed: with a compressed core in slot 0, JTAG writes to the other slots fail (erase
+    # timeouts, bad verifies; 13 of 13 attempts on hardware). GG, NES, mini and Lynx are
+    # compressed so that five cores fit.
+    'fpga_gb': ('magic-trick-gb-gbc.bin', 'f2ee9e89969630896814c243d328f2eca44b682b8657a364c695eb98aaf5eba8'),
+    'fpga_gg': ('magic-trick-game-gear.bin', '635cc1807a83265b76c69ca2b972e2dbe5c7042607181b02ebce412a5c8b4a8d'),
+    'fpga_nes': ('magic-trick-nes.bin', '4bebf1f0d98d82aa6a037fb673e9ed85ddf0eb9fe06830d8962a934064edb131'),
+    'fpga_mini': ('magic-trick-mini.bin', '37efb1ede8e9077d99d54dfac93a7252fd1e79c13f5e3353e5ec6911480111b2'),
+    'fpga_lynx': ('magic-trick-lynx.bin', '304040b84caf2bfaf57556769bf09356ad895f14bd8ce4399c49cfbbf698b4d0'),
+    # Put in slot 0 while the other slots are written (see install), then replaced.
     'fpga_chromagic': ('chromagic-1.0.1-fpga.fs', '79791d915060a9898c9be6adc7ab22f298cbea9619c6bb765b8667db62c337a2'),
 }
 TABLE_OFFSET = 0x8000
 STOCK_APP = (0x10000, 0x100000)
 THREE_SYSTEMS_APP = (0x260000, 0x1A0000)
 DATA_PARTITIONS = [(1, 2, 0x9000, 0x6000), (1, 1, 0xF000, 0x1000)]   # nvs, phy_init
-SLOT_GB, SLOT_GG, SLOT_NES, SLOT_MINI, SLOT_LYNX = 0x000000, 0x0D0000, 0x190000, 0x250000, 0x310000
-# Five slots in the 4 MiB FPGA flash (sizes 0xD0000, 0xC0000, 0xC0000, 0xC0000, 0xF0000).
+SLOT_GB, SLOT_GG, SLOT_NES, SLOT_MINI, SLOT_LYNX = 0x000000, 0x0F0000, 0x1B0000, 0x270000, 0x330000
+# Five slots in the 4 MiB FPGA flash (sizes 0xF0000, then 0xC0000 each; 0x3F0000-0x400000 unused).
 # Each core boots the next one on a reload: GB -> GG -> NES -> mini (2600, Supervision,
 # CHIP-8) -> Lynx -> GB (static multiboot addresses); a power-on always starts the GB/GBC
 # core in slot 0. Installers up to 1.0.0-beta.36 used four 1 MiB slots (GB 0, GG
 # 0x100000, Lynx 0x200000, NES 0x300000); their record names none of today's slots
 # except 0, and the GB image changed, so an update from them rewrites every core.
-SLOT_SIZE = {SLOT_GB: 0xD0000, SLOT_GG: 0xC0000, SLOT_NES: 0xC0000, SLOT_MINI: 0xC0000, SLOT_LYNX: 0xF0000}
+SLOT_SIZE = {SLOT_GB: 0xF0000, SLOT_GG: 0xC0000, SLOT_NES: 0xC0000, SLOT_MINI: 0xC0000, SLOT_LYNX: 0xC0000}
 # The cores written before Game Boy, in order: (image, slot, label).
 OTHER_CORES = [('fpga_gg', SLOT_GG, 'Game Gear'), ('fpga_nes', SLOT_NES, 'NES'),
                ('fpga_mini', SLOT_MINI, 'Atari 2600 / Supervision / CHIP-8'), ('fpga_lynx', SLOT_LYNX, 'Atari Lynx')]
@@ -74,7 +74,7 @@ def image(key):
     path = FIRMWARE_DIR / name
     if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
         raise ValueError(f'Bundled firmware {name} is missing or damaged. Extract the complete download. Nothing was written.')
-    room = dict([('fpga_gb', SLOT_SIZE[SLOT_GB]), ('fpga_prep', SLOT_SIZE[SLOT_GB])] +
+    room = dict([('fpga_gb', SLOT_SIZE[SLOT_GB]), ('fpga_chromagic', SLOT_SIZE[SLOT_GB])] +
                 [(k, SLOT_SIZE[slot]) for k, slot, _ in OTHER_CORES]).get(key)
     if room is not None and fpga_image_size(path) > room:
         raise ValueError(f'Bundled firmware {name} is larger than its FPGA slot. Nothing was written.')
@@ -261,7 +261,7 @@ def parse_core_record(flash):
 
 
 def fpga_plan(layout, running, record):
-    """Which FPGA writes an install needs: (write the prep core first, [other cores to write
+    """Which FPGA writes an install needs: (write temporary ChroMagic first, [other cores to write
     as (image, slot, label)], write Game Boy)."""
     multiboot_in_slot0 = layout == 'three-systems' or (running is not None and running.get('fpga', '').startswith('50.'))
     trusted = layout == 'three-systems' and running is not None and running.get('fpga', '').startswith('50.')
@@ -688,7 +688,7 @@ def confirm(expected, log, sleep, window=CONFIRM_WINDOW):
 
 def install(port, backup_dir, log, sleep=time.sleep):
     """Install or upgrade Magic Trick 1.0 beta (MCU, both FPGA cores, partition table)."""
-    files, running = preconditions(port, log, ['mcu', 'table_three_systems', 'fpga_gb', 'fpga_prep'] +
+    files, running = preconditions(port, log, ['mcu', 'table_three_systems', 'fpga_gb', 'fpga_chromagic'] +
                                    [k for k, _, _ in OTHER_CORES])
     s = Session(port, backup_dir, log, 'install', sleep)
     data, layout, app = s.backup()
@@ -698,9 +698,9 @@ def install(port, backup_dir, log, sleep=time.sleep):
     # so slot 1 must only be written while a non-multiboot image is in slot 0 (fpga_plan).
     record = parse_core_record(data) if layout == 'three-systems' else {}
     temporary, others, write_gb = fpga_plan(layout, running, record)
-    s.checkpoint('fpga_planned', core_record=record, write_prep=temporary, write_cores=[k for k, _, _ in others],
+    s.checkpoint('fpga_planned', core_record=record, write_chromagic=temporary, write_cores=[k for k, _, _ in others],
                  write_gb=write_gb)
-    emit('plan', steps=['check', 'backup', 'mcu'] + (['fpga_prep'] if temporary else []) +
+    emit('plan', steps=['check', 'backup', 'mcu'] + (['fpga_chromagic'] if temporary else []) +
          [k for k, _, _ in others] + (['fpga_gb'] if write_gb else []) +
          (['table'] if layout == 'stock' else []) + ['confirm'])
 
@@ -713,7 +713,7 @@ def install(port, backup_dir, log, sleep=time.sleep):
     s.checkpoint('mcu_verified')
 
     # 2. FPGA: the other slots first (never booted at power-on), Game Boy slot 0 last.
-    steps = ([('fpga_prep', SLOT_GB, 'temporary preparation')] if temporary else []) + others + \
+    steps = ([('fpga_chromagic', SLOT_GB, 'temporary ChroMagic')] if temporary else []) + others + \
             ([('fpga_gb', SLOT_GB, 'Game Boy / Game Boy Color')] if write_gb else [])
     for key, slot, label in OTHER_CORES + [('fpga_gb', SLOT_GB, 'Game Boy / Game Boy Color')]:
         if not any(slot == s_slot and key == s_key for s_key, s_slot, _ in steps):

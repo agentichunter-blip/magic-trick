@@ -43,7 +43,7 @@ add_file -type sdc "src/board/evt1_x2/mini_board.sdc"
 add_file -type verilog "core_reload.sv"
 set_option -multiboot_address_width 24
 set_option -multiboot_mode single
-# Core ring GB -> GG -> NES -> mini -> Lynx -> GB: the mini core (slot 0x250000)
-# boots the Lynx core next (slot 0x310000).
-set_option -multiboot_spi_flash_address 0x310000
+# Core ring GB -> GG -> NES -> mini -> Lynx -> GB: the mini core (slot 0x270000)
+# boots the Lynx core next (slot 0x330000).
+set_option -multiboot_spi_flash_address 0x330000
 run all

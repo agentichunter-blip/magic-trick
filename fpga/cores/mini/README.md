@@ -51,7 +51,17 @@ Everything runs on the board's 67.108864 MHz `xclk` with clock enables: the 2600
 
 ## Flash slot and switching
 
-Slot `0x250000`, next boot `0x310000` (Lynx). Core switching uses the cycle GB -> GG -> NES -> mini -> Lynx -> GB. GB, Game Gear, NES and mini are compressed bitstreams so that five slots fit in 4 MiB (`installer/core.py`).
+Slot `0x270000`, next boot `0x330000` (Lynx). Core switching uses the cycle GB -> GG -> NES -> mini -> Lynx -> GB.
+
+| Core | Slot | Image |
+|---|---|---|
+| GB/GBC | `0x000000` (0xF0000) | uncompressed |
+| Game Gear | `0x0F0000` (0xC0000) | compressed |
+| NES | `0x1B0000` (0xC0000) | compressed |
+| mini | `0x270000` (0xC0000) | compressed |
+| Lynx | `0x330000` (0xC0000) | compressed |
+
+Slot 0 stays uncompressed: with a compressed core there, JTAG writes to the other slots fail (erase timeouts and bad verifies; 13 attempts in a row on hardware, against first-try success with ChroMagic in slot 0). `fpga/tools/set_next_boot.py` changes an image's next-boot address without a rebuild (a rebuild gives the same bytes).
 
 ## Building
 

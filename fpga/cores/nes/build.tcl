@@ -57,9 +57,10 @@ add_file -type sdc "src/board/evt1_x2/nes_board.sdc"
 add_file -type verilog "core_reload.sv"
 set_option -multiboot_address_width 24
 set_option -multiboot_mode single
-# Five cores (GB -> GG -> NES -> mini -> Lynx -> GB): the NES slot (0x190000)
+# Five cores (GB -> GG -> NES -> mini -> Lynx -> GB): the NES slot (0x1B0000)
 # boots the mini slot next.
-set_option -multiboot_spi_flash_address 0x250000
-# compressed: every image but Lynx must fit a 0xC0000 slot (0xD0000 for GB)
+set_option -multiboot_spi_flash_address 0x270000
+# compressed: GG, NES, mini and Lynx share 0x0F0000-0x3F0000 in 0xC0000 slots (GB/GBC in
+# slot 0 stays uncompressed: a compressed slot-0 core makes JTAG writes to other slots fail)
 set_option -bit_compress 1
 run all

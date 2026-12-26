@@ -13,6 +13,10 @@ set_option -use_i2c_as_gpio 1
 set_option -use_cpu_as_gpio 1
 set_option -multi_boot 1
 set_option -bit_format bin
+# Compressed so that five cores fit (slot 0x330000, 0xC0000). Compressed with the default
+# goal it missed timing by 1 ns in the memory mux; the timing goal meets it (+0.006 ns).
+set_option -bit_compress 1
+set_option -opt_goal timing
 set_option -bg_programming userlogic
 set_option -output_base_name magic_trick_lynx
 set_option -use_mspi_as_gpio 1
@@ -41,6 +45,6 @@ add_file -type sdc "src/board/evt1_x2/lynx_board.sdc"
 add_file -type verilog "core_reload.sv"
 set_option -multiboot_address_width 24
 set_option -multiboot_mode single
-# Lynx boots GB/GBC next (slot 0) until three-core switching is designed.
+# Last core in the ring GB -> GG -> NES -> mini -> Lynx: boots GB/GBC (slot 0) next.
 set_option -multiboot_spi_flash_address 0
 run all

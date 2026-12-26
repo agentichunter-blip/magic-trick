@@ -47,7 +47,7 @@ Same commands as the Game Gear core (10 freeze, 14 block, 11 load, 16 release). 
 
 ## Flash slot and switching
 
-Slot `0x200000`, next boot `0x000000` (GB/GBC). Core switching uses the cycle GB -> GG -> Lynx -> GB, so the Game Gear image must boot `0x200000` next; the MCU reloads again when it lands on the core in between (`core_switch.c`).
+Slot `0x330000`, next boot `0x000000` (GB/GBC), compressed bitstream. Core switching uses the cycle GB -> GG -> NES -> mini -> Lynx -> GB; the MCU reloads again when it lands on a core in between (`core_switch.c`). The flash table is in `../mini/README.md`.
 
 ## Building
 

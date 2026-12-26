@@ -25,8 +25,7 @@ STEPS = {
     'backup': ('BACK UP', 'Saving a full copy of your MCU, so you can always go back. This is the longest step.', 6),
     'precopy': ('SAFETY COPY', 'Saving a copy of what is on the MCU right now, just in case.', 6),
     'mcu': ('MCU APP', 'Writing the Magic Trick app to the MCU.', 1.5),
-    'fpga_prep': ('FPGA PREP', 'Putting a temporary core in place so the FPGA can be written safely.', 2),
-    'fpga_chromagic': ('CHROMAGIC CORE', 'Writing the ChroMagic FPGA core.', 2.5),
+    'fpga_chromagic': ('FPGA PREP', 'Putting the ChroMagic core in place so the FPGA can be written safely.', 2.5),
     'fpga_gg': ('GAME GEAR CORE', 'Writing the Game Gear core to the FPGA.', 2.5),
     'fpga_nes': ('NES CORE', 'Writing the NES core to the FPGA.', 2),
     'fpga_mini': ('2600 / SUPERVISION / CHIP-8', 'Writing the Atari 2600, Supervision and CHIP-8 core to the FPGA.', 2),
@@ -932,6 +931,8 @@ class App:
             child.destroy()
         for key in self.plan:
             name = STEPS[key][0]
+            if key == 'fpga_chromagic' and self.operation != 'install':
+                name = 'CHROMAGIC CORE'
             if key == 'table' and self.operation == 'uninstall':
                 name = 'SWITCH BACK'
             if key in self.done_steps:
@@ -1000,6 +1001,8 @@ class App:
         key = self.current
         if key in STEPS:
             name, text, _ = STEPS[key]
+            if key == 'fpga_chromagic' and self.operation != 'install':
+                name, text = 'CHROMAGIC CORE', 'Writing the ChroMagic FPGA core.'
             if key == 'table' and self.operation == 'uninstall':
                 name, text = 'SWITCH BACK', 'Switching the MCU back to the firmware you had before.'
             self.now_title.configure(text=name + ' ' + SPINNER[self.tick % 4])
@@ -2468,7 +2471,7 @@ def run_esptool(args):
 def demo_work(speed=1.0, fail=False):
     """A pretend install for screenshots and UI checks: no device is touched."""
     pause = lambda s: time.sleep(s * speed)
-    core.emit('plan', steps=['check', 'backup', 'mcu', 'fpga_prep', 'fpga_gg', 'fpga_nes', 'fpga_mini', 'fpga_lynx', 'fpga_gb',
+    core.emit('plan', steps=['check', 'backup', 'mcu', 'fpga_chromagic', 'fpga_gg', 'fpga_nes', 'fpga_mini', 'fpga_lynx', 'fpga_gb',
                              'confirm'])
     core.emit('step', key='check'); print('Device versions: {"mcu": "v1.0.0-beta", "fpga": "50.1"}'); pause(2)
     core.emit('step', key='backup')
@@ -2479,10 +2482,10 @@ def demo_work(speed=1.0, fail=False):
     core.emit('step', key='mcu')
     for pct in range(0, 101, 5):
         print(f'Writing at 0x{0x260000 + pct * 0x3000:08x}... ({pct} %)'); pause(0.2)
-    for key in ('fpga_prep', 'fpga_gg', 'fpga_nes', 'fpga_mini', 'fpga_lynx', 'fpga_gb'):
+    for key in ('fpga_chromagic', 'fpga_gg', 'fpga_nes', 'fpga_mini', 'fpga_lynx', 'fpga_gb'):
         core.emit('step', key=key)
         print('FPGA write at 0x000000, attempt 1 of 12…'); pause(3)
-        if key == 'fpga_prep':
+        if key == 'fpga_chromagic':
             print('Verification failed at 196609'); print('FPGA write at 0x000000, attempt 2 of 12…'); pause(3)
         if fail and key == 'fpga_gg':
             raise ValueError('The FPGA write did not finish. (demo)')
