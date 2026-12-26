@@ -107,6 +107,7 @@ class MiniLibraryTest(unittest.TestCase):
         self.assertIn('keys=--465---', (games / 'Brix.ch8.cfg').read_text())
         self.assertFalse((games / 'Pong.ch8.cfg').exists())
         self.assertIn('2 were already on the card', result)
+        self.assertIn('Added CHIP-8 settings (controls, speed) for 1 game already there.', result)
         self.assertEqual((games / 'Brix.ch8').read_bytes(), BRIX)
 
     def test_existing_options_file_is_kept(self):

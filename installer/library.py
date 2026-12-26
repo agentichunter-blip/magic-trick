@@ -713,7 +713,7 @@ def add_games(target, sources, log=print, cheats=True):
     on_card = {}
     for path, size, system in card_games(target):
         on_card.setdefault(Path(path).name.lower(), (path, size))
-    todo, skipped = [], 0
+    todo, skipped, settings = [], 0, 0
     seen = set()
     for name, loader, size in games:
         if name.lower() in on_card or name.lower() in seen:
@@ -722,7 +722,7 @@ def add_games(target, sources, log=print, cheats=True):
                 card_path, card_size = on_card[name.lower()]
                 data = loader()
                 if card_size == len(data):   # the same game, most likely; its settings go with the card's copy
-                    write_chip8_options(target, card_path, data, log)
+                    settings += write_chip8_options(target, card_path, data, log)
             seen.add(name.lower())
             continue
         seen.add(name.lower())
@@ -760,6 +760,8 @@ def add_games(target, sources, log=print, cheats=True):
     if skipped:
         text += (' 1 was already on the card, so it was skipped.' if skipped == 1 else
                  ' %d were already on the card, so they were skipped.' % skipped)
+    if settings:
+        text += ' Added CHIP-8 settings (controls, speed) for %s already there.' % plural(settings, 'game')
     return text
 
 
