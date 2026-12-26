@@ -17,7 +17,7 @@ IMAGES = {
     'fpga_gb': ('magic-trick-gb-gbc.bin', 'f2ee9e89969630896814c243d328f2eca44b682b8657a364c695eb98aaf5eba8'),
     'fpga_gg': ('magic-trick-game-gear.bin', '635cc1807a83265b76c69ca2b972e2dbe5c7042607181b02ebce412a5c8b4a8d'),
     'fpga_nes': ('magic-trick-nes.bin', '4bebf1f0d98d82aa6a037fb673e9ed85ddf0eb9fe06830d8962a934064edb131'),
-    'fpga_mini': ('magic-trick-mini.bin', '95be340568547215e28bb2ba26d969e41300e3faf6576cf8ac2a5bb360586425'),
+    'fpga_mini': ('magic-trick-mini.bin', '5abfda4d12f45a615917eb0143891beca6674a9e86ef67e57635d6c7f55d915f'),
     'fpga_lynx': ('magic-trick-lynx.bin', '304040b84caf2bfaf57556769bf09356ad895f14bd8ce4399c49cfbbf698b4d0'),
     # Put in slot 0 while the other slots are written (see install), then replaced.
     'fpga_chromagic': ('chromagic-1.0.1-fpga.fs', '79791d915060a9898c9be6adc7ab22f298cbea9619c6bb765b8667db62c337a2'),

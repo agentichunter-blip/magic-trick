@@ -40,7 +40,7 @@ Everything runs on the board's 67.108864 MHz `xclk` with clock enables: the 2600
 
 ## Screen
 
-- 2600: 160 pixels; the 192 lines after VBLANK become 144 rows (every fourth line left out).
+- 2600: 160 pixels; the 192 lines after VBLANK become 144 rows, three for every four lines: the third row of each group shows its third line, and each pixel of the fourth line where the third only repeats the second (so one-line details such as score digits keep all their rows).
 - Arduboy: the 128x64 display scaled by 5/4 to 160x80 (panel rows 32-111, black above and below) with the CHIP-8 scaler, from a copy of the display RAM kept by the board core; the bridge sends the panel its own 60 Hz frames whatever the game's frame rate. Invert, display off and all-on follow the display's commands.
 - CHIP-8: the 128x64 framebuffer (64x32 doubled in low-res mode) scaled by 5/4 to 160x80 with coverage mixing, two colours from the info block.
 

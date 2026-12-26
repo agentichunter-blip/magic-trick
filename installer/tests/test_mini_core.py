@@ -1,5 +1,5 @@
-"""The mini core's games (.a26 Atari 2600, .hex Arduboy, .ch8 CHIP-8): library folders, the CHIP-8 Archive
-options files written next to CHIP-8 games, and cart support."""
+"""The mini core's games (.a26 Atari 2600, .hex Arduboy, .ch8 CHIP-8): library folders, the options files
+written next to CHIP-8 games (CHIP-8 Archive settings, classic games' controls), and cart support."""
 import shutil
 import sys
 import tempfile
@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cart_replacement  # noqa: E402
 import cartridge  # noqa: E402
 import chip8_archive  # noqa: E402
+import chip8_classics  # noqa: E402
 import library  # noqa: E402
 
 PONG = bytes(range(64)) * 4
@@ -29,6 +30,8 @@ def arduboy_hex(size=0x100):
     text = ''.join(hex_line(0, a, body[a:a + 16]) for a in range(0, size, 16)) + hex_line(1, 0)
     return text.encode(), body
 PONG_ENTRY = ('pong-test', 'Pong Test', len(PONG), 'schip', 30, 'shift,clip', '#102030', '#F0E0D0')
+BRIX = bytes(range(100, 180))
+BRIX_ENTRY = ('Brix Test', len(BRIX), 'schip', '--465---')
 
 
 def offline(url, *args, **kwargs):
@@ -42,6 +45,8 @@ class MiniLibraryTest(unittest.TestCase):
         patcher = unittest.mock.patch.object(library, 'fetch', offline)
         patcher.start(); self.addCleanup(patcher.stop)
         patcher = unittest.mock.patch.dict(chip8_archive.PROGRAMS, {zlib.crc32(PONG): PONG_ENTRY})
+        patcher.start(); self.addCleanup(patcher.stop)
+        patcher = unittest.mock.patch.dict(chip8_classics.GAMES, {zlib.crc32(BRIX): BRIX_ENTRY})
         patcher.start(); self.addCleanup(patcher.stop)
 
     def test_folders_and_names(self):
@@ -85,6 +90,24 @@ class MiniLibraryTest(unittest.TestCase):
             z.writestr('banner.png', b'png')
         library.add_games(library.FolderTarget(self.card), [package], log=lambda *a: None)
         self.assertEqual((self.card / 'CHROMAGIC/BACKUPS/ARDUBOY/Mystic Balloon.hex').read_bytes(), text)
+
+    def test_classic_game_gets_its_controls(self):
+        src = self.tmp / 'Brix.ch8'; src.write_bytes(BRIX)
+        library.add_games(library.FolderTarget(self.card), [src], log=lambda *a: None)
+        self.assertEqual((self.card / 'CHROMAGIC/BACKUPS/CH8/Brix.ch8.cfg').read_text(),
+                         '# Brix Test: controls for the Chromatic\nplatform=schip\nkeys=--465---\n')
+
+    def test_game_already_on_the_card_gets_its_settings(self):
+        games = self.card / 'CHROMAGIC/BACKUPS/CH8'; games.mkdir(parents=True)
+        (games / 'Brix.ch8').write_bytes(BRIX)
+        (games / 'Pong.ch8').write_bytes(PONG + b'x')   # not the same file: left alone
+        src = self.tmp / 'in'; src.mkdir()
+        (src / 'Brix.ch8').write_bytes(BRIX); (src / 'Pong.ch8').write_bytes(PONG)
+        result = library.add_games(library.FolderTarget(self.card), [src], log=lambda *a: None)
+        self.assertIn('keys=--465---', (games / 'Brix.ch8.cfg').read_text())
+        self.assertFalse((games / 'Pong.ch8.cfg').exists())
+        self.assertIn('2 were already on the card', result)
+        self.assertEqual((games / 'Brix.ch8').read_bytes(), BRIX)
 
     def test_existing_options_file_is_kept(self):
         path = self.card / 'CHROMAGIC/BACKUPS/CH8/Pong.ch8.cfg'
@@ -140,6 +163,24 @@ class Chip8ArchiveTest(unittest.TestCase):
         entry = PONG_ENTRY[:6] + ('', '')
         with unittest.mock.patch.dict(chip8_archive.PROGRAMS, {zlib.crc32(PONG): entry}):
             self.assertNotIn('colors=', chip8_archive.options_text(PONG))
+
+
+class Chip8ClassicsTest(unittest.TestCase):
+    def test_table(self):
+        self.assertEqual(len(chip8_classics.GAMES), 32)
+        for crc, (title, size, machine, keys) in chip8_classics.GAMES.items():
+            self.assertNotIn(crc, chip8_archive.PROGRAMS, title)   # one options file per game
+            self.assertTrue(0 < size <= 0xE00, title)
+            self.assertIn(machine, ('', 'schip', 'chip48'), title)
+            self.assertTrue(keys == '' or (len(keys) == 8 and set(keys) <= set('0123456789ABCDEF-')), title)
+            self.assertTrue(machine or keys, title)
+
+    def test_chip48_is_superchip_quirks_at_chip8_speed(self):
+        entry = ('Syzygy Test', len(BRIX), 'chip48', '3678FE-B')
+        with unittest.mock.patch.dict(chip8_classics.GAMES, {zlib.crc32(BRIX): entry}):
+            self.assertEqual(chip8_classics.options_text(BRIX), '# Syzygy Test: controls for the Chromatic\n'
+                             'platform=chip8\nquirks=shift,loadstore,jump,clip\nkeys=3678FE-B\n')
+        self.assertIsNone(chip8_classics.options_text(BRIX + b'x'))
 
 
 class MiniCartTest(unittest.TestCase):

@@ -290,8 +290,19 @@ module mini_board_core(
   end
  end
  // 2600: 160 pixels per line; the 192 lines from the end of VBLANK make 144
- // panel rows (every fourth line left out).
+ // panel rows, three for every four lines. Lines 0 and 1 of each group get a
+ // row each; lines 2 and 3 share one: line 2 is drawn, then each pixel of line
+ // 3 replaces it where line 2 only repeated line 1. So a detail one line tall
+ // shows on either line (leaving every fourth line out lost rows of score
+ // digits: Pitfall's "2000" read "2UUU").
  reg a26_hs_d=0, a26_vs_d=0, a26_started=0; reg [8:0] a26_line=0; reg [7:0] a26_x=0;
+ reg [6:0] a26_lb[0:511];                  // lines 1 ({0,x}) and 2 ({1,x}) of the group
+ reg a26_lb_we=0; reg [8:0] a26_lb_wa=0, a26_lb_ra=0; reg [6:0] a26_lb_wd=0, a26_lb_q=0;
+ always @(posedge clk) begin
+  if(a26_lb_we) a26_lb[a26_lb_wa]<=a26_lb_wd;
+  a26_lb_q<=a26_lb[a26_lb_ra];
+ end
+ reg [1:0] a26_m=0; reg [6:0] a26_m1=0; reg [7:0] a26_mx=0, a26_my=0, a26_mc=0;
  // Arduboy: each display RAM write (eight pixels down one column) goes to a
  // copy of the display here, 8 pages x 128 bytes in panel orientation (a
  // flipped display's page and bit order reversed). The CHIP-8 scaler below
@@ -330,7 +341,8 @@ module mini_board_core(
  always @(posedge clk) begin
   pix_we<=0;
   ab_sh_we<=0;
-  if(!running) begin a26_started<=0; c_state<=C_IDLE; end
+  a26_lb_we<=0;
+  if(!running) begin a26_started<=0; c_state<=C_IDLE; a26_m<=0; end
   // ---- 2600
   if(system==A26 && a26_d) begin
    a26_hs_d<=cap_hs; a26_vs_d<=cap_vs;
@@ -342,11 +354,30 @@ module mini_board_core(
    end
    if(!cap_hb && a26_x<8'd160) begin
     a26_x<=a26_x+1'b1;
-    if(a26_started && !cap_vb && a26_line<9'd192 && a26_line[1:0]!=2'd3) begin
-     pix_we<=1; pix_x<=a26_x; pix_y<=8'(a26_line-{2'd0,a26_line[8:2]}); pix_c<={info[9][4],cap_colu};
+    if(a26_started && !cap_vb && a26_line<9'd192) begin
+     if(a26_line[1:0]!=2'd3) begin
+      pix_we<=1; pix_x<=a26_x; pix_y<=8'(a26_line-{2'd0,a26_line[8:2]}); pix_c<={info[9][4],cap_colu};
+     end
+     if(a26_line[1]^a26_line[0]) begin   // lines 1 and 2: keep for line 3
+      a26_lb_we<=1; a26_lb_wa<={a26_line[1],a26_x}; a26_lb_wd<=cap_colu;
+     end
+     if(a26_line[1:0]==2'd3) begin       // line 3: compare lines 1 and 2 here (ticks are 4+ clocks apart)
+      a26_m<=2'd1; a26_lb_ra<={1'b0,a26_x}; a26_mx<=a26_x;
+      a26_my<=8'(a26_line-{2'd0,a26_line[8:2]}-1'b1); a26_mc<={info[9][4],cap_colu};
+     end
     end
    end
   end
+  // line 3 pixel, continued: read line 1's pixel, then line 2's, and draw over line 2 where they match
+  if(system==A26) case(a26_m)
+   2'd1: begin a26_lb_ra<={1'b1,a26_mx}; a26_m<=2'd2; end
+   2'd2: begin a26_m1<=a26_lb_q; a26_m<=2'd3; end
+   2'd3: begin
+    a26_m<=2'd0;
+    if(a26_lb_q==a26_m1) begin pix_we<=1; pix_x<=a26_mx; pix_y<=a26_my; pix_c<=a26_mc; end
+   end
+   default: ;
+  endcase
   // ---- Arduboy
   if(system==AB) begin
    if(state==S_ABLOAD && !ab_clearing && ab_cy==8'd0 && ab_cx==8'd0) ab_clearing<=1;

@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import chip8_archive
+import chip8_classics
 
 GAMES, ART, VIDEO, CHEATS = 'CHROMAGIC/BACKUPS', 'CHROMAGIC/ART', 'CHROMAGIC/VIDEO', 'CHROMAGIC/CHEATS'
 EXTENSIONS = {'.gb': 'GB', '.gbc': 'GBC', '.gg': 'GG', '.sms': 'SMS', '.sg': 'SG', '.nes': 'NES', '.lnx': 'LYNX', '.lyx': 'LYNX',
@@ -701,8 +702,9 @@ def letter_folder(target, system_folder, name):
 
 
 def add_games(target, sources, log=print, cheats=True):
-    """Copy game files into CHROMAGIC/BACKUPS/<system>/. Games already on the card (same name) are skipped.
-    With cheats, new games that have cheats in the database get their cheat packs too."""
+    """Copy game files into CHROMAGIC/BACKUPS/<system>/. Games already on the card (same name) are skipped,
+    though a known CHIP-8 game there still gets its settings file if it has none. With cheats, new games that
+    have cheats in the database get their cheat packs too."""
     emit('step', key='lib_scan')
     games = collect_games(sources)
     if not games:
@@ -710,12 +712,18 @@ def add_games(target, sources, log=print, cheats=True):
                          'or zip files with them inside.')
     on_card = {}
     for path, size, system in card_games(target):
-        on_card.setdefault(Path(path).name.lower(), size)
+        on_card.setdefault(Path(path).name.lower(), (path, size))
     todo, skipped = [], 0
     seen = set()
     for name, loader, size in games:
         if name.lower() in on_card or name.lower() in seen:
             skipped += 1
+            if name.lower().endswith('.ch8') and name.lower() in on_card and name.lower() not in seen:
+                card_path, card_size = on_card[name.lower()]
+                data = loader()
+                if card_size == len(data):   # the same game, most likely; its settings go with the card's copy
+                    write_chip8_options(target, card_path, data, log)
+            seen.add(name.lower())
             continue
         seen.add(name.lower())
         todo.append((name, loader, size))
@@ -756,9 +764,10 @@ def add_games(target, sources, log=print, cheats=True):
 
 
 def write_chip8_options(target, path, data, log=print):
-    """Next to a CHIP-8 Archive program: its speed, quirks and colours ("<game>.ch8.cfg", read by the
-    Chromatic's mini core). Other CHIP-8 files run with the firmware's defaults. An existing file is kept."""
-    text = chip8_archive.options_text(data)
+    """Next to a CHIP-8 Archive program: its speed, quirks and colours; next to a classic CHIP-8 or
+    SUPER-CHIP game: its controls ("<game>.ch8.cfg", read by the Chromatic's mini core). Other CHIP-8 files
+    run with the firmware's defaults. An existing file is kept."""
+    text = chip8_archive.options_text(data) or chip8_classics.options_text(data)
     if not text:
         return False
     try:
@@ -768,7 +777,7 @@ def write_chip8_options(target, path, data, log=print):
     except OSError as exc:   # the game itself is on the card; it just runs with the defaults
         log('Couldn\'t write the CHIP-8 settings for %s: %s' % (Path(path).name, exc))
         return False
-    log('CHIP-8 Archive settings for %s' % Path(path).name)
+    log('CHIP-8 settings for %s' % Path(path).name)
     return True
 
 
