@@ -134,16 +134,19 @@ library IEEE;
 entity T65 is
   port(
     Mode    : in  std_logic_vector(1 downto 0);      -- "00" => 6502, "01" => 65C02, "10" => 65C816
-    BCD_en  : in  std_logic := '1';             -- '0' => 2A03/2A07, '1' => others
+    BCD_en  : in  std_logic;             -- '0' => 2A03/2A07, '1' => others
 
     Res_n   : in  std_logic;
     Enable  : in  std_logic;
     Clk     : in  std_logic;
     Rdy     : in  std_logic;   -- Chromatic: no default (GowinSynthesis used it in place of the connected signal)
-    Abort_n : in  std_logic := '1';
-    IRQ_n   : in  std_logic := '1';
-    NMI_n   : in  std_logic := '1';
-    SO_n    : in  std_logic := '1';
+    -- Chromatic: no defaults on these either: GowinSynthesis wired the
+    -- connected '1's of IRQ_n and NMI_n to the Game Reset switch, so pressing
+    -- it took an interrupt (Pac-Man, Pitfall crashed)
+    Abort_n : in  std_logic;
+    IRQ_n   : in  std_logic;
+    NMI_n   : in  std_logic;
+    SO_n    : in  std_logic;
     R_W_n   : out std_logic;
     Sync    : out std_logic;
     EF      : out std_logic;

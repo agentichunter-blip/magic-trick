@@ -622,8 +622,8 @@ entity TIA is
          inpt3: in std_logic;
          inpt4: in std_logic;
          inpt5: in std_logic;
-         pal: in std_logic := '0';
-         decomb: in std_logic := '0'
+         pal: in std_logic;   -- Chromatic: no defaults (GowinSynthesis)
+         decomb: in std_logic
         );
 end TIA;
 

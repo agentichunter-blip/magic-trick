@@ -45,5 +45,5 @@ begin
 		p_type => "00",
 		p_start => p_start, p_select => p_select, p_color => p_color,
 		sc => sc, force_bs => force_bs, rom_a => rom_a, rom_do => rom_do, rom_size => rom_size,
-		pause => '0', pal => pal, p_dif => p_dif, decomb => '0');
+		pause => '0', pal => pal, p_dif => p_dif, decomb => '1');   -- hide the HMOVE comb (what every release so far showed: the synthesis bug tied it to Game Reset, off only while held)
 end rtl;

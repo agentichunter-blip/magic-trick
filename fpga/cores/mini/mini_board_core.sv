@@ -281,14 +281,18 @@ module mini_board_core(
  // the earliest next tick, which leaves them unchanged on that edge).
  wire cap_now={1'b0,since}=={1'b0,gap}-4'd1;
  reg a26_d=0, ab_d=0;
- reg cap_hs=0, cap_vs=0, cap_hb=1, cap_vb=1; reg [6:0] cap_colu=0;
+ reg cap_hs=0, cap_vs=0, cap_hb=1, cap_vb=1; reg [6:0] cap_colu=0, a26_colu_prev=0;
  reg [3:0] cap_aud0=0, cap_aud1=0;
  reg cap_ab_we=0, cap_ab_frame=0, cap_ab_flip=0, cap_spk_a=0, cap_spk_b=0;
  reg [6:0] cap_ab_x=0; reg [2:0] cap_ab_page=0; reg [7:0] cap_ab_byte=0;
  always @(posedge clk) begin
   a26_d<=0; ab_d<=0;
   if(cap_now) begin
-   if(system==A26) begin a26_d<=1; cap_hs<=a26_hs; cap_vs<=a26_vs; cap_hb<=a26_hb; cap_vb<=a26_vb; cap_colu<=colu;
+   if(system==A26) begin a26_d<=1; cap_hs<=a26_hs; cap_vs<=a26_vs; cap_hb<=a26_hb; cap_vb<=a26_vb;
+    // the TIA's colour runs one pixel ahead of its HBLANK: pair each blank
+    // sample with the previous tick's colour, or every line starts a pixel late
+    // (Combat's 4-pixel walls showed 3 on the left and 5 on the right)
+    cap_colu<=a26_colu_prev; a26_colu_prev<=colu;
     cap_aud0<=aud0; cap_aud1<=aud1; end
    // a display write lasts one tick, so each is captured once
    if(system==AB) begin ab_d<=1; cap_ab_we<=ab_we; cap_ab_frame<=ab_frame; cap_ab_flip<=ab_flip; cap_ab_x<=ab_x;
@@ -302,7 +306,7 @@ module mini_board_core(
  // 3 replaces it where line 2 only repeated line 1. So a detail one line tall
  // shows on either line (leaving every fourth line out lost rows of score
  // digits: Pitfall's "2000" read "2UUU").
- reg a26_hs_d=0, a26_vs_d=0, a26_started=0; reg [8:0] a26_line=0; reg [7:0] a26_x=0;
+ reg a26_hs_d=0, a26_vs_d=0, a26_started=0, a26_drew=0; reg [8:0] a26_line=0; reg [7:0] a26_x=0;
  reg [6:0] a26_lb[0:511];                  // lines 1 ({0,x}) and 2 ({1,x}) of the group
  reg a26_lb_we=0; reg [8:0] a26_lb_wa=0, a26_lb_ra=0; reg [6:0] a26_lb_wd=0, a26_lb_q=0;
  always @(posedge clk) begin
@@ -353,15 +357,25 @@ module mini_board_core(
   // ---- 2600
   if(system==A26 && a26_d) begin
    a26_hs_d<=cap_hs; a26_vs_d<=cap_vs;
-   if(cap_vs && !a26_vs_d) begin a26_started<=0; a26_line<=0; end
+   if(cap_vs && !a26_vs_d) begin a26_started<=0; a26_line<=0; a26_drew<=0; end
    else if(cap_hs && !a26_hs_d) begin
     a26_x<=0;
     if(a26_started) a26_line<=a26_line+1'b1;
     else if(!cap_vb) begin a26_started<=1; a26_line<=0; end
    end
+   // The picture starts on the first line with VBLANK off, and starts again
+   // if VBLANK comes back on before anything was drawn (pixels drawn during
+   // VSYNC don't count: sync lines never show). About 275 of 841 games
+   // (Pac-Man among them) turn VBLANK off for a moment after VSYNC, and
+   // Asteroids leaves it off during VSYNC in every other frame: starting
+   // there put row 0 in the blank, never drawn, so the panel never saw a
+   // frame start (dark screen). Some games (Escape from the Mindmaster)
+   // draw from inside VSYNC, so it can't simply block the start.
+   if(a26_started && !a26_drew && cap_vb) a26_started<=0;
    if(!cap_hb && a26_x<8'd160) begin
     a26_x<=a26_x+1'b1;
     if(a26_started && !cap_vb && a26_line<9'd192) begin
+     if(!cap_vs) a26_drew<=1;
      if(a26_line[1:0]!=2'd3) begin
       pix_we<=1; pix_x<=a26_x; pix_y<=8'(a26_line-{2'd0,a26_line[8:2]}); pix_c<={info[9][4],cap_colu};
      end

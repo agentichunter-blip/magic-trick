@@ -1,7 +1,7 @@
 {
  "top": "a26_sys",
  "clock": "clk",
- "chain_length": 893,
+ "chain_length": 886,
  "chain": [
   "core/clr_a_10_s0",
   "core/clr_a_9_s0",
@@ -421,9 +421,6 @@
   "core/ms_A2601/cpu_A6507/cpu/Y_2_s0",
   "core/ms_A2601/cpu_A6507/cpu/Y_1_s0",
   "core/ms_A2601/cpu_A6507/cpu/Y_0_s0",
-  "core/ms_A2601/cpu_A6507/cpu/IRQ_n_o_s0",
-  "core/ms_A2601/cpu_A6507/cpu/NMI_n_o_s0",
-  "core/ms_A2601/cpu_A6507/cpu/SO_n_o_s0",
   "core/ms_A2601/cpu_A6507/cpu/BusA_r_7_s0",
   "core/ms_A2601/cpu_A6507/cpu/BusA_r_6_s0",
   "core/ms_A2601/cpu_A6507/cpu/BusA_r_5_s0",
@@ -483,11 +480,7 @@
   "core/ms_A2601/cpu_A6507/cpu/MCycle_1_s0",
   "core/ms_A2601/cpu_A6507/cpu/MCycle_0_s0",
   "core/ms_A2601/cpu_A6507/cpu/RstCycle_s0",
-  "core/ms_A2601/cpu_A6507/cpu/IRQCycle_s0",
-  "core/ms_A2601/cpu_A6507/cpu/NMICycle_s0",
-  "core/ms_A2601/cpu_A6507/cpu/NMIAct_s0",
   "core/ms_A2601/cpu_A6507/cpu/Res_n_i_s0",
-  "core/ms_A2601/cpu_A6507/cpu/BCD_en_r_s0",
   "core/ms_A2601/riot_A6532/pa_ddr_6_s0",
   "core/ms_A2601/riot_A6532/pa_ddr_5_s0",
   "core/ms_A2601/riot_A6532/pa_ddr_4_s0",
@@ -785,10 +778,10 @@
   "core/ms_A2601/TIA/aud0/lfsr9_2_s0",
   "core/ms_A2601/TIA/aud0/lfsr9_1_s0",
   "core/ms_A2601/TIA/aud0/lfsr9_0_s0",
+  "core/ms_A2601/TIA/aud0/toggled_s0",
   "core/ms_A2601/TIA/aud0/cnt3_1_s0",
+  "core/ms_A2601/TIA/aud0/cnt3_0_s0",
   "core/ms_A2601/TIA/aud0/f_counter_4_s0",
-  "core/ms_A2601/TIA/aud0/toggled_s14",
-  "core/ms_A2601/TIA/aud0/cnt3_0_s1",
   "core/ms_A2601/TIA/aud1/f_counter_3_s0",
   "core/ms_A2601/TIA/aud1/f_counter_2_s0",
   "core/ms_A2601/TIA/aud1/f_counter_1_s0",
@@ -904,7 +897,8 @@
    "type": "SP",
    "width": 8,
    "words": 2048,
-   "addr_bits": 11
+   "addr_bits": 11,
+   "fall": false
   },
   {
    "index": 1,
@@ -912,7 +906,8 @@
    "type": "SP",
    "width": 8,
    "words": 2048,
-   "addr_bits": 11
+   "addr_bits": 11,
+   "fall": false
   }
  ]
 }

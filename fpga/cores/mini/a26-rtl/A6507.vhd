@@ -55,6 +55,7 @@ begin
 	cpu: entity work.t65
 	port map (
 		Mode => "00",
+		BCD_en => '1',
 		Res_n => res_n,
 		Enable => clk_en,-- and (rdy or cpuWe),
 		Clk => clk,
