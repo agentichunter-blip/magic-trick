@@ -3,11 +3,11 @@ import hashlib, json, os, re, struct, subprocess, sys, threading, time
 from pathlib import Path
 import fpga
 
-RELEASE = '1.0.0-beta.21'          # firmware this installer installs
-INSTALLER_VERSION = '1.0.0-beta.37'
+RELEASE = '1.0.0-beta.22'          # firmware this installer installs
+INSTALLER_VERSION = '1.0.0-beta.38'
 FIRMWARE_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'firmware'
 IMAGES = {
-    'mcu': ('magic-trick-1.0.0-beta.21-mcu.bin', '7c79def3ebb77f9378769e24606dcb458fcb626fe9dd5e4de40024e012faa8f7'),
+    'mcu': ('magic-trick-1.0.0-beta.22-mcu.bin', 'b5dee2c5ad6e98f1ff07d077c17dab55106c5b3ce646d892c8fa5c295e66d86d'),
     'table_three_systems': ('partition-table-three-systems.bin', '20e934b5a603f40f0851baf5e5037dd36f9f1c4c2f413f6ca47757de986203a6'),
     'table_stock': ('partition-table-stock.bin', '7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820'),
     # .bin: the bytes openFPGALoader writes (the same as an .fs decodes to). GB/GBC in slot 0 is
