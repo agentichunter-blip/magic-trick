@@ -17,6 +17,7 @@ import urllib.request, zipfile, zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import arduboy_art
 import chip8_archive
 import chip8_classics
 
@@ -38,12 +39,13 @@ PACKS = {
     'SG': [('sega', 'SG-1000')],
     'NES': [('nintendo-consoles', 'NES')],
     'LYNX': [('atari', 'AtariLynx')],
-    # The mini core's systems (Atari 2600, Arduboy, CHIP-8): no box art catalogue yet.
-    'A26': [],
-    'ARDUBOY': [],
+    'A26': [('atari', 'Atari2600')],
+    # Arduboy: a banner or screenshot from Erwin's Arduboy Collection (arduboy_art.py, bundled).
+    'ARDUBOY': [(arduboy_art.GROUP, '')],
+    # CHIP-8 games have no box art.
     'CH8': [],
 }
-ART_CREDIT = 'Box art: ScreenScraper, via the MiSTer Artwork Pack by chipster6502.'
+ART_CREDIT = ('Box art: ScreenScraper, via the MiSTer Artwork Pack by chipster6502. ' + arduboy_art.CREDIT)
 
 # Cover and preview formats (docs/media.md; same output as mcu/tools/prepare_previews.py).
 WIDTH, HEIGHT, FPS, SECONDS = 128, 92, 12, 8
@@ -869,10 +871,14 @@ class PackIndex:
             self.titles.setdefault(bare_title(name), set()).add(key)
 
     def url(self, key):
+        if self.group == arduboy_art.GROUP:   # the picture's own path and type
+            return arduboy_art.URL.format(file=urllib.parse.quote(key))
         return PACK_URL.format(group=self.group, system=self.system, file=urllib.parse.quote(key + '.jpg'))
 
     @classmethod
     def load(cls, group, system):
+        if group == arduboy_art.GROUP:        # bundled: nothing to download
+            return cls(group, system, arduboy_art.INDEX)
         return cls(group, system, fetch(PACK_URL.format(group=group, system=system, file='index.tsv')).decode('utf-8'))
 
 

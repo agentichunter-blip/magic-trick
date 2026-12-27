@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import cart_replacement  # noqa: E402
 import cartridge  # noqa: E402
+import arduboy_art  # noqa: E402
 import chip8_archive  # noqa: E402
 import chip8_classics  # noqa: E402
 import library  # noqa: E402
@@ -54,8 +55,9 @@ class MiniLibraryTest(unittest.TestCase):
         self.assertEqual([library.SYSTEM_NAMES[s] for s in ('A26', 'ARDUBOY', 'CH8')],
                          ['Atari 2600', 'Arduboy', 'CHIP-8'])
         self.assertNotIn('.sv', library.EXTENSIONS)   # the Supervision left the core
-        for system in ('A26', 'ARDUBOY', 'CH8'):
-            self.assertEqual(library.PACKS[system], [])   # no box art catalogue
+        self.assertEqual(library.PACKS['A26'], [('atari', 'Atari2600')])
+        self.assertEqual(library.PACKS['ARDUBOY'], [(arduboy_art.GROUP, '')])
+        self.assertEqual(library.PACKS['CH8'], [])   # CHIP-8 games have no box art
 
     def test_add_games_sorts_them_and_writes_chip8_options(self):
         src = self.tmp / 'in'; src.mkdir()
@@ -124,14 +126,47 @@ class MiniLibraryTest(unittest.TestCase):
         library.remove_games(library.FolderTarget(self.card), ['CHROMAGIC/BACKUPS/CH8/Pong.ch8'], log=lambda *a: None)
         self.assertEqual(sorted(p.name for p in games.iterdir()), ['Pong.state'])
 
-    def test_box_art_skips_the_mini_systems(self):
-        self.card.joinpath('CHROMAGIC/BACKUPS/A26').mkdir(parents=True)
-        self.card.joinpath('CHROMAGIC/BACKUPS/A26/Combat.a26').write_bytes(bytes(2048))
+    def test_box_art_skips_chip8(self):
+        self.card.joinpath('CHROMAGIC/BACKUPS/CH8').mkdir(parents=True)
+        self.card.joinpath('CHROMAGIC/BACKUPS/CH8/Pong.ch8').write_bytes(PONG)
         loads = []
         result = library.get_covers(library.FolderTarget(self.card), log=lambda *a: None,
                                     load_index=lambda *a: loads.append(a))
         self.assertEqual(loads, [])
         self.assertIn('No box art was found for 1 game', result)
+
+    def test_arduboy_cover_comes_from_the_collection(self):
+        text, _ = arduboy_hex()
+        row = 'Test Game\t%08x\t%d\tPuzzle/Test Game/banner.png' % (zlib.crc32(text), len(text))
+        self.card.joinpath('CHROMAGIC/BACKUPS/ARDUBOY').mkdir(parents=True)
+        self.card.joinpath('CHROMAGIC/BACKUPS/ARDUBOY/Renamed.hex').write_bytes(text)   # found by checksum
+        urls = []
+        from PIL import Image
+        import io
+        png = io.BytesIO(); Image.new('RGB', (128, 64), (255, 255, 255)).save(png, 'PNG')
+
+        def download(url):
+            urls.append(url); return png.getvalue()
+        with unittest.mock.patch.object(arduboy_art, 'INDEX', row + '\n'):
+            result = library.get_covers(library.FolderTarget(self.card), log=lambda *a: None, download=download)
+        self.assertEqual(urls, ['https://raw.githubusercontent.com/eried/ArduboyCollection/%s/Puzzle/Test%%20Game/banner.png'
+                                % arduboy_art.COMMIT])
+        cover = self.card.joinpath('CHROMAGIC/ART/ARDUBOY/Renamed.hex.cma').read_bytes()
+        self.assertEqual(len(cover), library.COVER_BYTES)
+        self.assertIn('Added box art for 1 game', result)
+
+
+class ArduboyArtTest(unittest.TestCase):
+    def test_index(self):
+        rows = [line.split('\t') for line in arduboy_art.INDEX.splitlines()]
+        self.assertEqual(len(rows), 354)
+        crcs = set()
+        for name, crc, size, key in rows:
+            self.assertEqual(len(crc), 8, name)
+            self.assertTrue(int(size) > 0, name)
+            self.assertTrue(key.lower().endswith(('.png', '.jpg', '.gif')), name)
+            crcs.add((crc, size))
+        self.assertEqual(len(crcs), len(rows))   # one picture per file
 
 
 class Chip8ArchiveTest(unittest.TestCase):
