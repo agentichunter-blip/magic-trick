@@ -79,7 +79,7 @@ module mini_board_core(
  reg pending=0;
  wire fetched=pending && rom_ready;
  reg c8_load_we=0; reg [12:0] c8_load_addr=0; reg [7:0] c8_load_data=0;
- reg [13:0] reset_ticks=0;
+ reg [13:0] reset_ticks=0; reg c8_restart=0;
  // Arduboy: 0 pixel off, 1 pixel on (both as the display's on/invert/all-on
  // commands make them), 2 the border (colour 0)
  wire [14:0] col0={info[23][6:0],info[22]}, col1={info[25][6:0],info[24]};
@@ -175,12 +175,12 @@ module mini_board_core(
   .ss_hold_set(mine_ab && ss_hold_set), .ss_ram_own(mine_ab && ss_ram_own), .ss_ram_idx(ss_ram_idx),
   .ss_ram_ad(ss_ram_ad), .ss_ram_di(ss_ram_di), .ss_ram_we(ss_ram_we), .ss_ram_ce(ss_ram_ce), .ss_ram_do(ab_ram_do));
 
- wire [8:0] c8_vid_addr; wire [15:0] c8_vid_data; wire c8_hires, c8_beep, c8_frame;
+ wire [8:0] c8_vid_addr; wire [15:0] c8_vid_data; wire c8_hires, c8_beep, c8_frame, c8_halted;
  c8_sys_ss c8(.clk(clk), .reset(sys_reset || !mine_c8), .keys(c8_keys),
   .ipf({info[12],info[11]}), .q_shift(info[13][0]), .q_loadstore(info[13][1]), .q_jump(info[13][2]),
   .q_logic(info[13][3]), .q_clip(info[13][4]), .q_vblank(info[13][5]),
   .load_we(c8_load_we), .load_addr(c8_load_addr), .load_data(c8_load_data),
-  .vid_addr(c8_vid_addr), .vid_data(c8_vid_data), .hires(c8_hires), .beep(c8_beep), .halted(), .frame_tick(c8_frame),
+  .vid_addr(c8_vid_addr), .vid_data(c8_vid_data), .hires(c8_hires), .beep(c8_beep), .halted(c8_halted), .frame_tick(c8_frame),
   .ss_ce(c8_ce), .ss_run(mine_c8 ? ss_run : 1'b1), .ss_scan(mine_c8 && ss_scan), .ss_in(ss_in), .ss_out(c8_out),
   .ss_hold_set(mine_c8 && ss_hold_set), .ss_ram_own(mine_c8 && ss_ram_own), .ss_ram_idx(ss_ram_idx),
   .ss_ram_ad(ss_ram_ad), .ss_ram_di(ss_ram_di), .ss_ram_we(ss_ram_we), .ss_ram_ce(ss_ram_ce), .ss_ram_do(c8_ram_do));
@@ -200,7 +200,7 @@ module mini_board_core(
  always @(posedge clk) begin
   c8_load_we<=0; info_we<=0;
   if(!reset_n) begin
-   state<=S_INFO; offset<=0; rom_read<=0; pending<=0; bad_image<=0; rom_byte_valid<=0; reset_ticks<=0;
+   state<=S_INFO; offset<=0; rom_read<=0; pending<=0; bad_image<=0; rom_byte_valid<=0; reset_ticks<=0; c8_restart<=0;
    ab_load_we<=0; ab_byte_ready<=0;
   end else begin
    if(fetched) begin rom_read<=0; pending<=0; end
@@ -231,7 +231,7 @@ module mini_board_core(
      // one write per system clock (the RAM's write port runs on ss_ce)
      c8_load_we<=1; c8_load_addr<=offset[12:0]; c8_load_data<=offset<16'h200 ? font[offset[8:0]] : 8'h00;
      offset<=offset+1'b1;
-     if(offset==16'h103f) begin offset<=0; state<=S_RESET; end
+     if(offset==(c8_restart ? 16'h102f : 16'h103f)) begin offset<=0; state<=S_RESET; end
     end
    end
    S_ABLOAD: begin
@@ -257,6 +257,13 @@ module mini_board_core(
     if(state==S_RESET) begin
      if(fire) reset_ticks<=reset_ticks+1'b1;
      if(system==AB ? reset_ticks[13] : reset_ticks[8]) state<=S_RUN;
+    end
+    // A SUPER-CHIP game that exits (00FD: on the HP-48, back to the calculator; Ant
+    // does it after the last life) starts again: loaded afresh as at power-on, but
+    // the flag registers (0x1030-0x103F, FX75/FX85) kept, as the calculator kept
+    // them. Not while a state is saved or loaded.
+    if(state==S_RUN && system==C8 && c8_halted && ss_run && !ss_scan && !frozen) begin
+     offset<=0; reset_ticks<=0; c8_restart<=1; state<=S_C8LOAD;
     end
     rom_byte_old<=rom_byte_valid;
     if(system!=C8 && settled && need_rom && !(rom_byte_valid && rom_byte_addr==need_addr) && !pending && !rom_read) begin
