@@ -109,7 +109,9 @@ bool StateFile_GamePayloadSignatureOk(const StateFileGame_t *pGame,
 {
     /* Mini: this game's system and the image version (its length differs per system).
      * The core numbers the Arduboy 2 (the Supervision's old slot) with image
-     * version 2, so a Supervision image (2, version 1) is never taken for one. */
+     * version 4, so neither a Supervision image (2, version 1) nor an Arduboy
+     * image from before the EEPROM fixes (versions 2 and 3, other chain
+     * orders) is taken for one. */
     if (pGame->Engine == kStateEngine_Mini)
     {
         const bool Arduboy = pGame->CartType == kStateFileMiniSystemArduboy;

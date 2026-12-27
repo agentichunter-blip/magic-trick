@@ -220,6 +220,29 @@ module SP #(parameter READ_MODE = 1'b0, parameter [1:0] WRITE_MODE = 2'b00, para
         for (k = 0; k < BIT_WIDTH; k = k + 1) DO[k] <= mem[base + k];
     end
   end
+`ifdef EEP_SIM
+  // Arduboy EEPROM (the one 8-bit SP that starts all 0xFF): +eepin=FILE preloads
+  // it, +eepout=FILE dumps it at the end (1024 raw bytes).
+  localparam IS_EEP = BIT_WIDTH == 8 && INIT_RAM_00 == {256{1'b1}} && INIT_RAM_1F == {256{1'b1}} && INIT_RAM_20 == 0;
+  reg [8*256-1:0] eep_name; integer eep_fd, eep_i, eep_c;
+  initial if (IS_EEP && $value$plusargs("eepin=%s", eep_name)) begin
+    eep_fd = $fopen(eep_name, "rb");
+    for (eep_i = 0; eep_i < 1024; eep_i = eep_i + 1) begin eep_c = $fgetc(eep_fd); mem[eep_i*8 +: 8] = eep_c[7:0]; end
+    $fclose(eep_fd); $display("EEP_SIM loaded %0s", eep_name);
+  end
+  reg [10:0] eep_last = 11'h7ff; longint eep_cyc = 0;
+  always @(posedge CLK) eep_cyc <= eep_cyc + 1;
+  always @(posedge CLK) if (IS_EEP && $test$plusargs("eeptrace") && en) begin
+    if ((AD >> 3) != eep_last)
+      $display("EEP ram addr=%0d we=%0d di=%02x mem=%02x cyc=%0d", AD >> 3, WRE, DI[7:0], mem[(AD >> 3)*8 +: 8], eep_cyc);
+    eep_last <= AD >> 3;
+  end
+  final if (IS_EEP && $value$plusargs("eepout=%s", eep_name)) begin
+    eep_fd = $fopen(eep_name, "wb");
+    for (eep_i = 0; eep_i < 1024; eep_i = eep_i + 1) $fwrite(eep_fd, "%c", mem[eep_i*8 +: 8]);
+    $fclose(eep_fd);
+  end
+`endif
 endmodule
 
 module DPB #(parameter READ_MODE0 = 1'b0, READ_MODE1 = 1'b0, parameter [1:0] WRITE_MODE0 = 2'b00, WRITE_MODE1 = 2'b00,

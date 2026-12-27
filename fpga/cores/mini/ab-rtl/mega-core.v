@@ -1584,6 +1584,10 @@ mega_regs #(
 	.rdm(reg_rdm),
 	.rs3a(out_rs1a),
 	.rs3(out_reg_rs1),
+	// stores below data address 0x20 land in the register file (mega-reg.v)
+	.mw(data_write_int & ~|data_addr_int[RAM_ADDR_WIDTH - 1:5]),
+	.ma(data_addr_int[4:0]),
+	.md(data_out_int[7:0]),
 	.z_reg(ijmp_z)
 );
 

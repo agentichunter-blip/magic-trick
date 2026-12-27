@@ -10,8 +10,8 @@ json="$core/generated/${sys}_ss.json"
 read -r chain nram words < <(python3 -c "
 import json,sys; j=json.load(open('$json')); print(j['chain_length'], len(j['rams']), ','.join(str(r['words']) for r in j['rams']) or '0')")
 obj="${SS_SIM_DIR:-$here/obj_$sys}"
-verilator --cc --exe --build -j 8 -O2 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style \
+verilator ${SS_VFLAGS:-} --cc --exe --build -j 8 -O2 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style \
   --top-module "${sys}_ss" -Mdir "$obj" \
   -CFLAGS "-O2 -DSYS_${SYSDEF:-A26} -DCHAIN_LENGTH=$chain -DRAM_COUNT=$nram -DRAM_WORDS_LIST=$words" \
-  "$here/gowin_prims.v" "$core/generated/${sys}_ss.v" "$here/ss_check.cpp" > "$obj.build.log" 2>&1 || { tail -30 "$obj.build.log"; exit 1; }
+  "$here/gowin_prims.v" "${SS_NETLIST:-$core/generated/${sys}_ss.v}" "$here/ss_check.cpp" > "$obj.build.log" 2>&1 || { tail -30 "$obj.build.log"; exit 1; }
 "$obj/V${sys}_ss" "$@"

@@ -597,3 +597,44 @@ static inline esp_err_t MiniRom_Inspect(FILE *pRom, const char *pPath, const cha
     }
     return ESP_OK;
 }
+
+/* ------------------------------------------------ Arduboy in-game saves */
+
+/* An Arduboy game keeps its own saves (high scores, progress, the Arduboy2
+ * library's sound setting) in the ATmega32u4's 1 KiB EEPROM, which is a block
+ * RAM in the FPGA. The firmware gets at it through a state image
+ * (board-rtl/mini_ss_adapter.sv): word 0 the header, then the scan chain
+ * (1429 bits = 23 words for the Arduboy, generated/mini_ss_table.vh), then
+ * RAM 0, the EEPROM, one byte per entry (2048 entries, the first 1024 used).
+ * tests/host/mini_rom_test.c checks the offset against the generated table. */
+enum {
+    kMiniAbStateSystem = 2,          /* the state header's system byte */
+    kMiniAbStateVersion = 4,
+    kMiniAbChainBits = 1429,
+    kMiniAbEepImageOffset = 8 * (1 + (kMiniAbChainBits + 63) / 64),
+    kMiniAbEepBytes = 1024,
+};
+
+/* The image length in bytes if pHeader (the image's first 8 bytes) is an
+ * Arduboy state header, else 0. */
+static inline uint32_t MiniRom_AbStateLength(const uint8_t *pHeader)
+{
+    if (memcmp(pHeader, "MSS1", 4) != 0 || pHeader[4] != kMiniAbStateSystem ||
+        pHeader[5] != kMiniAbStateVersion) return 0;
+    const uint32_t Words = (uint32_t)pHeader[6] | (uint32_t)pHeader[7] << 8;
+    return Words * 8 >= kMiniAbEepImageOffset + kMiniAbEepBytes ? Words * 8 : 0;
+}
+
+/* Copy the EEPROM bytes found in one piece of the image (Length bytes at image
+ * offset Offset) into Eep, or (ToImage) the other way round. */
+static inline void MiniRom_AbEepTransfer(uint8_t *pPiece, uint32_t Offset, uint32_t Length,
+                                         uint8_t Eep[kMiniAbEepBytes], bool ToImage)
+{
+    const uint32_t Start = Offset > kMiniAbEepImageOffset ? Offset : kMiniAbEepImageOffset;
+    const uint32_t End = Offset + Length < kMiniAbEepImageOffset + kMiniAbEepBytes ?
+        Offset + Length : kMiniAbEepImageOffset + kMiniAbEepBytes;
+    for (uint32_t i = Start; i < End; ++i) {
+        if (ToImage) pPiece[i - Offset] = Eep[i - kMiniAbEepImageOffset];
+        else Eep[i - kMiniAbEepImageOffset] = pPiece[i - Offset];
+    }
+}

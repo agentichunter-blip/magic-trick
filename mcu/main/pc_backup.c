@@ -809,9 +809,10 @@ static bool MiniCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_Mini); }
 static bool NoUsbCoreLoaded(void) { return LynxCoreLoaded() || NesCoreLoaded() || MiniCoreLoaded(); }
 static const char *NoUsbText(void)
 {
-    return LynxCoreLoaded() ? "NO USB WHILE\nA LYNX GAME\nIS LOADED"
-         : NesCoreLoaded()  ? "NO USB WHILE\nAN NES GAME\nIS LOADED"
-         : MiniCoreLoaded() ? "NO USB WHILE\nTHIS GAME\nIS LOADED" : NULL;
+    /* Say how to get it: any Game Boy game loads the core with USB. */
+    return LynxCoreLoaded() ? "NO USB IN\nLYNX GAMES:\nPLAY A GAME\nBOY GAME,\nTHEN TURN ON"
+         : NesCoreLoaded()  ? "NO USB IN\nNES GAMES:\nPLAY A GAME\nBOY GAME,\nTHEN TURN ON"
+         : MiniCoreLoaded() ? "NO USB IN\nTHESE GAMES:\nPLAY A GAME\nBOY GAME,\nTHEN TURN ON" : NULL;
 }
 
 esp_err_t PCBackup_Init(void)

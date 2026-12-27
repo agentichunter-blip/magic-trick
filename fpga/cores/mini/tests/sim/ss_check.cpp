@@ -294,6 +294,7 @@ static int play(const char *dir, long ms) {
             ram[o.rgb >> 15 & 7][o.rgb >> 8 & 127] = o.rgb & 255; writes++; last_write = t; if (writes == 512) mid_write = t;
         }
     }
+    d->final();   // +eepout (gowin_prims.v, built with -DEEP_SIM)
     return 0;
 }
 #endif

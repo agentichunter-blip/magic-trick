@@ -462,12 +462,12 @@ int main(void) {
     assert(Depth == 0 && Text(Screen, "2/2"));
     assert(Starts == FolderStarts + 1 && !Text(Screen, "B: BACK"));
     Menu.fnOnTransition(NULL);
-    /* Two system logos own Left/Right only while the picker is focused. */
+    /* Two system logos: Up/Down choose; Left/Right always switch tabs. */
     FolderFixture=false; SystemFixture=true; HeldBits=0;
     DrawScreen(&Menu, Screen);
     assert(Text(Screen,"GAMES") && SystemTile(Screen,0) && SystemTile(Screen,1));
     const int PickerStarts=Starts;
-    Menu.fnOnButton(kButton_Left,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);
+    Menu.fnOnButton(kButton_Up,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);   /* to the first logo */
     Snapshot("systems-game-boy");
     assert(kTabID_Backups == kTabID_First);
     assert(RomBrowserUI_HasPickerFocus());
@@ -487,7 +487,7 @@ int main(void) {
     Snapshot("folders-game-boy");
     Menu.fnOnButton(kButton_B,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);
     assert(Depth==0 && Text(Screen,"GAMES"));
-    Menu.fnOnButton(kButton_Right,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);
+    Menu.fnOnButton(kButton_Down,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);
     Snapshot("systems-game-boy-color");
     assert(lv_obj_get_style_border_color(SystemTile(Screen,1),0).full==lv_color_hex(0x66ff66).full);
     Menu.fnOnButton(kButton_A,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);
@@ -498,15 +498,21 @@ int main(void) {
     Menu.fnOnButton(kButton_B,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);
     assert(Text(Screen,"<>:TABS A:CHOOSE"));
     Menu.fnOnButton(kButton_A,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);
-    assert(Depth==0 && Text(Screen,"UP/DN:CHOOSE A:OPEN"));
+    assert(Depth==0 && Text(Screen,"<>:TABS A:OPEN"));
     Menu.fnOnButton(kButton_Up,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);
     Menu.fnOnButton(kButton_Down,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);
-    assert(Depth==0 && Text(Screen,"UP/DN:CHOOSE A:OPEN"));
+    assert(Depth==0 && Text(Screen,"<>:TABS A:OPEN"));
     Menu.fnOnButton(kButton_B,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);
     Menu.fnOnButton(kButton_Left,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);
     assert(!Text(Screen,"GAMES")); /* back to the global tabs */
     Menu.fnOnButton(kButton_Right,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);
-    assert(Text(Screen,"GAMES") && Text(Screen,"UP/DN:CHOOSE A:OPEN") && Starts==PickerStarts);
+    assert(Text(Screen,"GAMES") && Text(Screen,"<>:TABS A:OPEN") && Starts==PickerStarts);
+    /* Left/Right switch tabs straight from the system list, without going up first. */
+    Menu.fnOnButton(kButton_Down,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);
+    Menu.fnOnButton(kButton_Right,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);
+    assert(!Text(Screen,"GAMES"));
+    Menu.fnOnButton(kButton_Left,kButtonState_Pressed,NULL); DrawScreen(&Menu, Screen);
+    assert(Text(Screen,"GAMES"));
     ThreeSystems=true;
     Menu.fnOnTransition(NULL); DrawScreen(&Menu,Screen);
     assert(SystemTile(Screen,2));
@@ -970,6 +976,19 @@ int main(void) {
     Menu.fnOnButton(kButton_B,kButtonState_Pressed,NULL);DrawScreen(&Menu,Screen);
     assert(!WifiFilesUI_IsOpen() && WifiFilesUI_IsBusy());
     Menu.fnOnTransition(NULL);
+    /* The Display tab's six rows: every name fits left of the divider, and the
+     * divider stays inside the menu frame. */
+    {
+        TabCollection_t DisplayList={0};sys_dlist_init(&DisplayList.WidgetList);
+        TabItem_t DisplayItems[6]={0};
+        const char *DisplayNames[]={"FRAME BLEND","STREAMING","TRANSITIONS","SCREEN FIT","LOW BATTERY","GAME LIST"};
+        for(unsigned I=0;I<6;I++){DisplayItems[I].Widget.Name=DisplayNames[I];assert(Tab_AddItem(&DisplayList,&DisplayItems[I],Screen)==kOSD_Result_Ok);}
+        DisplayList.pCurrent=&DisplayItems[2];SystemTab->Menu=&DisplayList;
+        DrawScreen(&Menu,Screen);Snapshot("display-list");
+        for(unsigned I=0;I<6;I++){lv_obj_update_layout(DisplayItems[I].DataObj);   /* left of the divider at x=72 */
+            assert(lv_obj_get_x(DisplayItems[I].DataObj)+lv_obj_get_width(DisplayItems[I].DataObj)<=71);}
+        Menu.fnOnTransition(NULL);
+    }
     /* Exercise the shipped seven-row System layout and actual native panel. */
     TabCollection_t StateList={0};sys_dlist_init(&StateList.WidgetList);
     TabItem_t StateItems[7]={0};

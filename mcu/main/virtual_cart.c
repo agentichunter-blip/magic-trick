@@ -234,6 +234,15 @@ static TickType_t ActiveRtcLastCheck;
 static char PendingPath[kPathSize];
 static DRAM_ATTR uint8_t TransferBuffer[kCartBulkBlockSize];
 static uint16_t SaveSequence;
+/* Arduboy in-game saves (mini_rom.h): the EEPROM read from the game or the
+ * .SAV, the CRC of what the .SAV holds (valid when ArduboyEepKnown), and when
+ * the running game was last checked. */
+static uint8_t ArduboyEep[kMiniAbEepBytes];
+static uint32_t ArduboyEepCrc;
+static bool ArduboyEepKnown;
+static TickType_t ArduboyLastCheck;
+static const char *ArduboyStep = "";   /* for the diagnostic log */
+enum { kArduboyCheckPeriod_ms = 5000 };
 
 static const uint8_t NintendoLogo[48] = {
     0xce, 0xed, 0x66, 0x66, 0xcc, 0x0d, 0x00, 0x0b,
@@ -1882,9 +1891,283 @@ static void ResumeActiveGame(void)
     (void)VirtualCommand(kVirtualCommandResume, NULL, &Response);
 }
 
+/* ------------------------------------------------------ Arduboy in-game saves
+ * The Arduboy's EEPROM is a block RAM in the FPGA, reached through a state
+ * snapshot (mini_rom.h). The running game is frozen only while the snapshot's
+ * first two blocks are read; the .SAV (1 KiB, the EEPROM as is) is written
+ * only when the EEPROM changed. */
+static esp_err_t WaitGGStatus(uint32_t Want, uint32_t Mask, bool FaultEnds,
+                              unsigned Timeout_ms, uint32_t *pStatus);
+static bool ArduboyChanged(uint32_t *pCrc);
+
+static bool ArduboyActive(void)
+{
+    return Active && ActiveInfo.Mini && ActiveInfo.MiniRom.System == kMiniSystemAB && ActiveSavePath[0];
+}
+
+/* Freeze the running game (the engine takes a snapshot), or let it go. */
+static esp_err_t FreezeNative(bool Freeze)
+{
+    CartLinkResponse_t Response = {0};
+    uint32_t Status = 0;
+    ESP_RETURN_ON_ERROR(VirtualCommand(Freeze ? kVirtualCommandGGFreeze : kVirtualCommandGGRelease, NULL, &Response),
+                        TAG, "freeze");
+    return Freeze ? WaitGGStatus(kGGStatusFrozen, kGGStatusFrozen | 1, false, 1000, &Status)
+                  : WaitGGStatus(0, kGGStatusFrozen, false, 1000, &Status);
+}
+
+/* Frozen game, bulk session open: one 1 KiB block of the snapshot image into TransferBuffer. */
+static esp_err_t ReadStateBlock(uint32_t Block)
+{
+    if (++SaveSequence == 0) ++SaveSequence;
+    CartLinkResponse_t Response = {0};
+    ESP_RETURN_ON_ERROR(VirtualCommandRaw(kVirtualCommandStateBlock, SaveSequence, (uint8_t)Block, &Response),
+                        TAG, "state block");
+    return CartBulk_ReadVirtualBlock(SaveSequence, TransferBuffer);
+}
+
+/* Frozen game, bulk session open: the EEPROM out of the snapshot. */
+static esp_err_t ReadArduboyEep(uint8_t Eep[kMiniAbEepBytes])
+{
+    for (uint32_t Offset = 0; Offset < kMiniAbEepImageOffset + kMiniAbEepBytes; Offset += kCartBulkBlockSize)
+    {
+        ESP_RETURN_ON_ERROR(ReadStateBlock(Offset / kCartBulkBlockSize), TAG, "Arduboy save block");
+        if (Offset == 0 && !MiniRom_AbStateLength(TransferBuffer)) return ESP_ERR_INVALID_RESPONSE;
+        MiniRom_AbEepTransfer(TransferBuffer, Offset, kCartBulkBlockSize, Eep, false);
+    }
+    return ESP_OK;
+}
+
+/* SD mounted: write ArduboyEep to the game's .SAV (a temporary file, then published). */
+static esp_err_t WriteArduboySave(void)
+{
+    char Temp[kPathSize];
+    ESP_RETURN_ON_ERROR(MakeSidecarPath(ActiveSavePath, ".tmp", Temp), TAG, "Arduboy save temporary path");
+    if (unlink(Temp) != 0 && errno != ENOENT) return ESP_FAIL;
+    FILE *pFile = fopen(Temp, "wb");
+    if (pFile == NULL) return ESP_FAIL;
+    esp_err_t Result = fwrite(ArduboyEep, 1, kMiniAbEepBytes, pFile) == kMiniAbEepBytes ? ESP_OK : ESP_FAIL;
+    if (Result == ESP_OK) Result = FinishSaveFile(&pFile);
+    else (void)fclose(pFile);
+    if (Result == ESP_OK) Result = PublishSaveTemp(ActiveSavePath, Temp, kMiniAbEepBytes);
+    if (Result != ESP_OK) (void)unlink(Temp);
+    printf("ARDUBOY_SAVE=%s path=%s\n", Result == ESP_OK ? "PASS" : "FAIL", ActiveSavePath);
+    return Result;
+}
+
+/* Game frozen, bulk session open, SD mounted: write the EEPROM out if it
+ * changed since it was loaded or last written. */
+static esp_err_t PersistArduboyFrozen(void)
+{
+    ESP_RETURN_ON_ERROR(ReadArduboyEep(ArduboyEep), TAG, "Arduboy save read");
+    uint32_t Crc = 0;
+    if (!ArduboyChanged(&Crc)) return ESP_OK;
+    ESP_RETURN_ON_ERROR(WriteArduboySave(), TAG, "Arduboy save write");
+    ArduboyEepCrc = Crc;
+    ArduboyEepKnown = true;
+    return ESP_OK;
+}
+
+/* Freeze the running game and read its EEPROM into ArduboyEep. False in
+ * *pRead when the engine is busy (try again later). */
+static esp_err_t ReadArduboyRunning(bool *pRead)
+{
+    *pRead = false;
+    ArduboyLastCheck = xTaskGetTickCount();
+    uint32_t Status = 0;
+    ESP_RETURN_ON_ERROR(ReadNativeStatus(&Status), TAG, "Arduboy save status");
+    if (!(Status & 8) || (Status & (1 | kGGStatusFrozen))) return ESP_OK;
+    esp_err_t Result = FreezeNative(true);
+    if (Result == ESP_OK) Result = ReadArduboyEep(ArduboyEep);
+    const esp_err_t Release = FreezeNative(false);
+    if (Result == ESP_OK) Result = Release;
+    *pRead = Result == ESP_OK;
+    return Result;
+}
+
+static bool ArduboyChanged(uint32_t *pCrc)
+{
+    *pCrc = StateFile_Crc32(0, ArduboyEep, kMiniAbEepBytes);
+    return !ArduboyEepKnown || *pCrc != ArduboyEepCrc;
+}
+
+/* Leaving the game (the caller holds the SD card and the bulk session). */
+static esp_err_t PersistArduboyHeld(void)
+{
+    if (!ArduboyActive()) return ESP_OK;
+    bool Read = false;
+    uint32_t Crc = 0;
+    ESP_RETURN_ON_ERROR(ReadArduboyRunning(&Read), TAG, "Arduboy save read");
+    if (!Read || !ArduboyChanged(&Crc)) return ESP_OK;
+    ESP_RETURN_ON_ERROR(WriteArduboySave(), TAG, "Arduboy save write");
+    ArduboyEepCrc = Crc;
+    ArduboyEepKnown = true;
+    return ESP_OK;
+}
+
+/* Autosave: takes the bulk session, and the SD card only when there is
+ * something to write. */
+static esp_err_t ArduboySaveCheck(void)
+{
+    if (!ArduboyActive()) return ESP_OK;
+    bool Read = false;
+    uint32_t Crc = 0;
+    ESP_RETURN_ON_ERROR(CartBulk_Begin(), TAG, "Arduboy save bulk");
+    esp_err_t Result = ReadArduboyRunning(&Read);
+    CartBulk_End();
+    if (Result != ESP_OK || !Read || !ArduboyChanged(&Crc)) return Result;
+    sdmmc_card_t *pCard = NULL;
+    ESP_RETURN_ON_ERROR(SDCard_Mount(&pCard), TAG, "Arduboy save mount");
+    Result = WriteArduboySave();
+    const esp_err_t Unmount = SDCard_Unmount(pCard);
+    if (Result == ESP_OK) Result = Unmount;
+    if (Result == ESP_OK) { ArduboyEepCrc = Crc; ArduboyEepKnown = true; }
+    return Result;
+}
+
+static void ArduboySaveReport(esp_err_t Result, const char *pWhen)
+{
+    if (Result == ESP_OK) return;
+    printf("ARDUBOY_SAVE=FAIL when=%s step=%s error=%s\n", pWhen, ArduboyStep, esp_err_to_name(Result));
+#ifdef ESP_PLATFORM
+    DiagLog_Append("arduboy save %s %s %s", pWhen, ArduboyStep, esp_err_to_name(Result));
+#endif
+}
+
+static esp_err_t StartAndWaitForFrame(const VirtualCartInfo_t *pInfo,
+                                      uint32_t RtcState,
+                                      bool *pRtcSupported);
+static esp_err_t PrepareAndWaitForReset(const VirtualCartInfo_t *pInfo,
+                                        bool *pRtcSupported);
+
+/* An Arduboy game has just started (SD mounted, bulk session open). Put its
+ * .SAV into the EEPROM, or an erased EEPROM for a game with none (the last
+ * game's would carry over: the EEPROM keeps its contents across a restart),
+ * through a state load, then start the game again so it boots with its saves.
+ * SavePath gets the .SAV's path. Nothing is restarted when the EEPROM already
+ * holds the right bytes (the first game after power-on without a .SAV). */
+/* Freeze, read the running game's EEPROM, release: *pSame says whether it
+ * matches ArduboyEep. */
+static uint8_t ArduboyCheck[kMiniAbEepBytes];
+static esp_err_t VerifyArduboyEep(bool *pSame)
+{
+    *pSame = false;
+    esp_err_t Result = FreezeNative(true);
+    if (Result == ESP_OK) Result = ReadArduboyEep(ArduboyCheck);
+    const esp_err_t Release = FreezeNative(false);
+    if (Result == ESP_OK) Result = Release;
+    if (Result == ESP_OK) *pSame = memcmp(ArduboyCheck, ArduboyEep, kMiniAbEepBytes) == 0;
+    return Result;
+}
+/* Load ArduboyEep into the running game: freeze (which takes a snapshot),
+ * patch the snapshot's EEPROM, load it back, release, and check.
+ * *pOutcome: 1 the EEPROM now matches, 2 it does not. */
+static esp_err_t LoadArduboyEep(unsigned *pOutcome)
+{
+    *pOutcome = 2;
+    ArduboyStep = "freeze";
+    esp_err_t Result = FreezeNative(true);
+    uint32_t Length = 0;
+    if (Result == ESP_OK) ArduboyStep = "stage";
+    for (uint32_t Offset = 0; Result == ESP_OK && (Offset == 0 || Offset < Length); Offset += kCartBulkBlockSize)
+    {
+        Result = ReadStateBlock(Offset / kCartBulkBlockSize);
+        if (Result == ESP_OK && Offset == 0 && !(Length = MiniRom_AbStateLength(TransferBuffer)))
+            Result = ESP_ERR_INVALID_RESPONSE;
+        if (Result != ESP_OK) break;
+        MiniRom_AbEepTransfer(TransferBuffer, Offset, kCartBulkBlockSize, ArduboyEep, true);
+        Result = CartBulk_WritePSRAMBlock(kRomBase + kMiniStateRomAddress + Offset, TransferBuffer);
+    }
+    if (Result == ESP_OK)
+    {
+        CartLinkResponse_t Response = {0};
+        uint32_t Status = 0;
+        ArduboyStep = "load";
+        Result = VirtualCommand(kVirtualCommandGGLoad, NULL, &Response);
+        if (Result == ESP_OK) Result = WaitGGStatus(kGGStatusLoaded, kGGStatusLoaded | 1, true, 3000, &Status);
+    }
+    if (Result == ESP_OK) ArduboyStep = "release";
+    const esp_err_t Release = FreezeNative(false);
+    if (Result == ESP_OK) Result = Release;
+    bool Same = false;
+    if (Result == ESP_OK) { ArduboyStep = "load check"; Result = VerifyArduboyEep(&Same); }
+    if (Result == ESP_OK && Same) *pOutcome = 1;
+    return Result;
+}
+
+static esp_err_t RestoreArduboySave(const char *pRomPath, const VirtualCartInfo_t *pInfo,
+                                    char SavePath[kPathSize], uint32_t RtcState, bool *pRtcSupported)
+{
+    ESP_RETURN_ON_ERROR(MakeSavePath(pRomPath, false, SavePath), TAG, "Arduboy save path");
+    ESP_RETURN_ON_ERROR(RecoverSavePublish(SavePath), TAG, "recover Arduboy save");
+    FILE *pSave = fopen(SavePath, "rb");
+    if (pSave == NULL && errno == ENOENT)
+    {
+        char Lower[kPathSize];
+        ESP_RETURN_ON_ERROR(MakeSavePath(pRomPath, true, Lower), TAG, "Arduboy save path");
+        ESP_RETURN_ON_ERROR(RecoverSavePublish(Lower), TAG, "recover Arduboy save");
+        pSave = fopen(Lower, "rb");
+        if (pSave != NULL) memcpy(SavePath, Lower, kPathSize);
+    }
+    if (pSave == NULL && errno != ENOENT) return ESP_FAIL;
+    memset(ArduboyEep, 0xff, kMiniAbEepBytes);
+    size_t FileBytes = 0;
+    if (pSave != NULL)
+    {
+        /* A shorter file (another emulator's) fills the start. */
+        const size_t Count = fread(ArduboyEep, 1, kMiniAbEepBytes, pSave);
+        const bool Failed = ferror(pSave) != 0;
+        (void)fclose(pSave);
+        if (Failed) return ESP_FAIL;
+        printf("ARDUBOY_SAVE source=%s bytes=%u\n", SavePath, (unsigned)Count);
+        FileBytes = Count;
+    }
+    const uint32_t Crc = StateFile_Crc32(0, ArduboyEep, kMiniAbEepBytes);
+
+    uint32_t Status = 0;
+    ArduboyStep = "status";
+    ESP_RETURN_ON_ERROR(ReadNativeStatus(&Status), TAG, "Arduboy restore status");
+    if (!(Status & 8)) return ESP_ERR_NOT_SUPPORTED;
+    bool Same = false;
+    ArduboyStep = "compare";
+    esp_err_t Result = VerifyArduboyEep(&Same);
+    unsigned Load = 0, Restart = 0, Reload = 0;   /* 0 not tried, 1 kept, 2 lost */
+    if (Result == ESP_OK && !Same)
+    {
+        Result = LoadArduboyEep(&Load);
+        /* Start the game again so it reads its saves at boot: prepare resets
+         * it, as for any launch, without touching the game already in PSRAM. */
+        if (Result == ESP_OK) { ArduboyStep = "prepare"; Result = PrepareAndWaitForReset(pInfo, pRtcSupported); }
+        if (Result == ESP_OK) { ArduboyStep = "start"; Result = StartAndWaitForFrame(pInfo, RtcState, pRtcSupported); }
+        bool Kept = false;
+        if (Result == ESP_OK) { ArduboyStep = "restart check"; Result = VerifyArduboyEep(&Kept); }
+        if (Result == ESP_OK) Restart = Kept ? 1 : 2;
+        /* If the restart lost it, load it once more into the fresh boot. */
+        if (Result == ESP_OK && !Kept) Result = LoadArduboyEep(&Reload);
+        /* Still not in place: the game must not save over the file. */
+        if (Result == ESP_OK && Restart != 1 && Reload != 1) { ArduboyStep = "kept"; Result = ESP_ERR_INVALID_STATE; }
+    }
+#ifdef ESP_PLATFORM
+    DiagLog_Append("arduboy restore %s file=%u same=%u load=%u restart=%u reload=%u",
+                   esp_err_to_name(Result), (unsigned)FileBytes, (unsigned)Same, Load, Restart, Reload);
+#endif
+    const bool Submitted = Load != 0;
+    printf("ARDUBOY_SAVE restore=%s restarted=%u\n", esp_err_to_name(Result), (unsigned)Submitted);
+    if (Result == ESP_OK)
+    {
+        ArduboyEepCrc = Crc;
+        ArduboyEepKnown = true;
+        ArduboyLastCheck = xTaskGetTickCount();
+    }
+    return Result;
+}
+
 static esp_err_t PersistActiveDataForTransition(void)
 {
     if (!Active) return ESP_OK;
+    /* Arduboy: callers hold the SD card and the bulk session. A failure is
+     * reported, not allowed to keep the player in the game. */
+    if (ArduboyActive()) ArduboySaveReport(PersistArduboyHeld(), "leave");
     esp_err_t Result = QuiesceActiveGame();
     if (Result != ESP_OK)
     {
@@ -1921,6 +2204,7 @@ static void ClearActiveSave(void)
     ActiveSavePending = false;
     GGCartSave = false;
     GGCartFileSize = 0;
+    ArduboyEepKnown = false;
     GGPendingBlocks = 0;
     memset(GGHistory, 0, sizeof(GGHistory));
     GGHistoryNext = 0;
@@ -2335,6 +2619,19 @@ static esp_err_t RunLoad(const char *pPath)
         if (Result != ESP_OK) goto Cleanup;
     }
 
+    if (Info.Mini && Info.MiniRom.System == kMiniSystemAB)
+    {
+        /* Without its saves restored the game must not save over them: it
+         * runs, but nothing is written this time. */
+        ArduboyEepKnown = false;
+        const esp_err_t Restored = RestoreArduboySave(pPath, &Info, SelectedSavePath, RtcState, &RtcSupported);
+        if (Restored != ESP_OK)
+        {
+            ArduboySaveReport(Restored, "restore");
+            SelectedSavePath[0] = '\0';
+        }
+    }
+
     ActiveInfo = Info;
     (void)snprintf(ActiveRomPath, sizeof(ActiveRomPath), "%s", pPath);
     (void)snprintf(ActiveSavePath, sizeof(ActiveSavePath), "%s",
@@ -2482,8 +2779,8 @@ esp_err_t VirtualCart_Stop(void)
     bool BulkOpen = false;
     bool Quiesced = false;
     CartLinkResponse_t Response = {0};
-    const bool HasBatteryRam = Active && ActiveInfo.RamSize != 0 &&
-        ActiveInfo.Mapper.HasBattery && ActiveSavePath[0] != '\0';
+    const bool HasBatteryRam = (Active && ActiveInfo.RamSize != 0 &&
+        ActiveInfo.Mapper.HasBattery && ActiveSavePath[0] != '\0') || ArduboyActive();
     const bool HasRtc = Active && ActiveInfo.Mapper.HasRtc &&
         ActiveRtcSupported &&
         ActiveRtcPath[0] != '\0';
@@ -2536,6 +2833,11 @@ static void SaveTask(void *pArg)
         if (!VirtualCart_IsActive() || !BeginAutosave())
         {
             continue;
+        }
+        if (ArduboyActive() &&
+            xTaskGetTickCount() - ArduboyLastCheck >= pdMS_TO_TICKS(kArduboyCheckPeriod_ms))
+        {
+            ArduboySaveReport(ArduboySaveCheck(), "autosave");
         }
 
         esp_err_t Result = ESP_OK;
@@ -2978,6 +3280,25 @@ static esp_err_t GGStateCapture(bool load, unsigned slot)
         if (result == ESP_OK) StateOnSdMask |= bit;
         goto cleanup;
     }
+    if (ArduboyActive())
+    {
+        // Arduboy: write the EEPROM out as it is now (the snapshot just taken),
+        // keep a numbered copy as for Game Boy saves, and let the loaded
+        // state's EEPROM go to the .SAV at the next check.
+        result = PersistArduboyFrozen();
+        if (result != ESP_OK) goto cleanup;
+        struct stat saved;
+        char backup[kPathSize];
+        if (stat(ActiveSavePath, &saved) == 0 && saved.st_size == kMiniAbEepBytes)
+        {
+            if (StateSaveBranch_Create(ActiveSavePath, ActiveSavePath, kMiniAbEepBytes, backup, sizeof(backup)))
+            {
+                result = ESP_FAIL;
+                goto cleanup;
+            }
+            printf("STATE_BATTERY_BACKUP=%s\n", backup);
+        }
+    }
     result = ImportStateFromSd(slot);
     if (result != ESP_OK) goto cleanup;
     if (GGCartSave && ActiveSavePath[0])
@@ -3012,6 +3333,7 @@ static esp_err_t GGStateCapture(bool load, unsigned slot)
     if (result != ESP_OK) { printf("STATE_REJECT=gg_load status=%08lx\n", (unsigned long)status); goto cleanup; }
     StateUncertain = false;
     if (battery) ActiveSavePending = true;
+    if (ArduboyActive()) { ArduboyEepKnown = false; ArduboyLastCheck = 0; }
     /* Lynx, NES and mini states are staged above the largest cartridge: no mirror to restore. */
     if (ActiveInfo.GameGear && RestoreGGRomMirror() != ESP_OK) printf("STATE_GG_MIRROR=FAIL\n");
     printf("STATE_FILE_LOAD=PASS path=%s bytes=%u\n", ActiveStatePath[slot - 1],

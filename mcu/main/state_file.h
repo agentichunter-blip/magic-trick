@@ -43,7 +43,7 @@ enum {
     /* Arduboy (mini_rom.h kMiniSystemAB): the core's own system number and image version. */
     kStateFileMiniSystemArduboy = 4,
     kStateFileMiniCoreArduboy = 2,
-    kStateFileMiniVersionArduboy = 2,
+    kStateFileMiniVersionArduboy = 4,
     kStateFileMiniPayload = 17 * 1024,
 };
 

@@ -8,7 +8,7 @@ M=../..
 export PATH=${OSS_CAD:-$M/../../../../toolchains/oss-cad-suite}/bin:$PATH
 OBJ=${MINI_OBJ:-build/obj}
 mkdir -p build "$2"
-verilator --cc --exe --build -j 8 -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style \
+verilator ${MINI_VFLAGS:-} --cc --exe --build -j 8 -O3 --x-assign fast --x-initial fast -Wno-fatal -Wno-lint -Wno-style \
   --top-module mini_sim_top -Mdir $OBJ -I$M/generated -I$M/board-rtl \
   mini_sim_top.sv gowin_prims.v $M/emu_system_top.v $M/mini_board_core.sv $M/lynx_state_engine.sv \
   $M/board-rtl/mini_video_bridge.sv $M/board-rtl/mini_ss_adapter.sv $M/board-rtl/gg_async_fifo.sv $M/board-rtl/gg_audio_bridge.sv \

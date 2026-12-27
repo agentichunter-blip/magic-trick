@@ -267,6 +267,7 @@ target_link_libraries(nes_rom_test PRIVATE lvgl_host m)
 
 add_executable(mini_rom_test mini_rom_test.c)
 add_test(NAME mini_rom_info COMMAND mini_rom_test)
+target_compile_definitions(mini_rom_test PRIVATE MINI_SS_TABLE="${CMAKE_CURRENT_LIST_DIR}/../../../fpga/cores/mini/generated/mini_ss_table.vh")
 target_link_libraries(mini_rom_test PRIVATE lvgl_host m)
 
 add_executable(cart_banks_test cart_banks_test.c "${FW_ROOT}/main/cart_banks.c")

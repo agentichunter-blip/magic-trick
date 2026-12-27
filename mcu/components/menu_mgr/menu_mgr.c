@@ -21,6 +21,7 @@ LV_FONT_DECLARE(chromatic_banner);
 
 LV_IMG_DECLARE(menu_status);
 LV_IMG_DECLARE(menu_backups_accent);
+LV_IMG_DECLARE(menu_system);
 
 static const uint8_t BackupGlyphData[] = {
     0x7c, 0x82, 0xb9, 0x81, 0xbd, 0xa5, 0xbd, 0x81, 0xbd, 0x7e,
@@ -77,7 +78,11 @@ static lv_obj_t *BackupFrame(lv_obj_t *Screen, const lv_img_dsc_t *Base, lv_colo
     static lv_img_dsc_t Slices[2][3];
     const lv_img_dsc_t *Images[2] = {Base, &menu_backups_accent};
     lv_obj_t *Frame = Box(Screen, 8, 7, Width, Top + Extra + Bottom);
-    for (unsigned Layer = 0; Layer < 2; ++Layer)
+    /* The accent mask is cut from menu_system (SYSTEM lettering included) and
+     * recolors it for Games/System. Other tabs' images carry their own color:
+     * drawing the mask over DISPLAY overprinted it with SYSTEM. */
+    const unsigned Layers = Base == &menu_system ? 2 : 1;
+    for (unsigned Layer = 0; Layer < Layers; ++Layer)
     {
         const unsigned Stride = Layer ? (Width + 7) / 8 : Width * sizeof(lv_color_t);
         for (unsigned Part = 0; Part < 3; ++Part)
@@ -236,7 +241,9 @@ static OSD_Result_t MenuMgr_Draw(void* arg)
         return kOSD_Result_Err_NullDataPtr;
     }
 
-    const bool TallFrame=eID==kTabID_Backups
+    /* Display has six rows (FRAME BLEND ... GAME LIST): the short frame ended
+     * under the last one, with the divider running out of it. */
+    const bool TallFrame=eID==kTabID_Backups || eID==kTabID_Display
 #ifdef CONFIG_CHROMAGIC_WIFI_FILES
         || eID==kTabID_System
 #endif

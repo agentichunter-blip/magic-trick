@@ -3,8 +3,9 @@
 //
 // Image (64-bit words, little endian, at the engine's staging area):
 //   word 0      bytes 0-3 'M','S','S','1', byte 4 system (1 2600, 2
-//               Arduboy, 3 CHIP-8), byte 5 version (1; 2 for the Arduboy, so a
-//               state from the Supervision that was system 2 is refused),
+//               Arduboy, 3 CHIP-8), byte 5 version (1; 4 for the Arduboy: 2 and 3
+//               were its chain orders before the EEPROM fixes, and 1 the
+//               Supervision's, which was system 2; all are refused),
 //               bytes 6-7 the image length in words (mini_ss_table.vh)
 //   words 1..   the scan chain, bit k (the k-th bit shifted out) in word
 //               1 + k/64, bit k%64
@@ -64,7 +65,7 @@ module mini_ss_adapter(
  wire [15:0] ram_entries=ss_ram_words(system,ram);
  wire last_entry=entry==ram_entries[14:0]-1'b1;
  wire last_ram=ram==ss_ram_count(system)-1'b1;
- wire [63:0] header={ss_image_words(system),system==2'd2 ? 8'd2 : 8'd1,6'd0,system,8'h31,8'h53,8'h53,8'h4D};  // "MSS1"
+ wire [63:0] header={ss_image_words(system),system==2'd2 ? 8'd4 : 8'd1,6'd0,system,8'h31,8'h53,8'h53,8'h4D};  // "MSS1"
  wire [63:0] taken=word | ({32'd0,ss_ram_do & entry_mask}<<bit_n);
 
  always @(posedge clk) begin

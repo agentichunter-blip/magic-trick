@@ -44,6 +44,15 @@ module mega_regs #
 	// one cycle after its own decode would see the following instruction's operand instead.
 	input [4:0]rs3a,
 	output reg[15:0]rs3,
+	// Magic Trick: a store to data addresses 0x00-0x1F writes the register file
+	// (ATmega32U4 datasheet 7.2: "the 32 general purpose working registers" are
+	// the first 32 data-space locations). avr-libc's eeprom_read_word and
+	// eeprom_read_dword rely on it: they point X at r22 and run st X+ into the
+	// return registers. Without it every 16- and 32-bit EEPROM read returned
+	// junk and games threw their saves away as corrupt.
+	input mw,
+	input [4:0]ma,
+	input [7:0]md,
 	// Fixed-index (r31:r30) combinational tap, bypassing the shared rs1a/rs1 pipeline's
 	// one-cycle latency -- needed so IJMP can redirect PC the same cycle it decodes.
 	output [15:0]z_reg
@@ -96,6 +105,9 @@ begin
 	end
 	else
 	begin
+		// before the instruction's own write, so that one wins on a clash
+		if(mw & ~ma[0]) REGL[ma[4:1]] <= md;
+		if(mw &  ma[0]) REGH[ma[4:1]] <= md;
 		case({rdw, rdm, rda[0]})
 		3'b100, 3'b110, 3'b111: REGL[rda_int] <= rd[7:0];
 		endcase

@@ -130,6 +130,18 @@ int main(int argc, char **argv) {
     if (frame_no < 2) { printf("FAIL no frames after %llu cycles (status=%x init=%d)\n", (unsigned long long)cycle, t->state_status, t->initialized); return 1; }
     wait_frames(frames);
     dump("frame_run.ppm");
+    if (getenv("MINI_EEP_PLAY")) {
+        // EEPROM test: press A and B now and then (start a round, play, die),
+        // dumping a picture every 60 frames, then run final blocks (+eepout).
+        int total = atoi(getenv("MINI_EEP_PLAY"));
+        for (int i = 0; i < total; i++) {
+            t->keys = (i % 90) < 6 ? 0x10 : (i % 90) >= 45 && (i % 90) < 51 ? 0x20 : 0;
+            wait_frames(1);
+            if (i % 60 == 59) { char nm[32]; snprintf(nm, sizeof nm, "play%04d.ppm", i + 1); dump(nm); }
+        }
+        t->final();
+        return 0;
+    }
     double xclk_hz = 67108864.0;
     printf("system %d, %d panel frames\n", sys, frame_no);
     for (size_t i = frame_starts.size() > 4 ? frame_starts.size() - 4 : 1; i < frame_starts.size(); i++)

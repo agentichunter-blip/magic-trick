@@ -69,13 +69,18 @@ int main(void)
     assert(!StateFile_GamePayloadSignatureOk(&Mini, Image, sizeof(Image)));
     Image[5] = 1; Image[0] = 'L';
     assert(!StateFile_GamePayloadSignatureOk(&Mini, Image, sizeof(Image)));
-    /* Arduboy (system 4): the core writes system 2, version 2; a Supervision image (2, 1) is refused. */
+    /* Arduboy (system 4): the core writes system 2, version 4; a Supervision image (2, 1)
+     * and Arduboy images from before the EEPROM fixes (2, 2 and 2, 3) are refused. */
     StateFileGame_t Arduboy = Mini; Arduboy.CartType = 4;
-    uint8_t AbImage[8] = {'M', 'S', 'S', '1', 2, 2, 0x18, 0x04}; /* 1048 words */
+    uint8_t AbImage[8] = {'M', 'S', 'S', '1', 2, 4, 0x18, 0x04}; /* 1048 words */
     assert(StateFile_GamePayloadSignatureOk(&Arduboy, AbImage, sizeof(AbImage)));
     AbImage[5] = 1;
     assert(!StateFile_GamePayloadSignatureOk(&Arduboy, AbImage, sizeof(AbImage)));
-    AbImage[5] = 2; AbImage[4] = 4;
+    AbImage[5] = 2;
+    assert(!StateFile_GamePayloadSignatureOk(&Arduboy, AbImage, sizeof(AbImage)));
+    AbImage[5] = 3;
+    assert(!StateFile_GamePayloadSignatureOk(&Arduboy, AbImage, sizeof(AbImage)));
+    AbImage[5] = 4; AbImage[4] = 4;
     assert(!StateFile_GamePayloadSignatureOk(&Arduboy, AbImage, sizeof(AbImage)));
     puts("PASS state file format: CRC, header fields, identity, damage and length checks");
     return 0;

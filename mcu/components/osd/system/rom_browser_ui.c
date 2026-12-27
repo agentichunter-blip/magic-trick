@@ -759,7 +759,7 @@ OSD_Result_t RomBrowserUI_Draw(void *Arg) {
         Hide(C.Placeholder, Overlay || C.Fast || C.ArtValid ||
             (!Directory(C.Selected) && !C.ArtResolved));
         lv_label_set_text_static(C.Placeholder, Directory(C.Selected) ? "FOLDER" : "NO COVER");
-        lv_label_set_text_static(C.Hint,Game ? (GameList_IsListOnly() ? "A:PLAY B:BACK" : "A:PREVIEW B:BACK") : Picker ? (C.SystemFocus?"UP/DN:CHOOSE A:OPEN":"<>:TABS A:CHOOSE") : AtRoot()?"A:OPEN":"A:OPEN B:BACK");
+        lv_label_set_text_static(C.Hint,Game ? (GameList_IsListOnly() ? "A:PLAY B:BACK" : "A:PREVIEW B:BACK") : Picker ? (C.SystemFocus?"<>:TABS A:OPEN":"<>:TABS A:CHOOSE") : AtRoot()?"A:OPEN":"A:OPEN B:BACK");
         lv_label_set_text_fmt(C.Position, "%u/%u", (unsigned)C.Selected + 1, (unsigned)C.Count);
     } else {
         for (size_t I = 0; I < kVisibleRows; ++I) Hide(C.Rows[I], true);
@@ -787,19 +787,11 @@ OSD_Result_t RomBrowserUI_Draw(void *Arg) {
     }
     return kOSD_Result_Ok;
 }
+/* Left/Right switch tabs everywhere in the Games tab, the system list
+ * included (Up/Down choose a system); only the cheat list keeps them. */
 bool RomBrowserUI_HandleHorizontal(Button_t Button, ButtonState_t State) {
-    if(C.State==kCheats || C.State==kCheatBusy) return true;
-    size_t Systems[kSystems];
-    if (!C.SystemFocus || !SystemPicker(Systems,NULL) || FilesBusy()) return false;
-    if (Button!=kButton_Left && Button!=kButton_Right) return false;
-    if (State==kButtonState_Pressed) {
-        size_t Slot=0;
-        while (Slot+1<C.Count && Systems[Slot]!=C.Selected) ++Slot;
-        if (Button==kButton_Right && Slot+1<C.Count) ++Slot;
-        if (Button==kButton_Left && Slot) --Slot;
-        C.PendingSystem=Systems[Slot]; C.SystemPending=true;
-    }
-    return true;
+    (void)Button; (void)State;
+    return C.State==kCheats || C.State==kCheatBusy;
 }
 OSD_Result_t RomBrowserUI_OnButton(Button_t Button, ButtonState_t State, void *Arg) {
     (void)Arg;

@@ -7,7 +7,7 @@ RELEASE = '1.0.0-beta.22'          # firmware this installer installs
 INSTALLER_VERSION = '1.0.0-beta.38'
 FIRMWARE_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'firmware'
 IMAGES = {
-    'mcu': ('magic-trick-1.0.0-beta.22-mcu.bin', 'b5dee2c5ad6e98f1ff07d077c17dab55106c5b3ce646d892c8fa5c295e66d86d'),
+    'mcu': ('magic-trick-1.0.0-beta.22-mcu.bin', 'b74239a63d632ccc3509871137bf2b49fd11b73da6fba0b11af41615f02f7f26'),
     'table_three_systems': ('partition-table-three-systems.bin', '20e934b5a603f40f0851baf5e5037dd36f9f1c4c2f413f6ca47757de986203a6'),
     'table_stock': ('partition-table-stock.bin', '7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820'),
     # .bin: the bytes openFPGALoader writes (the same as an .fs decodes to). GB/GBC in slot 0 is
@@ -17,7 +17,7 @@ IMAGES = {
     'fpga_gb': ('magic-trick-gb-gbc.bin', 'f2ee9e89969630896814c243d328f2eca44b682b8657a364c695eb98aaf5eba8'),
     'fpga_gg': ('magic-trick-game-gear.bin', '635cc1807a83265b76c69ca2b972e2dbe5c7042607181b02ebce412a5c8b4a8d'),
     'fpga_nes': ('magic-trick-nes.bin', '4bebf1f0d98d82aa6a037fb673e9ed85ddf0eb9fe06830d8962a934064edb131'),
-    'fpga_mini': ('magic-trick-mini.bin', 'dd6f26dd41424820a3432d15e7a0eae433c8841b8d7e0181a2f993a6e2cc0a44'),
+    'fpga_mini': ('magic-trick-mini.bin', '41c2f18ba7afd2ee060b729baae7f37a73c758fd7ab91db795ad446d5dcb7d3c'),
     'fpga_lynx': ('magic-trick-lynx.bin', '304040b84caf2bfaf57556769bf09356ad895f14bd8ce4399c49cfbbf698b4d0'),
     # Put in slot 0 while the other slots are written (see install), then replaced.
     'fpga_chromagic': ('chromagic-1.0.1-fpga.fs', '79791d915060a9898c9be6adc7ab22f298cbea9619c6bb765b8667db62c337a2'),

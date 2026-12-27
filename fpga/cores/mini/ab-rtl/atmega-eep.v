@@ -81,10 +81,13 @@ begin
         case(addr_dat)
             EEARH_ADDR: bus_dat_out = EEARH;
             EEARL_ADDR: bus_dat_out = EEARL;
-            // 5.3.4, "Bit 0 - EERE": the requested data is available immediately, and the
-            // datasheet's own sbi EECR,EERE / in Rd,EEDR pair depends on it. EEDR_READ is
-            // loaded from read_tmp on the EERE cycle, so on its own it is one access behind.
-            EEDR_ADDR: bus_dat_out = EECR[0] ? read_tmp : EEDR_READ;
+            // 5.3.4, "Bit 0 - EERE": the requested data is available immediately.
+            // EEDR_READ follows the byte at EEAR every cycle (below), so it is right
+            // however many instructions come between sbi EECR,EERE and in Rd,EEDR:
+            // avr-libc's eeprom_read_byte has one (eor), eeprom_read_block one (adiw).
+            // Taking it only while EERE was set gave the byte a game read before, so
+            // a game's saves read back shifted and it started them afresh.
+            EEDR_ADDR: bus_dat_out = EEDR_READ;
             EECR_ADDR: bus_dat_out = EECR;
         endcase
     end
@@ -173,9 +176,9 @@ begin
                 end
             end
         end
+        EEDR_READ <= read_tmp;
         if(EECR[0])
         begin
-            EEDR_READ <= read_tmp;
             EECR[0] <= 1'b0;
         end
         if(int_rst)

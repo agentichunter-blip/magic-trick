@@ -40,8 +40,46 @@ static void Fill(uint32_t Size)
 
 static void Put(uint32_t At, uint8_t a, uint8_t b, uint8_t c) { Rom[At] = a; Rom[At + 1] = b; Rom[At + 2] = c; }
 
+/* Arduboy saves: the EEPROM's place in a state image (mini_rom.h) must match
+ * the scan chain the FPGA netlist was generated with. */
+static void ArduboySaveTest(void)
+{
+#ifdef MINI_SS_TABLE
+    FILE *f = fopen(MINI_SS_TABLE, "r");
+    assert(f);
+    char Line[256];
+    unsigned Chain = 0, Rams = 0, Words = 0;
+    while (fgets(Line, sizeof(Line), f))
+        if (sscanf(Line, "// ab_sys: chain %u bits, %u RAMs, image %u words", &Chain, &Rams, &Words) == 3) break;
+    fclose(f);
+    assert(Chain == kMiniAbChainBits);
+    assert(Words * 8 >= kMiniAbEepImageOffset + kMiniAbEepBytes);
+#endif
+    assert(kMiniAbEepImageOffset == 192);
+    uint8_t Header[8] = {'M', 'S', 'S', '1', 2, 4, 0x18, 0x04};   /* 1048 words */
+    assert(MiniRom_AbStateLength(Header) == 8384);
+    Header[4] = 1; assert(MiniRom_AbStateLength(Header) == 0);       /* a 2600 state */
+    Header[4] = 2; Header[5] = 1; assert(MiniRom_AbStateLength(Header) == 0);
+    Header[5] = 2; assert(MiniRom_AbStateLength(Header) == 0);       /* before the EEPROM fixes */
+    Header[5] = 3; assert(MiniRom_AbStateLength(Header) == 0);
+    Header[5] = 4; Header[6] = 10; Header[7] = 0; assert(MiniRom_AbStateLength(Header) == 0);
+
+    static uint8_t Image[3 * 1024], Eep[kMiniAbEepBytes], Back[kMiniAbEepBytes];
+    for (unsigned i = 0; i < sizeof(Image); ++i) Image[i] = (uint8_t)(i * 7);
+    for (unsigned i = 0; i < sizeof(Eep); ++i) Eep[i] = (uint8_t)(i ^ 0x5a);
+    for (uint32_t Offset = 0; Offset < sizeof(Image); Offset += 1024)
+        MiniRom_AbEepTransfer(Image + Offset, Offset, 1024, Eep, true);
+    for (unsigned i = 0; i < sizeof(Image); ++i)
+        assert(Image[i] == (i >= 192 && i < 192 + 1024 ? (uint8_t)((i - 192) ^ 0x5a) : (uint8_t)(i * 7)));
+    memset(Back, 0, sizeof(Back));
+    for (uint32_t Offset = 0; Offset < sizeof(Image); Offset += 1024)
+        MiniRom_AbEepTransfer(Image + Offset, Offset, 1024, Back, false);
+    assert(memcmp(Back, Eep, sizeof(Eep)) == 0);
+}
+
 int main(void)
 {
+    ArduboySaveTest();
     uint8_t Info[kMiniInfoSize];
     MiniRomInfo_t I;
 
