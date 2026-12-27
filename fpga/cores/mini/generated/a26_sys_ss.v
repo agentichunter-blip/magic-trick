@@ -3601,11 +3601,11 @@ module a26_sys_ss (
   LUT4 #(.INIT(16'h0200)) i_core_ms_A2601_cpu_A6507_cpu_BusA_2_s16 (.F(n3230), .I0(n2554), .I1(n2857), .I2(n3105), .I3(n2923));
   LUT4 #(.INIT(16'h0200)) i_core_ms_A2601_cpu_A6507_cpu_BusA_1_s16 (.F(n3233), .I0(n2561), .I1(n2857), .I2(n3105), .I3(n2923));
   LUT3 #(.INIT(8'hCA)) i_g_d_383 (.F(d_383), .I0(1'b1), .I1(n2673), .I2(ss_scan));
-  LUT2 #(.INIT(4'h2)) i_g_ar_384 (.F(ar_384), .I0(n343), .I1(ss_scan));
+  LUT3 #(.INIT(8'h20)) i_g_ar_384 (.F(ar_384), .I0(n343), .I1(ss_scan), .I2(ss_run));
   DFFCE #(.INIT(1'b0)) i_core_ms_A2601_cpu_A6507_cpu_Res_n_d_s0 (.Q(n3465), .D(d_383), .CLK(n1999), .CE(ce_221), .CLEAR(ar_384));
   LUT3 #(.INIT(8'hCA)) i_g_d_385 (.F(d_385), .I0(n3457), .I1(n3465), .I2(ss_scan));
   LUT3 #(.INIT(8'hF8)) i_g_ce_386 (.F(ce_386), .I0(n3005), .I1(ss_ce), .I2(ss_scan));
-  LUT2 #(.INIT(4'h2)) i_g_ar_387 (.F(ar_387), .I0(n3466), .I1(ss_scan));
+  LUT3 #(.INIT(8'h20)) i_g_ar_387 (.F(ar_387), .I0(n3466), .I1(ss_scan), .I2(ss_run));
   DFFCE i_core_ms_A2601_cpu_A6507_cpu_PC_15_s0 (.Q(n2578), .D(d_385), .CLK(n1999), .CE(ce_386), .CLEAR(ar_387));
   LUT3 #(.INIT(8'hCA)) i_g_d_388 (.F(d_388), .I0(n3456), .I1(n2578), .I2(ss_scan));
   DFFCE i_core_ms_A2601_cpu_A6507_cpu_PC_14_s0 (.Q(n2674), .D(d_388), .CLK(n1999), .CE(ce_386), .CLEAR(ar_387));
