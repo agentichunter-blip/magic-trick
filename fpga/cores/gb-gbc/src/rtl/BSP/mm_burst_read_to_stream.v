@@ -19,15 +19,21 @@ module mm_burst_read_to_stream #(
     input               xWrBurstDone,
     output  reg         xGbReqRead,
     
-    output wire [15:0]  hWrBurstQ,
+    output  reg [15:0]  hWrBurstQ,
     output  reg [22:0]  xGbAddress
     
 );
 
     localparam LINE_DEPTH = 160;
 
+    reg [15:0] lineRam [LINE_DEPTH-1:0];//23039:0];
+    initial begin : init_RAM
+      integer i;
+      for (i = 0; i < LINE_DEPTH; i = i + 1) lineRam[i] = 16'b0;
+    end
+    
     reg [14:0] xLineRam_wa;
-    reg [7:0] hLineRam_ra;
+    reg [14:0] hLineRam_ra;
 
     reg hVsync_r1;
     always@(posedge hClk)
@@ -55,10 +61,13 @@ module mm_burst_read_to_stream #(
                 if(hStartOfLine)
                     hLineRam_ra <= 'd0;
         
-    snapshot_line_ram line_storage(.wclk(xClk),.rclk(hClk),
-        .we(xStreamValid),.wa(xLineRam_wa),.ra(hLineRam_ra),
-        .data(xStreamData),.q(hWrBurstQ));
+    always@(posedge hClk)
+        hWrBurstQ <= lineRam[hLineRam_ra];
 
+    always@(posedge xClk)
+        if(xStreamValid)
+            lineRam[xLineRam_wa] <= xStreamData;
+    
     always@(posedge xClk)
     begin
         if(xStreamValid)
@@ -80,38 +89,22 @@ module mm_burst_read_to_stream #(
         xVsync_sr <= {xVsync_sr[2:0], hVsync};
     wire xStartOfFrame = xVsync_sr[3:2] == 2'b01;
 
-    // Line k+1 is fetched at the end of line k. Line 0 used to be fetched only
-    // at the start of the frame, racing the first pixels (no lead time with the
-    // Game Gear source, and PSRAM is shared with QSPI/framebuffer/ROM traffic),
-    // so the start of row 0 showed stale line-RAM data (a streak at the top
-    // left). Prefetch line 0 at the end of the last line, during vblank.
-    localparam LAST_LINE = 143;
-    reg [7:0] xLineCount = 8'd0;
-    reg xPrefetched = 1'b0;
     always@(posedge xClk)
     begin
         xGbReqRead <= 1'd0;
+        if(xEndOfLine || xStartOfFrame)
+            xGbReqRead <= xRamReady;
+    end
+
+    always@(posedge xClk)
+    begin
         if(xStartOfFrame)
         begin
-            xLineCount <= 8'd0;
-            xPrefetched <= 1'b0;
             xGbAddress <= base_pointer;
-            if(!xPrefetched)
-                xGbReqRead <= xRamReady;
         end
-        else if(xEndOfLine)
-        begin
-            xGbReqRead <= xRamReady;
-            if(xLineCount == LAST_LINE)
-            begin
-                xGbAddress <= base_pointer;
-                xPrefetched <= 1'b1;
-            end
-            else
+        else
+            if(xEndOfLine)
                 xGbAddress <= xGbAddress + 2*LINE_DEPTH;
-            if(xLineCount != 8'hff)
-                xLineCount <= xLineCount + 1'd1;
-        end
     end
 
 endmodule

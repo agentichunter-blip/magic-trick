@@ -15,7 +15,7 @@ A real power-on always boots slot 0. A core switch asks the running image to rec
 Each core directory contains only the files that differ from the shared upstream ChroMagic tree in [`../esp32t/src`](../esp32t/src). Its `sources.tcl` and `build.tcl` reference unchanged files there by relative path (`../../esp32t/src/...`). This keeps the vendor-encrypted Gowin IP files in a single place, as published upstream.
 
 **`gb-gbc/`**
-- `src/`: changed board and emulator files. Highlights: core reload (`core_reload.sv`), USB capture removed (CDC serial kept), save-state plumbing, and an OSD line-0 prefetch fix in `mm_burst_read_to_stream.v`.
+- `src/`: changed board and emulator files. Highlights: core reload (`core_reload.sv`), USB capture removed (CDC serial kept), save-state plumbing. The screen path (`src/rtl/BSP/mm_burst_read_to_stream.v` and `ST7785_panel_master.v`) is ChroMagic 1.0.1's, plus ModRetro's `appear_off` black screen: our earlier versions (a line-0 prefetch and hand-placed line RAMs) split the picture into sideways-shifted bands on at least one Chromatic (issue #23).
 - `savestate/rtl/`: snapshot memory and control used by native save states.
 - `src/rtl/EMU/capture_engine_lowered.v`: a Verilog netlist generated from `src/Gameboy_MiSTer/rtl/gb_savestates.vhd` and `../esp32t/src/rtl/EMU/CORE/bus_savestates.vhd` by `generate/lower_capture.py` (GHDL `--synth`, then Yosys `proc; opt; fsm`). The VHDL is the source of truth.
 

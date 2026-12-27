@@ -1,6 +1,4 @@
 module ST7785_panel_master(
-    // ModRetro 18.10+: with the power switch off on USB power, keep the panel
-    // timing running but write black (the backlight is off too).
     input               appear_off,
     input               gClk,
     input               nRST,
@@ -74,8 +72,8 @@ module ST7785_panel_master(
     wire [17:0] color_pixelp;
     
     localparam DEPTH = 1024;
-
-    wire [35:0] lineBuffer_q;
+    reg [35:0] lineBuffer [DEPTH-1:0];
+    reg [35:0]  lineBuffer_q;
 
     reg [9:0]   lineBuffer_wa;
     reg [7:0]   lineBuffer_wrCount;
@@ -109,9 +107,9 @@ module ST7785_panel_master(
     reg         [15:0]  frameCount;
     wire  LCD_DEI =    ( H_PixelCount > H_BackPorch + H_Lw ) && ( H_PixelCount <= H_Pixel_Valid + H_BackPorch + H_Lw ) && (V_PixelCount < V_Pixel_Valid + V_Lw + V_FrontPorch) && (V_PixelCount >= V_Lw + V_FrontPorch);      
 
-    snapshot_display_ram line_buffer_ram(.wclk(hClk),.rclk(gClk),
-        .we(hValid && lineBuffer_wrCount <= 8'd159),.wa(lineBuffer_wa),.ra(lineBuffer_ra),
-        .data({hColorPixelUVC,hColorPixel}),.q(lineBuffer_q));
+    always@(posedge hClk)
+        if(hValid&&(lineBuffer_wrCount <= 8'd159))
+            lineBuffer[lineBuffer_wa]  <=  {hColorPixelUVC, hColorPixel};
 
     reg [1:0] phase;
     reg [7:0] hoffset;
@@ -166,7 +164,8 @@ module ST7785_panel_master(
             end
     end
                 
-
+    always@(posedge gClk)
+        lineBuffer_q <= lineBuffer[lineBuffer_ra];
 
     assign color_pixeluvc = lineBuffer_q[35:18];
     assign color_pixelp = lineBuffer_q[17:0];
