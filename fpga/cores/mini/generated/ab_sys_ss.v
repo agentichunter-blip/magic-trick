@@ -801,7 +801,7 @@ module ab_sys_ss (
   LUT4 #(.INIT(16'h8000)) i_cpu_PORTB_pio_b_n131_s2 (.F(n708), .I0(n696), .I1(n700), .I2(n701), .I3(n702));
   LUT3 #(.INIT(8'hCA)) i_g_d_3 (.F(d_3), .I0(n710), .I1(n163), .I2(ss_scan));
   LUT3 #(.INIT(8'hF8)) i_g_ce_4 (.F(ce_4), .I0(n707), .I1(ss_ce), .I2(ss_scan));
-  LUT2 #(.INIT(4'h2)) i_g_ar_5 (.F(ar_5), .I0(n711), .I1(ss_scan));
+  LUT3 #(.INIT(8'h20)) i_g_ar_5 (.F(ar_5), .I0(n711), .I1(ss_scan), .I2(ss_run));
   DFFCE i_cpu_PORTB_pio_b_DDR_6_s0 (.Q(n709), .D(d_3), .CLK(n164), .CE(ce_4), .CLEAR(ar_5));
   LUT3 #(.INIT(8'hCA)) i_g_d_6 (.F(d_6), .I0(n713), .I1(n709), .I2(ss_scan));
   DFFCE i_cpu_PORTB_pio_b_DDR_5_s0 (.Q(n712), .D(d_6), .CLK(n164), .CE(ce_4), .CLEAR(ar_5));

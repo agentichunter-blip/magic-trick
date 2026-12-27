@@ -207,6 +207,7 @@ static void release() {
     d->ss_hold_set = 1; clock1(); d->ss_hold_set = 0;
     d->ss_run = 1;
 }
+static void scan_gap() { if (getenv("SCAN_SOLID")) return; d->ss_scan = 0; for (int k = 0; k < 3; k++) clock1(); }
 static State save() {
     State s;
 #if defined(SYS_C8)
@@ -214,7 +215,9 @@ static State save() {
 #endif
     freeze();
     d->ss_scan = 1;
-    for (int i = 0; i < CHAIN; i++) { settle(); uint8_t b = d->ss_out; s.chain.push_back(b); d->ss_in = b; clock1(); }
+    // like the board (mini_ss_adapter): one scan clock in four, ss_scan low between,
+    // so an async reset left ungated while frozen would show (SCAN_SOLID=1: every clock)
+    for (int i = 0; i < CHAIN; i++) { d->ss_scan = 1; settle(); uint8_t b = d->ss_out; s.chain.push_back(b); d->ss_in = b; clock1(); scan_gap(); }
     d->ss_scan = 0;
     d->ss_ram_own = 1;
     for (int r = 0; r < NRAM; r++) {
@@ -235,7 +238,7 @@ static void load(const State &s) {
 #endif
     freeze();
     d->ss_scan = 1;
-    for (int i = 0; i < CHAIN; i++) { d->ss_in = s.chain[i]; clock1(); }
+    for (int i = 0; i < CHAIN; i++) { d->ss_scan = 1; d->ss_in = s.chain[i]; clock1(); scan_gap(); }
     d->ss_scan = 0;
     d->ss_ram_own = 1;
     for (int r = 0; r < NRAM; r++) {

@@ -392,7 +392,8 @@ def transform(f, ports, not_in_state=None):
     cache = {}
 
     def gate(kind, net):
-        """ce: CE' = scan | (CE & ss_ce);  sr: R' = R & ss_ce & ~scan;  ar: async R' = R & ~scan;
+        """ce: CE' = scan | (CE & ss_ce);  sr: R' = R & ss_ce & ~scan;  ar: async R' = R & ~scan & ss_run
+        (the system's own resets must not fire between the 1-in-4 scan pulses of a save or load);
         pce: RAM/ROM port CE & ss_ce; pcef: the same with ss_cef (falling-edge RAMs)."""
         key = (kind, net)
         if key in cache:
@@ -410,7 +411,7 @@ def transform(f, ports, not_in_state=None):
             elif kind == 'sr':
                 e.lut(out, 0x2, 'ss_ce', 'ss_scan') if net == 'VCC' else e.lut(out, 0x08, net, 'ss_ce', 'ss_scan')
             elif kind == 'ar':
-                e.lut(out, 0x2, net, 'ss_scan')
+                e.lut(out, 0x20, net, 'ss_scan', 'ss_run')
             else:
                 e.lut(out, 0x8, net, 'ss_cef' if kind == 'pcef' else 'ss_ce')
         cache[key] = out
