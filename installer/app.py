@@ -1741,7 +1741,7 @@ class App:
             messagebox.showinfo('Replace ROM', 'Select one game on the cart first.')
             return
         path = ask_open_filename(title='Choose the replacement ROM', filetypes=[
-            ('Games', '*.gb *.gbc *.gg *.lnx *.lyx *.a26 *.hex *.ch8'), ('All files', '*')])
+            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.ch8'), ('All files', '*')])
         if not path:
             return
         path = Path(path)
