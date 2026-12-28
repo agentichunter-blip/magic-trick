@@ -1,14 +1,18 @@
-# Magic Trick FPGA cores (four systems, MB1)
+# Magic Trick FPGA cores (six cores, five slots, MB1)
 
-Magic Trick ships three FPGA images that share the Chromatic's 4 MiB FPGA configuration flash. The MCU switches between them when you open a game for another system.
+Magic Trick has six FPGA images; the Chromatic's 4 MiB FPGA configuration flash holds five. Game Boy / Game Boy Color is always in slot 0, and the installer's core picker puts four of the other five in slots 1-4 (the default pick is shown). The MCU switches between them when you open a game for another system.
 
-| Flash offset | Core | Directory | Boots next |
-|---|---|---|---|
-| `0x000000` | Game Boy / Game Boy Color, with native save states | [`gb-gbc/`](gb-gbc) | `0x100000` |
-| `0x100000` | Game Gear | [`game-gear/`](game-gear) | `0x200000` |
-| `0x200000` | Atari Lynx | [`lynx/`](lynx) | `0x000000` |
+| Flash offset | Size | Default core | Directory | Boots next |
+|---|---|---|---|---|
+| `0x000000` | `0xF0000` (uncompressed) | Game Boy / Game Boy Color, with native save states | [`gb-gbc/`](gb-gbc) | `0x0F0000` |
+| `0x0F0000` | `0xC0000` (compressed) | Game Gear / Master System / SG-1000 | [`game-gear/`](game-gear) | `0x1B0000` |
+| `0x1B0000` | `0xC0000` (compressed) | NES | [`nes/`](nes) | `0x270000` |
+| `0x270000` | `0xC0000` (compressed) | Atari 2600 / Arduboy / CHIP-8 (mini core) | [`mini/`](mini) | `0x330000` |
+| `0x330000` | `0xC0000` (compressed) | Atari Lynx | [`lynx/`](lynx) | `0x000000` |
 
-A real power-on always boots slot 0. A core switch asks the running image to reconfigure the FPGA, and the next image is the one named by the running bitstream's static `-multiboot_spi_flash_address`. On this device the SAMB primitive's dynamic address does **not** steer the reload, so each core must keep its static next-boot address. The cores form a cycle (GB -> GG -> Lynx -> GB): reaching a core can take two reloads, and the MCU reloads again when it lands on the core in between (`mcu/main/core_switch.c`). A blank or invalid target falls back to slot 0.
+The sixth core, Atari 7800 / Atari 5200 ([`atari/`](atari)), takes any of slots 1-4 when picked. The installer patches each image's next-boot word for the slot it goes in (`fpga/tools/set_next_boot.py`), so the five slots always form one ring, and records which core is in each slot; the MCU reads that record, hides systems whose core isn't installed and counts reloads around the ring. Slot 0 must stay uncompressed: a compressed core there breaks JTAG flash writes.
+
+A real power-on always boots slot 0. A core switch asks the running image to reconfigure the FPGA, and the next image is the one named by the running bitstream's static `-multiboot_spi_flash_address`. On this device the SAMB primitive's dynamic address does **not** steer the reload, so each core must keep its static next-boot address. Reaching a core can take up to four reloads (GB to the last slot), and the MCU reloads again when it lands on a core in between (`mcu/main/core_switch.c`). A blank or invalid target falls back to slot 0.
 
 ## Layout of this directory
 
@@ -37,7 +41,7 @@ The released images were built with Gowin EDA **V1.9.12.04**. You need your own 
 gw_sh build.tcl
 ```
 
-The bitstream lands in `impl/pnr/`. Write the GB/GBC image at flash offset `0x000000` and the Game Gear image at `0x100000`. The MCU firmware for these cores is in [`../../mcu`](../../mcu). FPGA and MCU must be installed as a matched pair.
+The bitstream lands in `impl/pnr/`. The installer writes each image at its slot's offset in the table above, with its next-boot word set for that slot. The MCU firmware for these cores is in [`../../mcu`](../../mcu). FPGA and MCU must be installed as a matched pair.
 
 ## Status
 
