@@ -1,5 +1,9 @@
 module ST7785_panel_master(
     input               appear_off,
+    // Issue #23 test build: diagnostic boxes over the top 12 rows.
+    input       [31:0]  diag_level,
+    input               diag_bist_failed,
+    input               diag_bist_finished,
     input               gClk,
     input               nRST,
 
@@ -170,6 +174,61 @@ module ST7785_panel_master(
     assign color_pixeluvc = lineBuffer_q[35:18];
     assign color_pixelp = lineBuffer_q[17:0];
 
+    // ---- Issue #23 diagnostic overlay (test build only) ----
+    // Rows 0-7: 16 boxes, RWDS sample pattern 0 (left) to 15 (right) seen on
+    // PSRAM read words in the last ~1 s: grey never, yellow rarely, white often.
+    // Rows 8-11: left half PSRAM power-on self-test (grey running, green pass,
+    // red fail); right half: green, or red if a picture line arrived short
+    // (not 160 pixels) in the last 64 frames.
+    reg [31:0] dl_s1, dl_s2;
+    reg bf_s1, bf_s2, bd_s1, bd_s2, sl_s1, sl_s2;
+    reg short_seen, short_latched;
+    reg [5:0] short_frames;
+    always@(posedge hClk)
+    begin
+        if(hGbVsync)
+        begin
+            short_frames <= short_frames + 1'd1;
+            if(short_frames == 6'd63)
+            begin
+                short_latched <= short_seen;
+                short_seen    <= 1'b0;
+            end
+        end
+        else if(gbhsync && lineBuffer_wrCount != 8'd0 && lineBuffer_wrCount != 8'd160)
+            short_seen <= 1'b1;
+    end
+    always@(posedge gClk)
+    begin
+        dl_s1 <= diag_level;         dl_s2 <= dl_s1;
+        bf_s1 <= diag_bist_failed;   bf_s2 <= bf_s1;
+        bd_s1 <= diag_bist_finished; bd_s2 <= bd_s1;
+        sl_s1 <= short_latched;      sl_s2 <= sl_s1;
+    end
+    wire [11:0] diag_y = V_PixelCount - (V_Lw + V_FrontPorch);
+    wire [7:0]  diag_x = lineBuffer_rdCount;
+    wire [15:0] diag_mul = diag_x * 8'd205;
+    wire [3:0]  diag_box = diag_mul[14:11];                 // x / 10 for x < 160
+    wire [7:0]  diag_xr  = diag_x - diag_box * 4'd10;
+    wire [1:0]  diag_lvl = dl_s2[{diag_box, 1'b0} +: 2];
+    localparam [17:0] D_BLACK = 18'd0, D_GREY = {6'd12,6'd12,6'd12}, D_WHITE = {6'd63,6'd63,6'd63},
+                      D_YELLOW = {6'd0,6'd63,6'd63}, D_RED = {6'd0,6'd0,6'd63}, D_GREEN = {6'd0,6'd63,6'd0};
+    wire diag_on = diag_y < 12'd12;
+    reg [17:0] diag_pix;
+    always @*
+    begin
+        if(diag_y < 12'd8)
+            diag_pix = (diag_xr == 8'd9) ? D_BLACK :
+                       diag_lvl == 2'b00 ? D_GREY : diag_lvl == 2'b01 ? D_YELLOW : D_WHITE;
+        else if(diag_x == 8'd79 || diag_x == 8'd80)
+            diag_pix = D_BLACK;
+        else if(diag_x < 8'd80)
+            diag_pix = !bd_s2 ? D_GREY : bf_s2 ? D_RED : D_GREEN;
+        else
+            diag_pix = sl_s2 ? D_RED : D_GREEN;
+    end
+    wire [17:0] color_pixel_out = diag_on ? diag_pix : color_pixelp;
+
     localparam FINE_OFFSET = 11'd418;
     reg [10:0] fineDelay;
     // LCD scanout is several rows behind the emulator
@@ -241,11 +300,11 @@ module ST7785_panel_master(
             if(LCD_EN)
             begin
                 if(phase == 2)
-                    LCD_DB <= appear_off ? 6'd0 : color_pixelp[17:12]; // Blue
+                    LCD_DB <= appear_off ? 6'd0 : color_pixel_out[17:12]; // Blue
                 if(phase == 1)
-                    LCD_DB <= appear_off ? 6'd0 : color_pixelp[11:6]; // Green
+                    LCD_DB <= appear_off ? 6'd0 : color_pixel_out[11:6]; // Green
                 if(phase == 0)
-                    LCD_DB <= appear_off ? 6'd0 : color_pixelp[5:0]; // Red
+                    LCD_DB <= appear_off ? 6'd0 : color_pixel_out[5:0]; // Red
 
                 LCD_DB_UVC <= color_pixeluvc;
                 LCD_ENABLE_UVC <= LCD_DEI_r2;

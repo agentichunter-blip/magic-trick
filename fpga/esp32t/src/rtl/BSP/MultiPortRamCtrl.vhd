@@ -56,6 +56,7 @@ entity MultiPortRamCtrl is
       
       ram_ready            : out   std_logic;
       ram_dout             : out   std_logic_vector(15 downto 0); 
+      diag_level           : out   std_logic_vector(31 downto 0); -- issue #23 test build
       
       psram_clk            : out   std_logic;
       psram_cs_n           : out   std_logic;
@@ -213,6 +214,7 @@ begin
       dout          => ram_dout, 
       dout_valid    => dout_valid,
       done          => done,         
+      diag_level    => diag_level,
                     
       psram_clk     => psram_clk,   
       psram_rwds    => psram_rwds,

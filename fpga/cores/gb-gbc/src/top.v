@@ -368,9 +368,13 @@ module top #(parameter ISSIMU=0)
     );
 
     wire gbc_mode;   // GBC game running (color temperature applies)
+    wire [31:0] psram_diag_level;   // issue #23 test build
     vid_system_top #(ISSIMU)
     u_vid_system_top(
         .appear_off(appear_off),
+        .diag_level(psram_diag_level),
+        .diag_bist_failed(BIST_failed),
+        .diag_bist_finished(BIST_finished),
         .gClk(gClk),
         .hClk(hClk),
         .pClk(pClk),
@@ -553,6 +557,7 @@ module top #(parameter ISSIMU=0)
 
         .BIST_failed(BIST_failed),
         .BIST_finished(BIST_finished),
+        .diag_level(psram_diag_level),
         .qMenuInit(qMenuInit),
         .hGBNewLine(hGBNewLine),
         .hGBAddress(hGBAddress),

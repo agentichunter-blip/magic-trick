@@ -46,6 +46,7 @@ module mem_system_top #(parameter ISSIMU=0)
     
     output              BIST_failed,
     output              BIST_finished,
+    output  [31:0]      diag_level,     // issue #23 test build: PSRAM RWDS patterns
 
     input               xVirtualRequest,
     input               xVirtualRead,
@@ -147,6 +148,7 @@ module mem_system_top #(parameter ISSIMU=0)
  
        .ram_ready          (RAM_ready), 
        .ram_dout           (RAM_dout),  
+       .diag_level         (diag_level),
             
        .psram_clk          (PS_CLK), 
        .psram_cs_n         (PS_CE_N),

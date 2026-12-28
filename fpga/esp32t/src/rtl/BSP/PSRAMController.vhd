@@ -67,6 +67,10 @@ entity PSRAMController is
       done                 : out   std_logic := '0'; 
       dout_valid           : out   std_logic := '0';
       dout                 : out   std_logic_vector(15 downto 0) := (others => '0'); 
+      -- DIAGNOSTIC (issue #23 test build): per RWDS sample pattern 0-15, two bits
+      -- each, refreshed every 2^26 clk_sys: 00 not seen, 01 seen < 2047 times,
+      -- 11 seen more often (read words only).
+      diag_level           : out   std_logic_vector(31 downto 0);
                
       psram_clk            : out   std_logic;
       psram_cs_n           : out   std_logic;
@@ -139,6 +143,12 @@ architecture arch of PSRAMController is
    signal psram_rwds_o     : std_logic;
    
    signal receiving_data   : std_logic;
+   signal rwds_pat_d       : std_logic_vector(3 downto 0) := (others => '0');
+   type tPatCnt is array(0 to 15) of unsigned(10 downto 0);
+   signal pat_cnt          : tPatCnt := (others => (others => '0'));
+   signal pat_seen         : std_logic_vector(15 downto 0) := (others => '0');
+   signal diag_win         : unsigned(25 downto 0) := (others => '0');
+   signal diag_level_r     : std_logic_vector(31 downto 0) := (others => '0');
    
    component IDDR is
    PORT (
@@ -370,6 +380,7 @@ begin
                 end if;
             end if;
           
+          rwds_pat_d <= rwds_in_Q;
           case rwds_in_Q is
             when "0011" => 
                if (ISSIMU = true) then
@@ -425,6 +436,34 @@ begin
       end case;
     end process;
 */
+   diag_level <= diag_level_r;
+   process (clk_sys)
+      variable idx : integer range 0 to 15;
+   begin
+      if rising_edge(clk_sys) then
+         diag_win <= diag_win + 1;
+         if (diag_win = (diag_win'range => '1')) then
+            for i in 0 to 15 loop
+               if (pat_seen(i) = '0') then
+                  diag_level_r(2*i+1 downto 2*i) <= "00";
+               elsif (pat_cnt(i) = (pat_cnt(i)'range => '1')) then
+                  diag_level_r(2*i+1 downto 2*i) <= "11";
+               else
+                  diag_level_r(2*i+1 downto 2*i) <= "01";
+               end if;
+               pat_cnt(i) <= (others => '0');
+            end loop;
+            pat_seen <= (others => '0');
+         elsif (state = READVAL and receiving_data = '1') then
+            idx := to_integer(unsigned(rwds_pat_d));
+            pat_seen(idx) <= '1';
+            if (pat_cnt(idx) /= (pat_cnt(idx)'range => '1')) then
+               pat_cnt(idx) <= pat_cnt(idx) + 1;
+            end if;
+         end if;
+      end if;
+   end process;
+
    ides4_psram_rwds : IDES4 port map
    (
       D     => psram_rwds,

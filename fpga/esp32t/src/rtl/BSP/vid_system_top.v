@@ -3,6 +3,9 @@
 module vid_system_top #(parameter ISSIMU=0)
 (
     input               appear_off,   // power switch off on USB power: black, backlight off
+    input       [31:0]  diag_level,   // issue #23 test build (xClk domain, slow)
+    input               diag_bist_failed,
+    input               diag_bist_finished,
     input               gClk,
     input               hClk,
     input               pClk,
@@ -455,6 +458,9 @@ module vid_system_top #(parameter ISSIMU=0)
 
     ST7785_panel_master u_ST7785_panel_master(
         .appear_off(appear_off),
+        .diag_level(diag_level),
+        .diag_bist_failed(diag_bist_failed),
+        .diag_bist_finished(diag_bist_finished),
         .gClk(gClk),
         .nRST(LCD_INIT_DONE),
         .hClk(hClk),
