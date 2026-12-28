@@ -89,22 +89,40 @@ module mm_burst_read_to_stream #(
         xVsync_sr <= {xVsync_sr[2:0], hVsync};
     wire xStartOfFrame = xVsync_sr[3:2] == 2'b01;
 
+    // Line k+1 is fetched at the end of line k. ChroMagic fetches line 0 only at
+    // the start of the frame. That is in time for the running Game Boy (first
+    // pixel 356 hClk later), but with the LCD off or no cartridge the stand-in
+    // picture (videoBypass) starts 12 hClk later, so the start of row 0 showed
+    // whatever was fetched last: memory past the end of the picture (corrupted
+    // pixels at the top left, issue #16). Prefetch line 0 at the end of the last
+    // line instead, and at the start of the frame only if that did not happen.
+    localparam LAST_LINE = 143;
+    reg [7:0] xLineCount = 8'd0;
+    reg xPrefetched = 1'b0;
     always@(posedge xClk)
     begin
         xGbReqRead <= 1'd0;
-        if(xEndOfLine || xStartOfFrame)
-            xGbReqRead <= xRamReady;
-    end
-
-    always@(posedge xClk)
-    begin
         if(xStartOfFrame)
         begin
+            xLineCount <= 8'd0;
+            xPrefetched <= 1'b0;
             xGbAddress <= base_pointer;
+            if(!xPrefetched)
+                xGbReqRead <= xRamReady;
         end
-        else
-            if(xEndOfLine)
+        else if(xEndOfLine)
+        begin
+            xGbReqRead <= xRamReady;
+            if(xLineCount == LAST_LINE)
+            begin
+                xGbAddress <= base_pointer;
+                xPrefetched <= 1'b1;
+            end
+            else
                 xGbAddress <= xGbAddress + 2*LINE_DEPTH;
+            if(xLineCount != 8'hff)
+                xLineCount <= xLineCount + 1'd1;
+        end
     end
 
 endmodule
