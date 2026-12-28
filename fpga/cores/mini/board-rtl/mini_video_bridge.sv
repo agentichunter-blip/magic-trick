@@ -26,6 +26,16 @@
 // board core then redraws the buffer from its copy of the display once the
 // game isn't writing it (within ~2 ms, before the emitter reaches the picture
 // at row 32), so every panel frame shows one whole game frame.
+// Atari 2600: some games draw shorter frames than the usual 262 lines (Hobo's
+// title, 254 lines; James Bond 007, Frogger...), up to ~62 Hz. Panel frames
+// that come faster than 60 Hz show split, sideways-shifted rows on hardware
+// (Hobo, 2026-12-27). So a 2600 panel frame starts no sooner than FRAME_XCLK
+// after the last one; it may wait up to LATE_XCLK past its usual start (the
+// emitter still reads each row before the next game frame rewrites it: that
+// frame's row 143 comes ~28 ms after this one's first pixel, the emitter's by
+// ~22 ms), and a frame that would have to wait longer is
+// skipped: the panel keeps the previous picture, about two frames a second
+// for a 62 Hz game.
 // While the core is paused (menu, save state) or produces no frames, the
 // bridge repeats the previous picture from the PSRAM framebuffer (lcd_repeat)
 // at 60 Hz so the menu overlay keeps drawing (as lynx_video_bridge.sv).
@@ -36,6 +46,7 @@ module mini_video_bridge #(
  parameter integer MARGIN=16384,
  parameter integer REPEAT_XCLK=1118481, // 60 Hz (2^26/60)
  parameter integer FRAME_XCLK=1118481,  // Arduboy panel frames, 60 Hz
+ parameter integer LATE_XCLK=402653,    // 6 ms: longest wait for a 2600 panel frame
  parameter integer TIMEOUT_XCLK=2013265 // 30 ms without a frame
 )(
  input wire xclk,xreset,hclk,hreset,enable,
@@ -63,9 +74,12 @@ module mini_video_bridge #(
  reg [23:0] last_write=0;      // since0 at the frame's last pixel write
  reg [23:0] frame_len=24'd0;   // first to last pixel write, last frame
  reg in_frame=0, triggered=0, start_live=0;
+ reg [23:0] since_start=0;     // xclk since the last panel frame started (emission below)
  wire first_pixel=pix_we && pix_x==0 && pix_y==0;
+ wire slot_free=system!=2'd1 || since_start>=FRAME_XCLK;   // 2600: at most 60 Hz
  wire [24:0] late_raw={1'b0,frame_len}+MARGIN-EMIT_SPAN;
  wire [23:0] start_delay=(late_raw[24] || late_raw[23:0]<MIN_DELAY) ? 24'(MIN_DELAY) : late_raw[23:0];
+ wire [24:0] give_up={1'b0,start_delay}+LATE_XCLK;
  always @(posedge xclk or posedge xreset) begin
   if(xreset) begin since0<=0;last_write<=0;frame_len<=0;in_frame<=0;triggered<=0;start_live<=0;end
   else begin
@@ -79,7 +93,10 @@ module mini_video_bridge #(
      since0<=0;last_write<=0;in_frame<=1;triggered<=0;
     end else begin
      if(pix_we && in_frame) last_write<=since0;
-     if(in_frame && !triggered && since0>=start_delay) begin triggered<=1;start_live<=1;end
+     if(in_frame && !triggered && since0>=start_delay) begin
+      if(slot_free) begin triggered<=1;start_live<=1;end
+      else if({1'b0,since0}>=give_up) triggered<=1;   // too late: skip this frame
+     end
     end
    end
   end
@@ -89,7 +106,6 @@ module mini_video_bridge #(
  reg busy=0, live=0, have_picture=0;
  reg [7:0] row=0; reg [12:0] row_t=0; reg [7:0] col=0; reg [3:0] pix_t=0;
  reg [23:0] idle_t=0;
- reg [23:0] since_start=0;     // xclk since the last panel frame started
  reg event_valid=0; reg [19:0] event_data=0;
  reg [14:0] rd_index=0; reg [7:0] q=0; reg [14:0] a26_q=0;
  always @(posedge xclk) begin
