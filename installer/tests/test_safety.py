@@ -83,9 +83,10 @@ class Layouts(unittest.TestCase):
         # Any of the five cores may be running (an update started from a 2600 game: 50.5).
         for fpga in ('50.2', '50.3', '50.4', '50.5'):
             self.assertTrue(core.known_running(dict(core.TARGET, fpga=fpga)), fpga)
-        # ... or the Atari core (50.6), which the core picker can put in a slot.
-        self.assertTrue(core.known_running(dict(core.TARGET, fpga='50.6')))
-        for v in [{'mcu': 'v9', 'fpga': '18.38'}, {'mcu': 'v0.13.4', 'fpga': '51.1'}, dict(core.TARGET, fpga='50.7')]:
+        # ... or the Atari (50.6) or Neo Geo Pocket core (50.7), which the core picker can put in a slot.
+        for fpga in ('50.6', '50.7'):
+            self.assertTrue(core.known_running(dict(core.TARGET, fpga=fpga)))
+        for v in [{'mcu': 'v9', 'fpga': '18.38'}, {'mcu': 'v0.13.4', 'fpga': '51.1'}, dict(core.TARGET, fpga='50.8')]:
             self.assertFalse(core.known_running(v), v)
 
 
@@ -992,7 +993,7 @@ ATARI = core.IMAGES['fpga_atari'][1]
 
 
 class CorePicker(unittest.TestCase):
-    """Slots 1-4 take any four of the five pickable cores; the ring follows slot order."""
+    """Slots 1-4 take any four of the six pickable cores; the ring follows slot order."""
 
     def test_assign_keeps_cores_in_their_slots(self):
         current = ['gb', 'gg', 'nes', 'mini', 'lynx']
@@ -1012,7 +1013,7 @@ class CorePicker(unittest.TestCase):
                 self.assertEqual((path.name, digest), core.IMAGES[core.CORE_IMAGE[key]])
             # The Lynx core (next boot 0) in slot 1 must boot slot 2; the Atari core in slot 4 boots slot 0.
             for key, slot, target in [('lynx', core.SLOT_GG, core.SLOT_NES), ('atari', core.SLOT_LYNX, core.SLOT_GB),
-                                      ('atari', core.SLOT_MINI, core.SLOT_LYNX)]:
+                                      ('atari', core.SLOT_MINI, core.SLOT_LYNX), ('ngp', core.SLOT_NES, core.SLOT_MINI)]:
                 path, digest = core.slot_image(key, slot, tmp)
                 data = path.read_bytes(); at = core.next_boot_at(data)
                 self.assertEqual(int.from_bytes(data[at:at + 4], 'big'), target)
@@ -1047,6 +1048,14 @@ class PickerFlows(Flows):
         self.assertEqual(self.records[-1], {**BOTH_CORES, core.SLOT_MINI: ATARI})
         self.assertEqual(self.systems[-1], [1, 2, 4, 6, 3])
         self.assertEqual(core.parse_core_systems(self.flashed_record), ['gb', 'gg', 'nes', 'atari', 'lynx'])
+
+    def test_neo_geo_pocket_replaces_one_core(self):
+        _, writes, error, _ = self.perform(**self.UPDATE, record=BOTH_CORES, pick=['gg', 'nes', 'lynx', 'ngp'])
+        self.assertIsNone(error)
+        self.assertEqual([slot for slot, _ in self.fpga_writes(writes)], [core.SLOT_GB, core.SLOT_MINI, core.SLOT_GB])
+        data = self.fpga_images[core.SLOT_MINI]; at = core.next_boot_at(data)
+        self.assertEqual(int.from_bytes(data[at:at + 4], 'big'), core.SLOT_LYNX)
+        self.assertEqual(core.parse_core_systems(self.flashed_record), ['gb', 'gg', 'nes', 'ngp', 'lynx'])
 
     def test_update_keeps_the_picked_cores(self):
         # No pick this time: the Atari core installed earlier stays, nothing is written.

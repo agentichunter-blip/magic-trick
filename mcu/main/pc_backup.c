@@ -808,13 +808,15 @@ static bool NesCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_NES); }
 static bool MiniCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_Mini); }
 /* The Atari core (7800, 5200) neither. */
 static bool AtariCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_Atari); }
-static bool NoUsbCoreLoaded(void) { return LynxCoreLoaded() || NesCoreLoaded() || MiniCoreLoaded() || AtariCoreLoaded(); }
+/* Nor the Neo Geo Pocket core. */
+static bool NgpCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_NGP); }
+static bool NoUsbCoreLoaded(void) { return LynxCoreLoaded() || NesCoreLoaded() || MiniCoreLoaded() || AtariCoreLoaded() || NgpCoreLoaded(); }
 static const char *NoUsbText(void)
 {
     /* Say how to get it: any Game Boy game loads the core with USB. */
     return LynxCoreLoaded() ? "NO USB IN\nLYNX GAMES:\nPLAY A GAME\nBOY GAME,\nTHEN TURN ON"
          : NesCoreLoaded()  ? "NO USB IN\nNES GAMES:\nPLAY A GAME\nBOY GAME,\nTHEN TURN ON"
-         : MiniCoreLoaded() || AtariCoreLoaded() ? "NO USB IN\nTHESE GAMES:\nPLAY A GAME\nBOY GAME,\nTHEN TURN ON" : NULL;
+         : MiniCoreLoaded() || AtariCoreLoaded() || NgpCoreLoaded() ? "NO USB IN\nTHESE GAMES:\nPLAY A GAME\nBOY GAME,\nTHEN TURN ON" : NULL;
 }
 
 esp_err_t PCBackup_Init(void)

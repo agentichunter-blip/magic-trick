@@ -8,6 +8,7 @@
 #include "nes_rom.h"
 #include "mini_rom.h"
 #include "atari_rom.h"
+#include "ngp_rom.h"
 #include "atari5200_bios.h"
 #include "lynx_hle.h"
 #ifdef ESP_PLATFORM
@@ -40,6 +41,7 @@
 #include "mbedtls/base64.h"
 #endif
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -170,26 +172,30 @@ typedef struct {
     MiniRomInfo_t MiniRom;
     bool Atari;     /* Atari core: .a78, .a52 */
     AtariRomInfo_t AtariRom;
+    bool Ngp;       /* Neo Geo Pocket core: .ngp, .ngc */
+    NgpRomInfo_t NgpRom;
     char Title[17];
 } VirtualCartInfo_t;
 
 /* Core identity byte in the status response (byte 3): 0 GB/GBC, 'G' Game
- * Gear, 'L' Atari Lynx, 'N' NES, 'M' mini core, 'A' Atari core. */
+ * Gear, 'L' Atari Lynx, 'N' NES, 'M' mini core, 'A' Atari core, 'P' Neo Geo Pocket. */
 static uint8_t CoreTag(const VirtualCartInfo_t *pInfo)
 {
-    return pInfo->GameGear ? 0x47 : pInfo->Lynx ? 0x4c : pInfo->Nes ? 0x4e : pInfo->Mini ? 0x4d : pInfo->Atari ? 0x41 : 0;
+    return pInfo->GameGear ? 0x47 : pInfo->Lynx ? 0x4c : pInfo->Nes ? 0x4e : pInfo->Mini ? 0x4d : pInfo->Atari ? 0x41 :
+        pInfo->Ngp ? 0x50 : 0;
 }
 /* Cores whose games use the Game Gear / Lynx style engine (start, frame
  * wait, freeze-and-copy save states). */
 static bool EngineCore(const VirtualCartInfo_t *pInfo)
 {
-    return pInfo->GameGear || pInfo->Lynx || pInfo->Nes || pInfo->Mini || pInfo->Atari;
+    return pInfo->GameGear || pInfo->Lynx || pInfo->Nes || pInfo->Mini || pInfo->Atari || pInfo->Ngp;
 }
 
-/* Cores without a USB console (Lynx, mini, Atari): state problems go to the diagnostic log. */
+/* Cores without a USB console (Lynx, mini, Atari, Neo Geo Pocket): state problems go to the diagnostic log. */
 static inline bool NoConsoleCore(void)
 {
-    return CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_Mini) || CoreSwitch_IsCore(kCoreSystem_Atari);
+    return CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_Mini) || CoreSwitch_IsCore(kCoreSystem_Atari) ||
+        CoreSwitch_IsCore(kCoreSystem_NGP);
 }
 
 static const char *TAG = "VirtualCart";
@@ -231,6 +237,11 @@ static char ActiveSavePath[kPathSize];
 static char ActiveRtcPath[kPathSize];
 static char ActiveRomPath[kPathSize];
 static uint32_t GGRomCrc;
+/* Neo Geo Pocket: the cartridge's 64 KiB blocks that hold saved bytes, and those
+ * the game has written since the .SAV was. */
+static uint64_t NgpSavedBlocks, NgpPendingBlocks;
+static TickType_t NgpLastWrite, NgpPendingSince, NgpNextTry;
+enum { kNgpQuiet_ms = 750, kNgpLongest_ms = 10000, kNgpRetry_ms = 5000 };
 /* SD copy of the native state ("<rom>.state"); empty when unavailable. */
 /* Three save-state slots per game: "<rom>.state", ".state2", ".state3". The
  * FPGA has one working slot; FpgaStateOwner names the slot it holds (0: none). */
@@ -421,7 +432,7 @@ static esp_err_t ResolvePath(const char *pInput, char Output[kPathSize])
         (strcasecmp(pDot, ".gb") != 0 && strcasecmp(pDot, ".gbc") != 0 && strcasecmp(pDot, ".gg") != 0 &&
          strcasecmp(pDot, ".sms") != 0 && strcasecmp(pDot, ".sg") != 0 && strcasecmp(pDot, ".nes") != 0 &&
          strcasecmp(pDot, ".lnx") != 0 && strcasecmp(pDot, ".lyx") != 0 && strcasecmp(pDot, ".o") != 0 &&
-         !MiniRom_SystemForPath(Output) && !AtariRom_SystemForPath(Output)))
+         !MiniRom_SystemForPath(Output) && !AtariRom_SystemForPath(Output) && !NgpRom_IsPath(Output)))
     {
         return ESP_ERR_NOT_SUPPORTED;
     }
@@ -716,6 +727,9 @@ static uint8_t LynxRotation(FILE *pRom, const VirtualCartInfo_t *pInfo)
     return LynxRom_KnownRotation(Crc);
 }
 
+static esp_err_t MakeSavePath(const char *pRomPath, bool Lowercase, char SavePath[kPathSize]);
+static esp_err_t RecoverSavePublish(const char *pFinal);
+
 static esp_err_t UploadLynx(FILE *pRom, const VirtualCartInfo_t *pInfo, const char *pPath, UploadMode_t Mode, uint32_t ReplayCrc)
 {
     /* Block 0: info block, then the boot ROM at 0x200. */
@@ -934,6 +948,126 @@ static esp_err_t UploadAtari(FILE *pRom, const VirtualCartInfo_t *pInfo, UploadM
         RomBrowserUI_SetProgress(Offset + Count, Size);
     }
     return ESP_OK;
+}
+
+/* Opens the user's Neo Geo Pocket Color BIOS (64 KiB, not included): the usual
+ * file names in the CHROMAGIC/BIOS folder or the NGP games folder, else any file
+ * in CHROMAGIC/BIOS that is one. ESP_ERR_NOT_SUPPORTED: only the black-and-white
+ * console's was found. */
+static esp_err_t CheckNgpBios(const char *pPath, FILE **ppBios, uint32_t *pCrc)
+{
+    FILE *f = fopen(pPath, "rb");
+    if (!f) return ESP_ERR_NOT_FOUND;
+    uint8_t Bytes[256];
+    esp_err_t Result = fseek(f, 0, SEEK_END) == 0 && ftell(f) == kNgpBiosBytes && fseek(f, 0xff00, SEEK_SET) == 0 &&
+        fread(Bytes, 1, 32, f) == 32 && NgpRom_BiosVectorsOk(Bytes) && fseek(f, 0, SEEK_SET) == 0
+        ? ESP_OK : ESP_ERR_NOT_FOUND;
+    uint32_t Crc = 0;
+    for (unsigned Done = 0; Result == ESP_OK && Done < kNgpBiosBytes; Done += sizeof(Bytes))
+    {
+        if (fread(Bytes, 1, sizeof(Bytes), f) != sizeof(Bytes)) Result = ESP_FAIL;
+        else Crc = StateFile_Crc32(Crc, Bytes, sizeof(Bytes));
+    }
+    if (Result == ESP_OK && Crc == NGP_MONO_BIOS_CRC) Result = ESP_ERR_NOT_SUPPORTED;
+    if (Result == ESP_OK && fseek(f, 0, SEEK_SET)) Result = ESP_FAIL;
+    if (Result != ESP_OK) { (void)fclose(f); return Result; }
+    printf("NGP_BIOS=%s crc=%08lx\n", pPath, (unsigned long)Crc);
+    *ppBios = f;
+    *pCrc = Crc;
+    return ESP_OK;
+}
+
+static esp_err_t OpenNgpBios(FILE **ppBios, uint32_t *pCrc)
+{
+    static const char *const Folders[] = {"/sdcard/CHROMAGIC/BIOS", "/sdcard/CHROMAGIC/BACKUPS/NGP"};
+    static const char *const Names[] = {"ngpcbios.rom", "ngpc.bin", "[BIOS] SNK Neo Geo Pocket Color (World) (En,Ja).ngc",
+                                        "[BIOS] SNK Neo Geo Pocket Color (World) (En,Ja).bin"};
+    char Path[kPathSize];
+    bool Mono = false;
+    for (unsigned f = 0; f < sizeof(Folders) / sizeof(Folders[0]); ++f)
+        for (unsigned n = 0; n < sizeof(Names) / sizeof(Names[0]); ++n)
+        {
+            snprintf(Path, sizeof(Path), "%s/%s", Folders[f], Names[n]);
+            const esp_err_t Result = CheckNgpBios(Path, ppBios, pCrc);
+            if (Result == ESP_OK) return ESP_OK;
+            Mono |= Result == ESP_ERR_NOT_SUPPORTED;
+        }
+    DIR *pFolder = opendir(Folders[0]);
+    esp_err_t Result = ESP_ERR_NOT_FOUND;
+    for (struct dirent *pEntry; pFolder && Result != ESP_OK && (pEntry = readdir(pFolder)) != NULL;)
+    {
+        if (pEntry->d_name[0] == '.' || snprintf(Path, sizeof(Path), "%s/%s", Folders[0], pEntry->d_name) >= (int)sizeof(Path))
+            continue;
+        Result = CheckNgpBios(Path, ppBios, pCrc);
+        Mono |= Result == ESP_ERR_NOT_SUPPORTED;
+    }
+    if (pFolder) (void)closedir(pFolder);
+    return Result == ESP_OK ? ESP_OK : Mono ? ESP_ERR_NOT_SUPPORTED : ESP_ERR_NOT_FOUND;
+}
+
+/* Neo Geo Pocket: the cartridge with the game's saved bytes laid over it, erased
+ * flash to the end of its chips, the BIOS and the launch block (ngp_rom.h).
+ * SavePath gets the .SAV's path. A .SAV that can't be read stops the launch, so
+ * the game never saves over it. */
+static esp_err_t UploadNgp(FILE *pRom, const VirtualCartInfo_t *pInfo, const char *pPath, char SavePath[kPathSize])
+{
+    const uint32_t Size = pInfo->NgpRom.Size, Flash = pInfo->NgpRom.FlashBytes;
+    ESP_RETURN_ON_ERROR(MakeSavePath(pPath, false, SavePath), TAG, "NGP save path");
+    ESP_RETURN_ON_ERROR(RecoverSavePublish(SavePath), TAG, "recover NGP save");
+    FILE *pSave = fopen(SavePath, "rb");
+    if (pSave == NULL && errno == ENOENT)
+    {
+        char Lower[kPathSize];
+        ESP_RETURN_ON_ERROR(MakeSavePath(pPath, true, Lower), TAG, "NGP save path");
+        ESP_RETURN_ON_ERROR(RecoverSavePublish(Lower), TAG, "recover NGP save");
+        pSave = fopen(Lower, "rb");
+        if (pSave != NULL) memcpy(SavePath, Lower, kPathSize);
+    }
+    if (pSave == NULL && errno != ENOENT) return ESP_FAIL;
+    NgpSave_t Save = {0};
+    FILE *pBios = NULL;
+    uint32_t BiosCrc = 0;
+    esp_err_t Result = pSave != NULL ? NgpSave_Open(pSave, Flash, &Save) : ESP_OK;
+    if (Result == ESP_ERR_INVALID_RESPONSE)
+        (void)snprintf(LoadFailDetail, sizeof(LoadFailDetail), "SAVE FILE (.SAV)\nCAN'T BE READ");
+    GGRomCrc = 0;
+    if (Result == ESP_OK && fseek(pRom, 0, SEEK_SET)) Result = ESP_FAIL;
+    for (uint32_t Offset = 0; Result == ESP_OK && Offset < Flash; Offset += sizeof(TransferBuffer))
+    {
+        memset(TransferBuffer, 0xff, sizeof(TransferBuffer));
+        if (Offset < Size)
+        {
+            const size_t Count = Size - Offset < sizeof(TransferBuffer) ? Size - Offset : sizeof(TransferBuffer);
+            if (fread(TransferBuffer, 1, Count, pRom) != Count) { Result = ESP_FAIL; break; }
+            GGRomCrc = StateFile_Crc32(GGRomCrc, TransferBuffer, Count);
+        }
+        if (pSave != NULL) Result = NgpSave_Overlay(pSave, &Save, Offset, TransferBuffer);
+        if (Result == ESP_OK) Result = CartBulk_WritePSRAMBlock(kRomBase + Offset, TransferBuffer);
+        RomBrowserUI_SetProgress(Offset + sizeof(TransferBuffer), Flash + kNgpBiosBytes);
+    }
+    /* The SD card allows two open files (sd_card.c): the save makes room for the BIOS. */
+    if (pSave != NULL) (void)fclose(pSave);
+    if (Result == ESP_OK) Result = OpenNgpBios(&pBios, &BiosCrc);
+    for (uint32_t Offset = 0; Result == ESP_OK && Offset < kNgpBiosBytes; Offset += sizeof(TransferBuffer))
+    {
+        if (fread(TransferBuffer, 1, sizeof(TransferBuffer), pBios) != sizeof(TransferBuffer)) { Result = ESP_FAIL; break; }
+        Result = CartBulk_WritePSRAMBlock(kNgpBiosAddress + Offset, TransferBuffer);
+        RomBrowserUI_SetProgress(Flash + Offset + sizeof(TransferBuffer), Flash + kNgpBiosBytes);
+    }
+    if (Result == ESP_OK)
+    {
+        (void)NgpRom_LaunchBlock(&pInfo->NgpRom, TransferBuffer);
+        Result = CartBulk_WritePSRAMBlock(kNgpLaunchAddress, TransferBuffer);
+    }
+    NgpSavedBlocks = Result == ESP_OK ? Save.Blocks : 0;
+    printf("NGP_ROM title=\"%s\" size=%lu flash=%lu flags=0x%02x saved_records=%u result=%s\n", pInfo->NgpRom.Title,
+           (unsigned long)Size, (unsigned long)Flash, (unsigned)pInfo->NgpRom.Flags, Save.Count, esp_err_to_name(Result));
+#ifdef ESP_PLATFORM
+    DiagLog_Append("ngp upload %s bios=%08lx save_records=%u", esp_err_to_name(Result), (unsigned long)BiosCrc, Save.Count);
+#endif
+    NgpSave_Free(&Save);
+    if (pBios != NULL) (void)fclose(pBios);
+    return Result;
 }
 
 /* Game Gear from a cartridge: read each ROM block once and write it to
@@ -1795,8 +1929,162 @@ static esp_err_t PrepareGGCartSave(const char *pRomPath, char SelectedPath[kPath
     return ESP_OK;
 }
 
+/* ------------------------------------------------- Neo Geo Pocket saves
+ * The game erases and programs its cartridge flash, which is in PSRAM. The core
+ * keeps a flag per 64 KiB block written (commands 18 and 19); reading a block's
+ * first 1 KiB clears its flag. Once the writing has stopped for a moment, every
+ * piece that differs from the ROM file goes to the .SAV. */
+static bool NgpActive(void) { return Active && ActiveInfo.Ngp && ActiveSavePath[0]; }
+
+/* Ask for one 1 KiB piece of the cartridge: its number is 12 bits, the top 5 in the sequence. */
+static esp_err_t NgpRequestPiece(uint32_t Piece, uint16_t *pSequence)
+{
+    if ((++SaveSequence & 0x7ff) == 0) ++SaveSequence;
+    *pSequence = (uint16_t)((Piece >> 7) << 11 | (SaveSequence & 0x7ff));
+    CartLinkResponse_t Response = {0};
+    return VirtualCommandRaw(kVirtualCommandStateBlock, *pSequence, (uint8_t)(Piece & 0x7f), &Response);
+}
+
+static esp_err_t NgpWrittenBlocks(uint64_t *pBlocks)
+{
+    uint32_t Status = 0, Low = 0, High = 0;
+    *pBlocks = 0;
+    ESP_RETURN_ON_ERROR(ReadNativeStatus(&Status), TAG, "NGP save status");
+    if (!(Status & kGGStatusCartDirty)) return ESP_OK;
+    ESP_RETURN_ON_ERROR(ReadGGCartBlocks(kVirtualCommandGGCartWritten, &Low), TAG, "NGP written blocks");
+    ESP_RETURN_ON_ERROR(ReadGGCartBlocks(kVirtualCommandGGCartSnapshot, &High), TAG, "NGP written blocks");
+    *pBlocks = (uint64_t)High << 32 | Low;
+    return ESP_OK;
+}
+
+/* Take over the core's flags (no SD card needed). */
+static esp_err_t NgpCollect(void)
+{
+    uint64_t Written = 0;
+    ESP_RETURN_ON_ERROR(NgpWrittenBlocks(&Written), TAG, "NGP save check");
+    if (!Written) return ESP_OK;
+    NgpLastWrite = xTaskGetTickCount();
+    if (!NgpPendingBlocks) NgpPendingSince = NgpLastWrite;
+    NgpPendingBlocks |= Written;
+    for (uint32_t Block = 0; Block < 64; ++Block)
+    {
+        uint16_t Sequence;
+        if (Written >> Block & 1)
+            ESP_RETURN_ON_ERROR(NgpRequestPiece(Block * (kNgpBlockBytes / kNgpPieceBytes), &Sequence), TAG, "NGP save flag");
+    }
+    return ESP_OK;
+}
+
+/* SD mounted, bulk session open: write the .SAV. ESP_ERR_NOT_FINISHED when the
+ * game wrote to the copied blocks meanwhile (they stay flagged; try again). */
+static esp_err_t NgpSaveCopy(void)
+{
+    const uint64_t Blocks = NgpSavedBlocks | NgpPendingBlocks;
+    char Temp[kPathSize];
+    ESP_RETURN_ON_ERROR(MakeSidecarPath(ActiveSavePath, ".tmp", Temp), TAG, "NGP save temporary path");
+    ESP_RETURN_ON_ERROR(RecoverSavePublish(ActiveSavePath), TAG, "recover NGP save");
+    if (unlink(Temp) != 0 && errno != ENOENT) return ESP_FAIL;
+    uint8_t *const pOriginal = malloc(kNgpPieceBytes);
+    if (!pOriginal) return ESP_ERR_NO_MEM;
+    FILE *pRom = fopen(ActiveRomPath, "rb");
+    FILE *pSave = pRom ? fopen(Temp, "wb") : NULL;
+    esp_err_t Result = pSave ? ESP_OK : ESP_FAIL;
+    if (pSave) SDCard_TuneWrite(pSave);
+    NgpSaveWriter_t Writer = {0};
+    if (Result == ESP_OK) Result = NgpSave_Begin(&Writer, pSave);
+    const uint32_t Size = ActiveInfo.NgpRom.Size, Flash = ActiveInfo.NgpRom.FlashBytes;
+    for (uint32_t Offset = 0; Result == ESP_OK && Offset < Flash; Offset += kNgpPieceBytes)
+    {
+        if (!(Blocks >> (Offset / kNgpBlockBytes) & 1))
+        {
+            Offset += kNgpBlockBytes - kNgpPieceBytes;   /* the whole block */
+            continue;
+        }
+        uint16_t Sequence;
+        Result = NgpRequestPiece(Offset / kNgpPieceBytes, &Sequence);
+        if (Result == ESP_OK) Result = CartBulk_ReadVirtualBlock(Sequence, TransferBuffer);
+        if (Result != ESP_OK) break;
+        memset(pOriginal, 0xff, kNgpPieceBytes);
+        if (Offset < Size)
+        {
+            const size_t Count = Size - Offset < kNgpPieceBytes ? Size - Offset : kNgpPieceBytes;
+            if (fseek(pRom, (long)Offset, SEEK_SET) || fread(pOriginal, 1, Count, pRom) != Count) { Result = ESP_FAIL; break; }
+        }
+        if (memcmp(pOriginal, TransferBuffer, kNgpPieceBytes)) Result = NgpSave_Add(&Writer, Offset, TransferBuffer);
+    }
+    if (Result == ESP_OK)
+    {
+        uint64_t During = 0;
+        Result = NgpWrittenBlocks(&During);
+        if (Result == ESP_OK && (During & Blocks)) Result = ESP_ERR_NOT_FINISHED;
+    }
+    if (Result == ESP_OK) Result = NgpSave_End(&Writer);
+    if (Result == ESP_OK) Result = FinishSaveFile(&pSave);
+    if (pSave) (void)fclose(pSave);
+    if (pRom) (void)fclose(pRom);
+    free(pOriginal);
+    if (Result == ESP_OK) Result = PublishSaveTemp(ActiveSavePath, Temp, Writer.Bytes);
+    if (Result != ESP_OK)
+    {
+        (void)unlink(Temp);
+        return Result;
+    }
+    NgpSavedBlocks = Blocks;
+    NgpPendingBlocks = 0;
+    printf("NGP_SAVE=PASS path=%s records=%u bytes=%lu\n", ActiveSavePath, Writer.Count, (unsigned long)Writer.Bytes);
+    return ESP_OK;
+}
+
+/* Leaving the game: the caller holds the SD card and the bulk session, and the game is paused. */
+static esp_err_t NgpPersistHeld(void)
+{
+    if (!NgpActive()) return ESP_OK;
+    ESP_RETURN_ON_ERROR(NgpCollect(), TAG, "NGP save check");
+    return NgpPendingBlocks ? NgpSaveCopy() : ESP_OK;
+}
+
+/* Autosave: takes the SD card only when there is something to write. */
+static esp_err_t NgpSaveCheck(void)
+{
+    ESP_RETURN_ON_ERROR(NgpCollect(), TAG, "NGP save check");
+    const TickType_t Now = xTaskGetTickCount();
+    if (!NgpPendingBlocks || (int32_t)(Now - NgpNextTry) < 0 ||
+        ((TickType_t)(Now - NgpLastWrite) < pdMS_TO_TICKS(kNgpQuiet_ms) &&
+         (TickType_t)(Now - NgpPendingSince) < pdMS_TO_TICKS(kNgpLongest_ms))) return ESP_OK;
+    sdmmc_card_t *pCard = NULL;
+    esp_err_t Result = SDCard_Mount(&pCard);
+    if (Result == ESP_OK)
+    {
+        Result = CartBulk_Begin();
+        if (Result == ESP_OK)
+        {
+            Result = NgpSaveCopy();
+            CartBulk_End();
+        }
+        const esp_err_t Unmount = SDCard_Unmount(pCard);
+        if (Result == ESP_OK) Result = Unmount;
+    }
+    if (Result != ESP_OK) NgpNextTry = xTaskGetTickCount() + pdMS_TO_TICKS(Result == ESP_ERR_NOT_FINISHED ? kNgpQuiet_ms : kNgpRetry_ms);
+    return Result;
+}
+
+static void NgpSaveReport(esp_err_t Result, const char *pWhen)
+{
+    if (Result == ESP_OK || Result == ESP_ERR_NOT_FINISHED) return;
+    printf("NGP_SAVE=FAIL when=%s error=%s\n", pWhen, esp_err_to_name(Result));
+#ifdef ESP_PLATFORM
+    DiagLog_Append("ngp save %s %s", pWhen, esp_err_to_name(Result));
+#endif
+}
+
 static esp_err_t PersistActiveSave(void)
 {
+    if (NgpActive())
+    {
+        const esp_err_t Result = NgpPersistHeld();
+        NgpSaveReport(Result, "leave");
+        return Result;
+    }
     /* Callers hold the SD card: a game switch or a state load, so anything
      * pending is written. */
     if (Active && ENGINE_SAVE(ActiveInfo)) return PersistGGCartSave(true);
@@ -2252,6 +2540,8 @@ static void ClearActiveSave(void)
     GGCartSave = false;
     GGCartFileSize = 0;
     ArduboyEepKnown = false;
+    NgpSavedBlocks = NgpPendingBlocks = 0;
+    NgpNextTry = xTaskGetTickCount();
     GGPendingBlocks = 0;
     memset(GGHistory, 0, sizeof(GGHistory));
     GGHistoryNext = 0;
@@ -2471,6 +2761,7 @@ static esp_err_t RunLoad(const char *pPath)
     Info.Nes=CoreSwitch_SystemForPath(pPath)==kCoreSystem_NES;
     Info.Mini=CoreSwitch_SystemForPath(pPath)==kCoreSystem_Mini;
     Info.Atari=CoreSwitch_SystemForPath(pPath)==kCoreSystem_Atari;
+    Info.Ngp=CoreSwitch_SystemForPath(pPath)==kCoreSystem_NGP;
 
     if (!ViaGB) pRom = fopen(pPath, "rb");
     if (!ViaGB && pRom == NULL)
@@ -2531,6 +2822,28 @@ static esp_err_t RunLoad(const char *pPath)
         Info.MappedRomSize=Info.RomSize;
         /* The state file identifies the game by title (system), size and CRC. */
         snprintf(Info.Title,sizeof(Info.Title),"%s",AtariRom_SystemName(Info.AtariRom.System));
+    } else if (Info.Ngp) {
+        FILE *pBios=NULL;
+        uint32_t BiosCrc=0;
+        /* The game and the BIOS are both checked before anything running is disturbed. */
+        Result=FromCart ? ESP_ERR_NOT_SUPPORTED : NgpRom_Inspect(pRom,&Info.NgpRom);
+        if (Result==ESP_ERR_INVALID_SIZE)
+            (void)snprintf(LoadFailDetail,sizeof(LoadFailDetail),"FILE IS EMPTY\nOR OVER 4 MB");
+        else if (Result==ESP_ERR_INVALID_RESPONSE)
+            (void)snprintf(LoadFailDetail,sizeof(LoadFailDetail),"NOT A NEO GEO\nPOCKET GAME");
+        else if (Result==ESP_ERR_NOT_SUPPORTED)
+            (void)snprintf(LoadFailDetail,sizeof(LoadFailDetail),"PLAY THIS GAME\nFROM THE SD CARD");
+        if (Result==ESP_OK) {
+            Result=OpenNgpBios(&pBios,&BiosCrc);
+            if (pBios) (void)fclose(pBios);
+            if (Result==ESP_ERR_NOT_FOUND)
+                (void)snprintf(LoadFailDetail,sizeof(LoadFailDetail),"PUT COLOR BIOS IN\nCHROMAGIC/BIOS");
+            else if (Result==ESP_ERR_NOT_SUPPORTED)
+                (void)snprintf(LoadFailDetail,sizeof(LoadFailDetail),"NEEDS THE COLOR\nBIOS, NOT THE B/W");
+        }
+        Info.RomSize=Info.NgpRom.Size;
+        Info.MappedRomSize=Info.NgpRom.FlashBytes;
+        snprintf(Info.Title,sizeof(Info.Title),"%s",Info.NgpRom.Title);
     } else if (Info.GameGear) {
         if (Replay) { Info.RomSize=ReplaySize; Result=ESP_OK; }
         else Result=GGRom_InspectSystem(pRom,&Info.RomSize,Info.Sms);
@@ -2569,6 +2882,9 @@ static esp_err_t RunLoad(const char *pPath)
             goto Cleanup;
         }
         if (Active) {
+            /* A Neo Geo Pocket save needs both files the SD card allows (sd_card.c);
+             * nothing below reads the new game before the core switch. */
+            if (ActiveInfo.Ngp && pRom) { (void)fclose(pRom); pRom = NULL; }
             Result = PersistActiveDataForTransition();
             if (Result != ESP_OK) goto Cleanup;
         }
@@ -2602,8 +2918,10 @@ static esp_err_t RunLoad(const char *pPath)
 
     if (Active)
     {
+        if (ActiveInfo.Ngp) { (void)fclose(pRom); pRom = NULL; }   /* as above; opened again below */
         Result = PersistActiveDataForTransition();
         if (Result != ESP_OK) goto Cleanup;
+        if (!pRom && (pRom = fopen(pPath, "rb")) == NULL) { ResumeActiveGame(); Result = ESP_FAIL; goto Cleanup; }
     }
 
     VirtualDisturbed = true;
@@ -2622,6 +2940,8 @@ static esp_err_t RunLoad(const char *pPath)
         Result = UploadMini(pRom, &Info, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
     else if (Info.Atari)
         Result = UploadAtari(pRom, &Info, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
+    else if (Info.Ngp)
+        Result = UploadNgp(pRom, &Info, pPath, SelectedSavePath);
     else if (Info.GameGear && FromCart)
         Result = UploadGGOnce(pRom, &Info, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
     else
@@ -2642,7 +2962,7 @@ static esp_err_t RunLoad(const char *pPath)
         if (CoreSwitch_IsCore(Info.Nes ? kCoreSystem_NES : kCoreSystem_GG)) Result=GGCheats_Install(&Cheats);
         else if(Cheats.Count) Result=ESP_ERR_NOT_SUPPORTED;
         if(Result!=ESP_OK) goto Cleanup;
-    } else if (!Info.Lynx && !Info.Mini && !Info.Atari) {
+    } else if (!Info.Lynx && !Info.Mini && !Info.Atari && !Info.Ngp) {
         /* GameShark / Action Replay codes go to the Game Boy core's engine, replaced on every launch.
          * A Game Boy core without the engine (an older install) still runs games that use none. */
         const esp_err_t Codes = CoreSwitch_IsCore(kCoreSystem_GB) ? GBCheats_Install(&Cheats) : ESP_ERR_NOT_SUPPORTED;
@@ -2652,7 +2972,7 @@ static esp_err_t RunLoad(const char *pPath)
         }
     }
     LoadStep = "save";
-    Result = UploadSave(pPath, &Info, SelectedSavePath);
+    if (!Info.Ngp) Result = UploadSave(pPath, &Info, SelectedSavePath);   /* its .SAV went up with the game */
     if (Result != ESP_OK) goto Cleanup;
     bool GGArmed = false, GGEnabled = false;
     uint32_t GGFileSize = 0;
@@ -2759,6 +3079,7 @@ Cleanup:
         /* No USB console in the mini core either. */
         if (Info.Mini) DiagLog_Append("mini load PASS %s %s", Info.Title, pPath);
         if (Info.Atari) DiagLog_Append("atari load PASS %s %s", Info.Title, pPath);
+        if (Info.Ngp) DiagLog_Append("ngp load PASS %s %s", Info.Title, pPath);
         /* Cartridge games often land on a core whose console can't be watched (a
          * core switch, or no USB on Lynx): note the outcome for diaglog. */
         if (CartStore_IsCartPath(pPath)) DiagLog_Append("cart load PASS %s %s", Info.Title, Replay ? "replay" : "direct");
@@ -2795,6 +3116,7 @@ Cleanup:
         if (Info.Lynx || CoreSwitch_IsCore(kCoreSystem_Lynx)) DiagLog_Append("lynx load FAIL %s %s", esp_err_to_name(Result), pPath);
         else if (Info.Mini || CoreSwitch_IsCore(kCoreSystem_Mini)) DiagLog_Append("mini load FAIL %s %s", esp_err_to_name(Result), pPath);
         else if (Info.Atari || CoreSwitch_IsCore(kCoreSystem_Atari)) DiagLog_Append("atari load FAIL %s step=%s bulk=%s %s", esp_err_to_name(Result), LoadStep, CartBulk_LastFail(), pPath);
+        else if (Info.Ngp || CoreSwitch_IsCore(kCoreSystem_NGP)) DiagLog_Append("ngp load FAIL %s step=%s bulk=%s %s", esp_err_to_name(Result), LoadStep, CartBulk_LastFail(), pPath);
         else if (CartStore_IsCartPath(pPath)) DiagLog_Append("cart load FAIL %s %s", esp_err_to_name(Result), pPath);
 #endif
         if (LoadFailDetail[0] != '\0') RomBrowserUI_SetErrorText(LoadFailDetail);
@@ -2853,7 +3175,7 @@ esp_err_t VirtualCart_Stop(void)
     bool Quiesced = false;
     CartLinkResponse_t Response = {0};
     const bool HasBatteryRam = (Active && ActiveInfo.RamSize != 0 &&
-        ActiveInfo.Mapper.HasBattery && ActiveSavePath[0] != '\0') || ArduboyActive();
+        ActiveInfo.Mapper.HasBattery && ActiveSavePath[0] != '\0') || ArduboyActive() || NgpActive();
     const bool HasRtc = Active && ActiveInfo.Mapper.HasRtc &&
         ActiveRtcSupported &&
         ActiveRtcPath[0] != '\0';
@@ -2907,6 +3229,7 @@ static void SaveTask(void *pArg)
         {
             continue;
         }
+        if (NgpActive()) NgpSaveReport(NgpSaveCheck(), "autosave");
         if (ArduboyActive() &&
             xTaskGetTickCount() - ArduboyLastCheck >= pdMS_TO_TICKS(kArduboyCheckPeriod_ms))
         {

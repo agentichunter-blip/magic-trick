@@ -23,9 +23,11 @@ import chip8_classics
 
 GAMES, ART, VIDEO, CHEATS = 'CHROMAGIC/BACKUPS', 'CHROMAGIC/ART', 'CHROMAGIC/VIDEO', 'CHROMAGIC/CHEATS'
 EXTENSIONS = {'.gb': 'GB', '.gbc': 'GBC', '.gg': 'GG', '.sms': 'SMS', '.sg': 'SG', '.nes': 'NES', '.lnx': 'LYNX', '.lyx': 'LYNX',
-              '.a26': 'A26', '.hex': 'ARDUBOY', '.ch8': 'CH8', '.a78': 'A78', '.a52': 'A52'}
+              '.a26': 'A26', '.hex': 'ARDUBOY', '.ch8': 'CH8', '.a78': 'A78', '.a52': 'A52',
+              '.ngp': 'NGP', '.ngc': 'NGP'}
 SYSTEM_NAMES = {'GB': 'Game Boy', 'GBC': 'Game Boy Color', 'GG': 'Game Gear', 'SMS': 'Master System', 'SG': 'SG-1000', 'NES': 'NES', 'LYNX': 'Lynx',
-                'A26': 'Atari 2600', 'ARDUBOY': 'Arduboy', 'CH8': 'CHIP-8', 'A78': 'Atari 7800', 'A52': 'Atari 5200'}
+                'A26': 'Atari 2600', 'ARDUBOY': 'Arduboy', 'CH8': 'CHIP-8', 'A78': 'Atari 7800', 'A52': 'Atari 5200',
+                'NGP': 'Neo Geo Pocket'}
 VIDEO_EXTENSIONS = {'.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v'}
 
 # Which pack catalogues to try for each system folder, in order (PACK_FORMAT.md "Shared catalogues").
@@ -46,6 +48,8 @@ PACKS = {
     'CH8': [],
     'A78': [('atari', 'ATARI7800')],
     'A52': [('atari', 'ATARI5200')],
+    # .ngp games are mostly black-and-white, .ngc color; one folder holds both.
+    'NGP': [('snk', 'NeoGeoPocket-Color'), ('snk', 'NeoGeoPocket')],
 }
 ART_CREDIT = ('Box art: ScreenScraper, via the MiSTer Artwork Pack by chipster6502. ' + arduboy_art.CREDIT)
 
@@ -714,7 +718,7 @@ def add_games(target, sources, log=print, cheats=True):
     emit('step', key='lib_scan')
     games = collect_games(sources)
     if not games:
-        raise ValueError('No games found there. Pick .gb, .gbc, .gg, .sms, .sg, .nes, .lnx, .lyx, .a26, .hex, .arduboy, .ch8, .a78 or .a52 files, '
+        raise ValueError('No games found there. Pick .gb, .gbc, .gg, .sms, .sg, .nes, .lnx, .lyx, .a26, .hex, .arduboy, .ch8, .a78, .a52, .ngp or .ngc files, '
                          'or zip files with them inside.')
     on_card = {}
     for path, size, system in card_games(target):

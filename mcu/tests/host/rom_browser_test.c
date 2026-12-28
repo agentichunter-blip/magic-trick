@@ -14,8 +14,8 @@ static RecentGames_t History[3];
 static char CheatPath[320];
 /* The installer's core record: the Atari core in a slot or not. */
 static bool AtariInstalled;
-bool CoreSwitch_Installed(CoreSystem_t System) { return System != kCoreSystem_Atari || AtariInstalled; }
-esp_err_t RecentGames_Read(RecentSystem_t System,RecentGames_t *Games) { assert(System==kRecentGB || System==kRecentGBC || System==kRecentGG); *Games=History[System-1]; return ESP_OK; }
+bool CoreSwitch_Installed(CoreSystem_t System) { return (System != kCoreSystem_Atari && System != kCoreSystem_NGP) || AtariInstalled; }
+esp_err_t RecentGames_Read(RecentSystem_t System,RecentGames_t *Games) { assert(System==kRecentGB || System==kRecentGBC || System==kRecentGG || System==kRecentNGP); if(System==kRecentNGP) *Games=(RecentGames_t){0}; else *Games=History[System-1]; return ESP_OK; }
 static bool Mounted;
 static unsigned Mounts, Unmounts, Starts;
 static esp_err_t MountResult;
@@ -193,6 +193,20 @@ int main(void) {
     assert(Source.Open(&Count) == ESP_OK && Count == 2);
     AtariInstalled = true;
     assert(Source.Open(&Count) == ESP_OK && Count == 3 && Source.FolderPlatform(0) == kRomPlatformA78);
+    /* Neo Geo Pocket: the folder, its two extensions, and a BIOS dump that is no game. */
+    assert(mkdir(ROM_BROWSER_ROOT "/NGP", 0700) == 0);
+    FileAt(ROM_BROWSER_ROOT "/NGP/Mono.ngp"); FileAt(ROM_BROWSER_ROOT "/NGP/Color.ngc");
+    FileAt(ROM_BROWSER_ROOT "/NGP/[BIOS] System.ngc"); FileAt(ROM_BROWSER_ROOT "/NGP/ngpcbios.rom");
+    assert(Source.Open(&Count) == ESP_OK && Count == 4);
+    size_t Ngp = 0;
+    while (Ngp < Count && Source.FolderPlatform(Ngp) != kRomPlatformNGP) ++Ngp;
+    assert(Ngp < Count && Source.Enter(Ngp, &Count) == ESP_OK && Count == 2);
+    assert(!strcmp(Source.NameAt(0), "Color.ngc") && !strcmp(Source.NameAt(1), "Mono.ngp"));
+    size_t Back;
+    assert(Source.Parent(&Count, &Back) == ESP_OK && Count == 4);
+    assert(!unlink(ROM_BROWSER_ROOT "/NGP/Mono.ngp") && !unlink(ROM_BROWSER_ROOT "/NGP/Color.ngc") &&
+           !unlink(ROM_BROWSER_ROOT "/NGP/[BIOS] System.ngc") && !unlink(ROM_BROWSER_ROOT "/NGP/ngpcbios.rom") &&
+           !rmdir(ROM_BROWSER_ROOT "/NGP"));
     AtariInstalled = false;
     assert(rmdir(ROM_BROWSER_ROOT "/A78") == 0);
     assert(Source.Open(&Count) == ESP_OK && Count == 2);

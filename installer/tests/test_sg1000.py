@@ -16,6 +16,11 @@ class Sg1000Test(unittest.TestCase):
         self.assertEqual(library.SYSTEM_NAMES['SG'], 'SG-1000')
         self.assertEqual(library.PACKS['SG'], [('sega', 'SG-1000')])
 
+    def test_neo_geo_pocket_folder(self):
+        self.assertEqual([library.EXTENSIONS[e] for e in ('.ngp', '.ngc')], ['NGP', 'NGP'])
+        self.assertEqual(library.SYSTEM_NAMES['NGP'], 'Neo Geo Pocket')
+        self.assertEqual(library.PACKS['NGP'][0], ('snk', 'NeoGeoPocket-Color'))
+
     def test_cart_uses_game_gear_core_with_own_name(self):
         game = cartridge.Game('Zaxxon (Japan).sg', bytes(32768))
         self.assertEqual(game.system, 1)

@@ -3,11 +3,11 @@ import hashlib, json, os, re, struct, subprocess, sys, threading, time
 from pathlib import Path
 import fpga
 
-RELEASE = '1.0.0-beta.26'          # firmware this installer installs
-INSTALLER_VERSION = '1.0.0-beta.44'
+RELEASE = '1.0.0-beta.90'          # firmware this installer installs
+INSTALLER_VERSION = '1.0.0-beta.90'   # local Neo Geo Pocket test build, never released
 FIRMWARE_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'firmware'
 IMAGES = {
-    'mcu': ('magic-trick-1.0.0-beta.26-mcu.bin', '47b5d9f8807358064924a873dbd7c6787b59b679e7b9a40a0337e4dd8de42064'),
+    'mcu': ('magic-trick-1.0.0-beta.90-mcu.bin', '9edbe74dfcba0dd729153a4e86933036185bf48534b8d4bf6c8132a12d11fd7a'),
     'table_three_systems': ('partition-table-three-systems.bin', '20e934b5a603f40f0851baf5e5037dd36f9f1c4c2f413f6ca47757de986203a6'),
     'table_stock': ('partition-table-stock.bin', '7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820'),
     # .bin: the bytes openFPGALoader writes (the same as an .fs decodes to). GB/GBC in slot 0 is
@@ -20,6 +20,7 @@ IMAGES = {
     'fpga_mini': ('magic-trick-mini.bin', '94601ad0fc6995c6b8daca4050fc91499803f2ee4a6ee6a33656e98a93e30578'),
     'fpga_lynx': ('magic-trick-lynx.bin', '304040b84caf2bfaf57556769bf09356ad895f14bd8ce4399c49cfbbf698b4d0'),
     'fpga_atari': ('magic-trick-atari.bin', 'be9b9bb7b339f07edbf9d6221149a7e3c36056684f09d91910fd5d4c9e8dc1d0'),
+    'fpga_ngp': ('magic-trick-ngp.bin', '497882ec9cacfe25179eff533ffe2683286e0b37bf345a970439724e76cfb7e3'),
     # Put in slot 0 while the other slots are written (see install), then replaced.
     'fpga_chromagic': ('chromagic-1.0.1-fpga.fs', '79791d915060a9898c9be6adc7ab22f298cbea9619c6bb765b8667db62c337a2'),
 }
@@ -39,7 +40,8 @@ SLOT_SIZE = {SLOT_GB: 0xF0000, SLOT_GG: 0xC0000, SLOT_NES: 0xC0000, SLOT_MINI: 0
 # GB/GBC always being slot 0. (key, image, label, FPGA version minor = the core's identity).
 PICKABLE = [('gg', 'fpga_gg', 'Game Gear / Master System / SG-1000', 2), ('nes', 'fpga_nes', 'NES', 4),
             ('mini', 'fpga_mini', 'Atari 2600 / Arduboy / CHIP-8', 5), ('lynx', 'fpga_lynx', 'Atari Lynx', 3),
-            ('atari', 'fpga_atari', 'Atari 7800 / Atari 5200', 6)]
+            ('atari', 'fpga_atari', 'Atari 7800 / Atari 5200', 6),
+            ('ngp', 'fpga_ngp', 'Neo Geo Pocket / Color', 7)]
 PICK_SLOTS = [SLOT_GG, SLOT_NES, SLOT_MINI, SLOT_LYNX]   # in boot-ring order
 DEFAULT_PICK = ['gg', 'nes', 'mini', 'lynx']
 CORE_IMAGE = {key: image for key, image, _, _ in PICKABLE}
@@ -70,12 +72,12 @@ TARGET = {'mcu': 'v' + RELEASE, 'fpga': '50.1', 'chromatic': 'Magic Trick 1.0 be
 # A JTAG reset boots the slot the running core points to next, so after installation
 # any core may be running (50.1 GB, 50.2 GG, 50.3 Lynx, 50.4 NES, 50.5 mini); a real power-on always starts
 # the Game Boy core.
-INSTALLED = dict(TARGET, fpga=('50.1', '50.2', '50.3', '50.4', '50.5', '50.6'))
+INSTALLED = dict(TARGET, fpga=('50.1', '50.2', '50.3', '50.4', '50.5', '50.6', '50.7'))
 
 # Applications this installer recognises in a backup. Anything else is refused.
 KNOWN_APP = re.compile(r'0\.13\.[0-8](?:-art\d+(?:-wifi\d+)?)?|three-systems-mb\d+|1\.0\.0-beta(?:\.\d+)?')
 KNOWN_RUNNING_MCU = re.compile(r'v(?:' + KNOWN_APP.pattern + r')')
-KNOWN_RUNNING_FPGA = re.compile(r'18\.\d+|50\.[123456]')
+KNOWN_RUNNING_FPGA = re.compile(r'18\.\d+|50\.[1234567]')
 
 
 def image(key):

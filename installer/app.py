@@ -31,6 +31,7 @@ STEPS = {
     'fpga_mini': ('2600 / ARDUBOY / CHIP-8', 'Writing the Atari 2600, Arduboy and CHIP-8 core to the FPGA.', 2),
     'fpga_lynx': ('ATARI LYNX CORE', 'Writing the Atari Lynx core to the FPGA.', 2.5),
     'fpga_atari': ('ATARI 7800 / 5200', 'Writing the Atari 7800 and Atari 5200 core to the FPGA.', 2.5),
+    'fpga_ngp': ('NEO GEO POCKET', 'Writing the Neo Geo Pocket and Neo Geo Pocket Color core to the FPGA.', 2.5),
     'fpga_gb': ('GAME BOY CORE', 'Writing the Game Boy and Game Boy Color core to the FPGA.', 2.5),
     'table': ('SWITCH OVER', 'Switching the MCU over to the new firmware.', 0.3),
     'mcu_restore': ('RESTORE MCU', 'Putting your saved MCU flash back. This takes a few minutes.', 6),
@@ -60,7 +61,7 @@ TITLES = {'install': 'INSTALLING', 'uninstall': 'UNINSTALLING', 'restore': 'REST
 LIBRARY = ('games', 'covers', 'cheats', 'previews', 'remove')
 # Short core names for the picker summary on the home screen.
 CORE_SHORT = {'gg': 'GAME GEAR / SMS', 'nes': 'NES', 'mini': '2600 / ARDUBOY / CHIP-8', 'lynx': 'LYNX',
-              'atari': '7800 / 5200'}
+              'atari': '7800 / 5200', 'ngp': 'NEO GEO POCKET'}
 # How the library reaches the SD card: key, label, speed note.
 ROUTES = [('folder', 'CARD READER', 'Fastest. Take the SD card out of the Chromatic and put it in this computer.'),
           ('wifi', 'WI-FI', 'No cable needed. On the Chromatic, open Settings, then Wi-Fi Files.'),
@@ -381,7 +382,7 @@ class App:
     def show_home(self):
         self.clear(); self.mode = 'home'
         self.label(self.screen, 'Game Boy, Game Boy Color, Game Gear, Master System, SG-1000, NES, Atari Lynx, Atari 2600, Arduboy, '
-                   'CHIP-8, Atari 7800 and Atari 5200 on one Chromatic. What would you like to do?',
+                   'CHIP-8, Atari 7800, Atari 5200 and Neo Geo Pocket on one Chromatic. What would you like to do?',
                    self.f_body_big, INK, wrap=840).pack(anchor='w', pady=(4, 8))
         note = tk.Frame(self.screen, bg=BG); note.pack(fill='x')
         self.label(note, '! BETA: installed at your own risk. Magic Trick isn\'t made or supported by ModRetro and may '
@@ -446,7 +447,7 @@ class App:
         return ', '.join(CORE_SHORT[k] for k in pick)
 
     def show_cores(self):
-        """Four FPGA slots, five cores: pick four. Game Boy / Game Boy Color is always installed."""
+        """Four FPGA slots, six cores: pick four. Game Boy / Game Boy Color is always installed."""
         if self.busy:
             return
         self.clear(); self.mode = 'cores'
@@ -529,7 +530,7 @@ class App:
         self.draw_routes()
         self.label(self.screen, '2. WHAT TO DO', self.f_pixel, ACCENT).pack(anchor='w', pady=(12, 4))
         for key, title, text, buttons in [
-                ('games', 'ADD GAMES', 'Pick game files (.gb .gbc .gg .sms .sg .nes .lnx .a26 .hex .arduboy .ch8 .a78 .a52) or a folder of them. Zip files are '
+                ('games', 'ADD GAMES', 'Pick game files (.gb .gbc .gg .sms .sg .nes .lnx .a26 .hex .arduboy .ch8 .a78 .a52 .ngp .ngc) or a folder of them. Zip files are '
                  'fine. No need to sort them: each game is put in its system\'s folder for you.',
                  [('FILES ▶', 'files'), ('FOLDER ▶', 'folder')]),
                 ('covers', 'GET BOX ART', 'Press START. It finds box art for every game on the card that has '
@@ -599,7 +600,7 @@ class App:
         sources = []
         if operation not in ('covers', 'cheats', 'remove'):
             if operation == 'games':
-                kinds = [('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.arduboy *.ch8 *.a78 *.a52 *.zip'), ('All files', '*')]
+                kinds = [('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.arduboy *.ch8 *.a78 *.a52 *.ngp *.ngc *.zip'), ('All files', '*')]
             else:
                 kinds = [('Video clips', ' '.join('*' + e for e in sorted(library.VIDEO_EXTENSIONS))), ('All files', '*')]
             what = 'games' if operation == 'games' else 'gameplay clips'   # used in the picker titles

@@ -13,7 +13,8 @@ typedef enum {
     kCoreSystem_NES = 4,  /* NES, flash 0x300000 */
     kCoreSystem_Mini = 5, /* mini core: Atari 2600, Arduboy, CHIP-8 */
     kCoreSystem_Atari = 6, /* Atari core: Atari 7800, Atari 5200 */
-    kCoreSystem_Last = kCoreSystem_Atari,
+    kCoreSystem_NGP = 7,  /* Neo Geo Pocket / Neo Geo Pocket Color */
+    kCoreSystem_Last = kCoreSystem_NGP,
 } CoreSystem_t;
 
 /* FPGA flash slots: GB/GBC always in slot 0, then four slots whose cores the
@@ -25,16 +26,16 @@ void CoreSwitch_ObserveVersion(uint8_t Major, uint8_t Minor);
 bool CoreSwitch_IsSupported(void);
 bool CoreSwitch_IsTarget(bool GameGear);
 bool CoreSwitch_IsCore(CoreSystem_t System);
-/* The Lynx, NES, mini and Atari cores carry a stub cartridge engine (no logic to spare):
+/* The Lynx, NES, mini, Atari and Neo Geo Pocket cores carry a stub cartridge engine (no logic to spare):
  * the physical cartridge slot reads as empty and PC mode is tracked in software. */
 static inline bool CoreSwitch_HasCartStub(void)
 {
     return CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_NES) || CoreSwitch_IsCore(kCoreSystem_Mini) ||
-        CoreSwitch_IsCore(kCoreSystem_Atari);
+        CoreSwitch_IsCore(kCoreSystem_Atari) || CoreSwitch_IsCore(kCoreSystem_NGP);
 }
 CoreSystem_t CoreSwitch_Current(void);
 /* The core a game file needs (.gg/.sms/.sg Game Gear; .lnx/.lyx/.o Lynx; .nes NES;
- * .a26/.hex/.ch8 mini; .a78/.a52 Atari; else GB). */
+ * .a26/.hex/.ch8 mini; .a78/.a52 Atari; .ngp/.ngc Neo Geo Pocket; else GB). */
 CoreSystem_t CoreSwitch_SystemForPath(const char *Path);
 /* A reload boots the running image's static next slot, so the cores form a
  * ring in slot order, GB first: GB -> GG -> NES -> MINI -> Lynx -> GB unless

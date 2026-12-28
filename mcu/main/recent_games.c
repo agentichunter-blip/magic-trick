@@ -16,7 +16,8 @@ static const char *Key(RecentSystem_t System) {
     return System==kRecentGB ? "gb" : System==kRecentGBC ? "gbc" : System==kRecentGG ? "gg" :
         System==kRecentLynx ? "lynx" : System==kRecentSMS ? "sms" : System==kRecentNES ? "nes" : System==kRecentSG ? "sg" :
         System==kRecentA26 ? "a26" : System==kRecentAB ? "ab" : System==kRecentCH8 ? "ch8" :
-        System==kRecentA78 ? "a78" : System==kRecentA52 ? "a52" : NULL;
+        System==kRecentA78 ? "a78" : System==kRecentA52 ? "a52" :
+        System==kRecentNGP ? "ngp" : NULL;
 }
 RecentSystem_t RecentGames_System(const char *Path) {
     if (!Path || strnlen(Path,RECENT_GAME_PATH_SIZE)>=RECENT_GAME_PATH_SIZE ||
@@ -34,7 +35,8 @@ RecentSystem_t RecentGames_System(const char *Path) {
         First==7 && !strncasecmp(Part,"ARDUBOY",7) ? kRecentAB :
         First==3 && !strncasecmp(Part,"CH8",3) ? kRecentCH8 :
         First==3 && !strncasecmp(Part,"A78",3) ? kRecentA78 :
-        First==3 && !strncasecmp(Part,"A52",3) ? kRecentA52 : kRecentNone;
+        First==3 && !strncasecmp(Part,"A52",3) ? kRecentA52 :
+        First==3 && !strncasecmp(Part,"NGP",3) ? kRecentNGP : kRecentNone;
     if (!System || !Part[First]) return kRecentNone;
     while (*Part) {
         size_t N=strcspn(Part,"/");
@@ -57,6 +59,7 @@ RecentSystem_t RecentGames_System(const char *Path) {
     /* The Atari core's systems, likewise. */
     if (System==kRecentA78) return !strcasecmp(Ext,".a78") ? System : kRecentNone;
     if (System==kRecentA52) return !strcasecmp(Ext,".a52") ? System : kRecentNone;
+    if (System==kRecentNGP) return !strcasecmp(Ext,".ngp") || !strcasecmp(Ext,".ngc") ? System : kRecentNone;
     if (System==kRecentLynx) return !strcasecmp(Ext,".lnx") || !strcasecmp(Ext,".lyx") || !strcasecmp(Ext,".o") ? System : kRecentNone;
     return !strcasecmp(Ext,".gb") || !strcasecmp(Ext,".gbc") ? System : kRecentNone;
 }

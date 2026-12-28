@@ -95,7 +95,8 @@ static bool IsRomName(const char *pName)
             strcasecmp(pDot, ".sms") == 0 || strcasecmp(pDot, ".sg") == 0 || strcasecmp(pDot, ".nes") == 0 ||
             strcasecmp(pDot, ".lnx") == 0 || strcasecmp(pDot, ".lyx") == 0 || strcasecmp(pDot, ".o") == 0 ||
             strcasecmp(pDot, ".a26") == 0 || strcasecmp(pDot, ".hex") == 0 || strcasecmp(pDot, ".ch8") == 0 ||
-            strcasecmp(pDot, ".a78") == 0 || strcasecmp(pDot, ".a52") == 0);
+            strcasecmp(pDot, ".a78") == 0 || strcasecmp(pDot, ".a52") == 0 ||
+            strcasecmp(pDot, ".ngp") == 0 || strcasecmp(pDot, ".ngc") == 0);
 }
 
 /* The core a system folder at the library root needs (none: not a system folder). */
@@ -105,6 +106,7 @@ static CoreSystem_t FolderCore(const char *pName)
         {"GB", kCoreSystem_GB}, {"GBC", kCoreSystem_GB}, {"GG", kCoreSystem_GG}, {"SMS", kCoreSystem_GG},
         {"SG", kCoreSystem_GG}, {"NES", kCoreSystem_NES}, {"LYNX", kCoreSystem_Lynx}, {"A26", kCoreSystem_Mini},
         {"ARDUBOY", kCoreSystem_Mini}, {"CH8", kCoreSystem_Mini}, {"A78", kCoreSystem_Atari}, {"A52", kCoreSystem_Atari},
+        {"NGP", kCoreSystem_NGP},
     };
     for (size_t i = 0; i < sizeof(Folders) / sizeof(Folders[0]); ++i)
         if (!strcasecmp(pName, Folders[i].Name)) return Folders[i].Core;
@@ -215,7 +217,8 @@ static RecentSystem_t CurrentSystem(void)
         !strcasecmp(Name,"GG") ? kRecentGG : !strcasecmp(Name,"SMS") ? kRecentSMS : !strcasecmp(Name,"SG") ? kRecentSG : !strcasecmp(Name,"NES") ? kRecentNES :
         !strcasecmp(Name,"LYNX") ? kRecentLynx : !strcasecmp(Name,"A26") ? kRecentA26 :
         !strcasecmp(Name,"ARDUBOY") ? kRecentAB : !strcasecmp(Name,"CH8") ? kRecentCH8 :
-        !strcasecmp(Name,"A78") ? kRecentA78 : !strcasecmp(Name,"A52") ? kRecentA52 : kRecentNone;
+        !strcasecmp(Name,"A78") ? kRecentA78 : !strcasecmp(Name,"A52") ? kRecentA52 :
+        !strcasecmp(Name,"NGP") ? kRecentNGP : kRecentNone;
 }
 
 /* At most 20 stat calls, on the existing worker-owned SD mount. */
@@ -595,6 +598,7 @@ static RomPlatform_t FolderPlatform(size_t Index)
     if (Length == 3 && strncasecmp(Name, "CH8", 3) == 0) return kRomPlatformCH8;
     if (Length == 3 && strncasecmp(Name, "A78", 3) == 0) return kRomPlatformA78;
     if (Length == 3 && strncasecmp(Name, "A52", 3) == 0) return kRomPlatformA52;
+    if (Length == 3 && strncasecmp(Name, "NGP", 3) == 0) return kRomPlatformNGP;
     return kRomPlatformUnknown;
 }
 
