@@ -7,7 +7,7 @@ RELEASE = '1.0.0-beta.23'          # firmware this installer installs
 INSTALLER_VERSION = '1.0.0-beta.40'
 FIRMWARE_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'firmware'
 IMAGES = {
-    'mcu': ('magic-trick-1.0.0-beta.23-mcu.bin', '143475e8704ef0a51aee84579e2dbbf306aabed2e829437828ffc10879ed010d'),
+    'mcu': ('magic-trick-1.0.0-beta.23-mcu.bin', 'ee074cd623e396a874a5e6849d28f0d0d64ac8ef672f4bd7494c57ad525185ed'),
     'table_three_systems': ('partition-table-three-systems.bin', '20e934b5a603f40f0851baf5e5037dd36f9f1c4c2f413f6ca47757de986203a6'),
     'table_stock': ('partition-table-stock.bin', '7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820'),
     # .bin: the bytes openFPGALoader writes (the same as an .fs decodes to). GB/GBC in slot 0 is
