@@ -1500,9 +1500,11 @@ module top #(parameter ISSIMU=0)
     wire [15:0] uart_rx_data;
     wire        uart_rx_val;
 
-    wire menu_gated = qMenuInit &&
-        (virtual_enable_g || CART_DET_sr[6:3] == 4'b1111)
-        ? BTN_MENU_ored : 1'b1;
+    // Menu passes whether or not a cartridge is detected. (ChroMagic only let it
+    // through with a cartridge in or a game running from memory. Most units'
+    // empty slot still reads as present, but some 1st Editions read it empty,
+    // so the start-up menu never opened there without a cartridge: issue #16.)
+    wire menu_gated = qMenuInit ? BTN_MENU_ored : 1'b1;
 
     // Core switches: the hand-over between FPGA images can leave one
     // misaligned frame on the panel (it keeps its own frame memory). Keep the
