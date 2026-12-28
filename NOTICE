@@ -35,6 +35,9 @@ souper.v, Copyright (C) 2015 Osman Celimli, zlib license (in the file header)
 Atari 800 core VHDL (c) 2013-14 Mark Watson, via Atari800_MiSTer: https://github.com/MiSTer-devel/Atari800_MiSTer
   Free for non-commercial use; commercial use or sale needs his explicit permission. This applies to
   source and binary form and derived works (fpga/cores/atari/vendor/Atari800_MiSTer/COPYRIGHT_NOTICE).
+cart_logic.vhd and freezer_logic.vhd, Copyright (C) 2011-2014 Matthias Reichl, and pbi_rom.vhdl,
+  Copyright (C) 2025 Wojciech Mostowski (based on Matthias Reichl's work), from Atari800_MiSTer:
+  GNU Lesser General Public License, version 2.1 or later (in the file headers).
 AltirraOS 5200, Copyright (c) 2017-2026 Avery Lee, in the MCU firmware (mcu/main/atari5200_bios.h):
   Copying and distribution of this file, with or without modification, are permitted in any medium
   without royalty provided the copyright notice and this notice are preserved. This file is offered
