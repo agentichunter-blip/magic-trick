@@ -4,7 +4,7 @@ from pathlib import Path
 import fpga
 
 RELEASE = '1.0.0-beta.22'          # firmware this installer installs
-INSTALLER_VERSION = '1.0.0-beta.39'
+INSTALLER_VERSION = '1.0.0-beta.39-test23'
 FIRMWARE_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'firmware'
 IMAGES = {
     'mcu': ('magic-trick-1.0.0-beta.22-mcu.bin', 'b74239a63d632ccc3509871137bf2b49fd11b73da6fba0b11af41615f02f7f26'),
@@ -14,7 +14,7 @@ IMAGES = {
     # uncompressed: with a compressed core in slot 0, JTAG writes to the other slots fail (erase
     # timeouts, bad verifies; 13 of 13 attempts on hardware). GG, NES, mini and Lynx are
     # compressed so that five cores fit.
-    'fpga_gb': ('magic-trick-gb-gbc.bin', 'bac6691eaa094620aedcde85a0ed2e6a7b59db638f4b53b133dcff2ea0bfecb9'),
+    'fpga_gb': ('magic-trick-gb-gbc.bin', '47255c7410acf56db75975601f8be25ff36152cf4207a75d1be59a8dea3a8eca'),
     'fpga_gg': ('magic-trick-game-gear.bin', '635cc1807a83265b76c69ca2b972e2dbe5c7042607181b02ebce412a5c8b4a8d'),
     'fpga_nes': ('magic-trick-nes.bin', '4bebf1f0d98d82aa6a037fb673e9ed85ddf0eb9fe06830d8962a934064edb131'),
     'fpga_mini': ('magic-trick-mini.bin', '94601ad0fc6995c6b8daca4050fc91499803f2ee4a6ee6a33656e98a93e30578'),
