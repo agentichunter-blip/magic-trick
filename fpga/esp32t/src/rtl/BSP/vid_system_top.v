@@ -3,9 +3,8 @@
 module vid_system_top #(parameter ISSIMU=0)
 (
     input               appear_off,   // power switch off on USB power: black, backlight off
-    input       [31:0]  diag_level,   // issue #23 test build (xClk domain, slow)
-    input               diag_bist_failed,
-    input               diag_bist_finished,
+    input       [47:0]  diag,         // issue #23 test build
+    output              diag_valid, diag_hsync, diag_vsync, diag_read_unstable_g,
     input               gClk,
     input               hClk,
     input               pClk,
@@ -456,11 +455,14 @@ module vid_system_top #(parameter ISSIMU=0)
     wire [17:0] hColorPixelUVC = overlayCrush ? {2'd0,hColorPixelUVCCorrected[17:14],2'd0,hColorPixelUVCCorrected[11:8],2'd0,hColorPixelUVCCorrected[5:2]} : 
                                  overlayActive ? overlayColor : hColorPixelUVCCorrected;
 
+    assign diag_valid = hValidCorrected;
+    assign diag_hsync = hHsyncCorrected;
+    assign diag_vsync = hVsyncCorrected;
+
     ST7785_panel_master u_ST7785_panel_master(
         .appear_off(appear_off),
-        .diag_level(diag_level),
-        .diag_bist_failed(diag_bist_failed),
-        .diag_bist_finished(diag_bist_finished),
+        .diag(diag),
+        .diag_read_unstable(diag_read_unstable_g),
         .gClk(gClk),
         .nRST(LCD_INIT_DONE),
         .hClk(hClk),

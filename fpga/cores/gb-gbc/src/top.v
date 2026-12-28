@@ -368,13 +368,15 @@ module top #(parameter ISSIMU=0)
     );
 
     wire gbc_mode;   // GBC game running (color temperature applies)
-    wire [31:0] psram_diag_level;   // issue #23 test build
+    // Issue #23 test build: watch the picture path, show it over the top rows.
+    wire [47:0] diag23_bus;
+    wire diag_c_valid, diag_c_hsync, diag_c_vsync, diag_read_unstable_g;
     vid_system_top #(ISSIMU)
     u_vid_system_top(
         .appear_off(appear_off),
-        .diag_level(psram_diag_level),
-        .diag_bist_failed(BIST_failed),
-        .diag_bist_finished(BIST_finished),
+        .diag(diag23_bus),
+        .diag_valid(diag_c_valid), .diag_hsync(diag_c_hsync), .diag_vsync(diag_c_vsync),
+        .diag_read_unstable_g(diag_read_unstable_g),
         .gClk(gClk),
         .hClk(hClk),
         .pClk(pClk),
@@ -557,7 +559,6 @@ module top #(parameter ISSIMU=0)
 
         .BIST_failed(BIST_failed),
         .BIST_finished(BIST_finished),
-        .diag_level(psram_diag_level),
         .qMenuInit(qMenuInit),
         .hGBNewLine(hGBNewLine),
         .hGBAddress(hGBAddress),
@@ -1075,6 +1076,18 @@ module top #(parameter ISSIMU=0)
     wire [15:0] mux_cart_address;
     wire        mux_cart_clock, mux_cart_cs_n, mux_cart_read_n, mux_cart_write_n;
     wire        cartridge_ready;
+    diag23 u_diag23 (
+        .hclk(hClk), .gclk(gClk),
+        .a_valid(core_gb_lcd_clkena), .a_hsync(core_gb_lcd_mode[1]), .a_vsync(core_gb_lcd_vsync),
+        .c_valid(diag_c_valid), .c_hsync(diag_c_hsync), .c_vsync(diag_c_vsync),
+        .mux_selected(cart_video_selected), .maint_active(cart_maintenance_active_h),
+        .attempt_reset(virtual_attempt_reset_h), .state_hold(state_hold_h),
+        .core_reset(state_debug_h[6]), .cart_ready(cartridge_ready),
+        .core_pause(state_debug_h[5] | state_debug_h[4]), .lcd_on(core_gb_lcd_on),
+        .read_unstable_g(diag_read_unstable_g),
+        .version_det(VERSION_DET), .display_id(DISPLAY_ID),
+        .diag(diag23_bus)
+    );
 
     // ModRetro 18.11 cartridge power and level-shifter sequencing. On revised
     // boards the cartridge is powered and its pins released in steps after the

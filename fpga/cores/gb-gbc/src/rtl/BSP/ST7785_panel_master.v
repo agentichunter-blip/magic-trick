@@ -1,9 +1,7 @@
 module ST7785_panel_master(
     input               appear_off,
-    // Issue #23 test build: diagnostic boxes over the top 12 rows.
-    input       [31:0]  diag_level,
-    input               diag_bist_failed,
-    input               diag_bist_finished,
+    input       [47:0]  diag,               // issue #23 test build
+    output reg          diag_read_unstable, // gClk pulse: read position differs from last frame's
     input               gClk,
     input               nRST,
 
@@ -175,59 +173,28 @@ module ST7785_panel_master(
     assign color_pixelp = lineBuffer_q[17:0];
 
     // ---- Issue #23 diagnostic overlay (test build only) ----
-    // Rows 0-7: 16 boxes, RWDS sample pattern 0 (left) to 15 (right) seen on
-    // PSRAM read words in the last ~1 s: grey never, yellow rarely, white often.
-    // Rows 8-11: left half PSRAM power-on self-test (grey running, green pass,
-    // red fail); right half: green, or red if a picture line arrived short
-    // (not 160 pixels) in the last 64 frames.
-    reg [31:0] dl_s1, dl_s2;
-    reg bf_s1, bf_s2, bd_s1, bd_s2, sl_s1, sl_s2;
-    reg short_seen, short_latched;
-    reg [5:0] short_frames;
-    always@(posedge hClk)
-    begin
-        if(hGbVsync)
-        begin
-            short_frames <= short_frames + 1'd1;
-            if(short_frames == 6'd63)
-            begin
-                short_latched <= short_seen;
-                short_seen    <= 1'b0;
-            end
-        end
-        else if(gbhsync && lineBuffer_wrCount != 8'd0 && lineBuffer_wrCount != 8'd160)
-            short_seen <= 1'b1;
+    // Two rows of 16 boxes (8 pixels each) at the top left, drawn after the
+    // line buffer. Row 1: events, grey never, yellow earlier, white in the last
+    // second. Row 2: two 8-bit numbers, green = 1, grey = 0 (see diag23.sv).
+    // diag changes once a second, so it needs no synchronizer to be shown.
+    reg [9:0]  ra_last;
+    always @(posedge gClk) begin
+        diag_read_unstable <= pGbVsyncRising && lineBuffer_ra != ra_last;
+        if (pGbVsyncRising) ra_last <= lineBuffer_ra;
     end
-    always@(posedge gClk)
-    begin
-        dl_s1 <= diag_level;         dl_s2 <= dl_s1;
-        bf_s1 <= diag_bist_failed;   bf_s2 <= bf_s1;
-        bd_s1 <= diag_bist_finished; bd_s2 <= bd_s1;
-        sl_s1 <= short_latched;      sl_s2 <= sl_s1;
-    end
-    wire [11:0] diag_y = V_PixelCount - (V_Lw + V_FrontPorch);
-    wire [7:0]  diag_x = lineBuffer_rdCount;
-    wire [15:0] diag_mul = diag_x * 8'd205;
-    wire [3:0]  diag_box = diag_mul[14:11];                 // x / 10 for x < 160
-    wire [7:0]  diag_xr  = diag_x - diag_box * 4'd10;
-    wire [1:0]  diag_lvl = dl_s2[{diag_box, 1'b0} +: 2];
-    localparam [17:0] D_BLACK = 18'd0, D_GREY = {6'd12,6'd12,6'd12}, D_WHITE = {6'd63,6'd63,6'd63},
-                      D_YELLOW = {6'd0,6'd63,6'd63}, D_RED = {6'd0,6'd0,6'd63}, D_GREEN = {6'd0,6'd63,6'd0};
-    wire diag_on = diag_y < 12'd12;
-    reg [17:0] diag_pix;
-    always @*
-    begin
-        if(diag_y < 12'd8)
-            diag_pix = (diag_xr == 8'd9) ? D_BLACK :
-                       diag_lvl == 2'b00 ? D_GREY : diag_lvl == 2'b01 ? D_YELLOW : D_WHITE;
-        else if(diag_x == 8'd79 || diag_x == 8'd80)
-            diag_pix = D_BLACK;
-        else if(diag_x < 8'd80)
-            diag_pix = !bd_s2 ? D_GREY : bf_s2 ? D_RED : D_GREEN;
-        else
-            diag_pix = sl_s2 ? D_RED : D_GREEN;
-    end
-    wire [17:0] color_pixel_out = diag_on ? diag_pix : color_pixelp;
+    wire [11:0] dy = V_PixelCount - (V_Lw + V_FrontPorch);
+    wire [7:0]  dx = lineBuffer_rdCount;
+    wire [3:0]  dbox = dx[6:3];
+    wire don   = ~|dy[11:4];                       // top 16 lines
+    wire dedge = dx[7] || &dx[2:0] || &dy[2:0];
+    wire now_b  = diag[{2'b00, dbox}];
+    wire ever_b = diag[{2'b01, dbox}];
+    wire num_b  = diag[{2'b10, dbox}];
+    // {blue, green, red} levels
+    wire [2:0] dcol = dy[3] ? {1'b0, num_b, 1'b0} : now_b ? 3'b111 : ever_b ? 3'b011 : 3'b000;
+    wire dgrey = dcol == 3'b000;
+    wire [17:0] dpix = dedge ? 18'd0 : dgrey ? {3{6'd12}} : {{6{dcol[2]}}, {6{dcol[1]}}, {6{dcol[0]}}};
+    wire [17:0] color_pixel_out = don ? dpix : color_pixelp;
 
     localparam FINE_OFFSET = 11'd418;
     reg [10:0] fineDelay;

@@ -589,7 +589,7 @@ module emu_system_top
         .hdma_active(hdma_active),
         .gg_reset(gg_clear_h),
         .gg_en(1'd1),
-        .gg_code(gg_code_h),
+        .gg_code(129'd0),   // issue #23 test build: cheats off to make room
         .gg_available(),
 
         //serial port
