@@ -14,7 +14,7 @@ IMAGES = {
     # uncompressed: with a compressed core in slot 0, JTAG writes to the other slots fail (erase
     # timeouts, bad verifies; 13 of 13 attempts on hardware). GG, NES, mini and Lynx are
     # compressed so that five cores fit.
-    'fpga_gb': ('magic-trick-gb-gbc.bin', 'bac6691eaa094620aedcde85a0ed2e6a7b59db638f4b53b133dcff2ea0bfecb9'),
+    'fpga_gb': ('magic-trick-gb-gbc.bin', 'b7392d966b43c38a73289b71152b3ed06b7ef9791d089b364bba48b872cc1f3c'),
     'fpga_gg': ('magic-trick-game-gear.bin', '635cc1807a83265b76c69ca2b972e2dbe5c7042607181b02ebce412a5c8b4a8d'),
     'fpga_nes': ('magic-trick-nes.bin', '4bebf1f0d98d82aa6a037fb673e9ed85ddf0eb9fe06830d8962a934064edb131'),
     'fpga_mini': ('magic-trick-mini.bin', '94601ad0fc6995c6b8daca4050fc91499803f2ee4a6ee6a33656e98a93e30578'),
