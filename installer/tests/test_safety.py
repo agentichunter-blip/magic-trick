@@ -83,7 +83,9 @@ class Layouts(unittest.TestCase):
         # Any of the five cores may be running (an update started from a 2600 game: 50.5).
         for fpga in ('50.2', '50.3', '50.4', '50.5'):
             self.assertTrue(core.known_running(dict(core.TARGET, fpga=fpga)), fpga)
-        for v in [{'mcu': 'v9', 'fpga': '18.38'}, {'mcu': 'v0.13.4', 'fpga': '51.1'}, dict(core.TARGET, fpga='50.6')]:
+        # ... or the Atari core (50.6), which the core picker can put in a slot.
+        self.assertTrue(core.known_running(dict(core.TARGET, fpga='50.6')))
+        for v in [{'mcu': 'v9', 'fpga': '18.38'}, {'mcu': 'v0.13.4', 'fpga': '51.1'}, dict(core.TARGET, fpga='50.7')]:
             self.assertFalse(core.known_running(v), v)
 
 
@@ -170,13 +172,15 @@ class CoreRecord(unittest.TestCase):
 class Flows(unittest.TestCase):
     def perform(self, op='install', *, layout='stock', app='0.13.4-art31', old_app='0.13.4-art31', running=ART31,
                 corrupt_backup=False, verify_backup_fail=False, mcu_fail=False, fpga_fail=False, ports=None,
-                after=None, damaged_image=False, record=None):
+                after=None, damaged_image=False, record=None, systems=None, pick=None):
         events = []
+        self.fpga_images = {}
         self.records = []   # contents of each core record written, in order
+        self.systems = []   # and the core picker's systems in each (None: not listed)
         def flash_image():
             data = backup(layout, app, old_app)
             if record is not None:
-                data[core.CORE_RECORD_OFFSET:core.CORE_RECORD_OFFSET + core.CORE_RECORD_SIZE] = core.core_record(record)
+                data[core.CORE_RECORD_OFFSET:core.CORE_RECORD_OFFSET + core.CORE_RECORD_SIZE] = core.core_record(record, systems)
             return bytes(data)
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / 'backup'
@@ -196,9 +200,13 @@ class Flows(unittest.TestCase):
                     image = bytearray(b'\xff' * 0x400000); blob = Path(args[-1]).read_bytes()
                     image[offset:offset + len(blob)] = blob
                     self.records.append(core.parse_core_record(bytes(image)))
+                    size = int.from_bytes(blob[8:10], 'little')
+                    self.systems.append(json.loads(blob[10:10 + size]).get('systems'))
+                    self.flashed_record = bytes(image)
                 if mcu_fail and offset == 0x260000: raise ValueError('MCU write failed')
             def flash(path, offset, log, sleep=None):
                 events.append(('fpga', offset, Path(path).name))
+                self.fpga_images[offset] = Path(path).read_bytes()
                 if fpga_fail: raise fpga.ProgrammerError('USB disconnected')
                 return 2
             versions = [running, after or (core.TARGET if op == 'install' else {'mcu': 'v' + str(old_app), 'fpga': '18.38', 'chromatic': 'x'})]
@@ -217,7 +225,7 @@ class Flows(unittest.TestCase):
                     patch.object(fpga, 'preflight'), patch.object(fpga, 'flash', side_effect=flash), \
                     patch.object(fpga, 'reset', side_effect=lambda log: events.append('reset')):
                 error = None
-                try: getattr(core, op)('test', folder, lambda s: None, sleep=lambda s: None)
+                try: getattr(core, op)('test', folder, lambda s: None, sleep=lambda s: None, **({'pick': pick} if pick else {}))
                 except ValueError as exc: error = exc
                 state = json.loads((folder / 'installation.json').read_text()) if (folder / 'installation.json').exists() else {}
         writes = [e for e in events if isinstance(e, tuple) and e[0] in ('write', 'fpga')]
@@ -978,3 +986,82 @@ class ProgrammerMessages(unittest.TestCase):
             self.assertIn('Check USB drivers', fpga.failure_message(1, 'some output'))
         with patch.object(fpga.sys, 'platform', 'darwin'):
             self.assertIn('Check USB drivers', fpga.failure_message(0xC0000135, ''))
+
+
+ATARI = core.IMAGES['fpga_atari'][1]
+
+
+class CorePicker(unittest.TestCase):
+    """Slots 1-4 take any four of the five pickable cores; the ring follows slot order."""
+
+    def test_assign_keeps_cores_in_their_slots(self):
+        current = ['gb', 'gg', 'nes', 'mini', 'lynx']
+        self.assertEqual(core.assign_slots(core.DEFAULT_PICK, current), ['gg', 'nes', 'mini', 'lynx'])
+        # Atari in place of the mini core: only slot 3 changes.
+        self.assertEqual(core.assign_slots(['gg', 'nes', 'lynx', 'atari'], current), ['gg', 'nes', 'atari', 'lynx'])
+        # Fresh install: in the order picked.
+        self.assertEqual(core.assign_slots(['atari', 'gg', 'nes', 'lynx']), ['atari', 'gg', 'nes', 'lynx'])
+        for bad in [['gg', 'nes', 'mini'], ['gg', 'gg', 'nes', 'lynx'], ['gg', 'nes', 'mini', 'gb']]:
+            with self.assertRaises(ValueError): core.assign_slots(bad)
+
+    def test_slot_image_sets_the_next_boot_address(self):
+        with patch.object(core, 'FIRMWARE_DIR', FW), tempfile.TemporaryDirectory() as tmp:
+            # The default pick needs no change: the bundled images already form the ring.
+            for key, slot in zip(core.DEFAULT_PICK, core.PICK_SLOTS):
+                path, digest = core.slot_image(key, slot, tmp)
+                self.assertEqual((path.name, digest), core.IMAGES[core.CORE_IMAGE[key]])
+            # The Lynx core (next boot 0) in slot 1 must boot slot 2; the Atari core in slot 4 boots slot 0.
+            for key, slot, target in [('lynx', core.SLOT_GG, core.SLOT_NES), ('atari', core.SLOT_LYNX, core.SLOT_GB),
+                                      ('atari', core.SLOT_MINI, core.SLOT_LYNX)]:
+                path, digest = core.slot_image(key, slot, tmp)
+                data = path.read_bytes(); at = core.next_boot_at(data)
+                self.assertEqual(int.from_bytes(data[at:at + 4], 'big'), target)
+                self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+                original = (FW / core.IMAGES[core.CORE_IMAGE[key]][0]).read_bytes()
+                # only the next-boot word differs
+                self.assertEqual(len(data), len(original))
+                self.assertTrue(all(at <= i < at + 4 for i in range(len(data)) if data[i] != original[i]))
+
+    def test_parse_core_systems(self):
+        flash = lambda record, systems=None: bytes(
+            bytearray(b'\xff' * core.CORE_RECORD_OFFSET) + core.core_record(record, systems))
+        self.assertEqual(core.parse_core_systems(flash(BOTH_CORES)), ['gb', 'gg', 'nes', 'mini', 'lynx'])
+        self.assertEqual(core.parse_core_systems(flash(BOTH_CORES, [1, 2, 4, 6, 3])), ['gb', 'gg', 'nes', 'atari', 'lynx'])
+        # An older record whose digests aren't the default cores, or a damaged list: nothing known.
+        self.assertIsNone(core.parse_core_systems(flash({core.SLOT_GB: GB, core.SLOT_GG: '0' * 64})))
+        for bad in [[1, 2, 4, 6], [2, 1, 4, 6, 3], [1, 2, 2, 6, 3], [1, 2, 4, 9, 3]]:
+            self.assertIsNone(core.parse_core_systems(flash(BOTH_CORES, bad)))
+        self.assertIsNone(core.parse_core_systems(b'\xff' * 0x400000))
+
+
+class PickerFlows(Flows):
+    UPDATE = dict(layout='three-systems', app='1.0.0-beta', running=core.TARGET)
+
+    def test_swap_mini_for_atari_writes_one_slot(self):
+        _, writes, error, stage = self.perform(**self.UPDATE, record=BOTH_CORES, pick=['gg', 'nes', 'lynx', 'atari'])
+        self.assertIsNone(error); self.assertEqual(stage, 'complete')
+        # Slot 3 gets the Atari core (next boot slot 4 as bundled) through the temporary ChroMagic.
+        self.assertEqual(self.fpga_writes(writes), [(core.SLOT_GB, core.IMAGES['fpga_chromagic'][0]),
+                                                    (core.SLOT_MINI, core.IMAGES['fpga_atari'][0]),
+                                                    (core.SLOT_GB, core.IMAGES['fpga_gb'][0])])
+        self.assertEqual(self.records[-1], {**BOTH_CORES, core.SLOT_MINI: ATARI})
+        self.assertEqual(self.systems[-1], [1, 2, 4, 6, 3])
+        self.assertEqual(core.parse_core_systems(self.flashed_record), ['gb', 'gg', 'nes', 'atari', 'lynx'])
+
+    def test_update_keeps_the_picked_cores(self):
+        # No pick this time: the Atari core installed earlier stays, nothing is written.
+        record = {**BOTH_CORES, core.SLOT_MINI: ATARI}
+        _, writes, error, _ = self.perform(**self.UPDATE, record=record, systems=[1, 2, 4, 6, 3])
+        self.assertIsNone(error)
+        self.assertEqual(self.fpga_writes(writes), [])
+
+    def test_atari_in_the_last_slot_boots_game_boy(self):
+        record = dict(BOTH_CORES)
+        _, writes, error, _ = self.perform(**self.UPDATE, record=record, pick=['gg', 'nes', 'mini', 'atari'])
+        self.assertIsNone(error)
+        written = dict(self.fpga_writes(writes))
+        self.assertEqual(written[core.SLOT_LYNX], 'magic-trick-atari-slot-330000.bin')
+        data = self.fpga_images[core.SLOT_LYNX]; at = core.next_boot_at(data)
+        self.assertEqual(int.from_bytes(data[at:at + 4], 'big'), core.SLOT_GB)
+        self.assertEqual(self.systems[-1], [1, 2, 4, 5, 6])
+        self.assertEqual(self.records[-1][core.SLOT_LYNX], hashlib.sha256(data).hexdigest())

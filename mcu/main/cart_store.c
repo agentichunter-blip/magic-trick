@@ -839,9 +839,10 @@ esp_err_t CartStore_StageCommit(uint32_t RomCrc)
     if (Result == ESP_OK && RomCrc != Record->EntryCrc)
     {
         printf("CARTSTORE crc_mismatch upload=%08lx entry=%08lx\n", (unsigned long)RomCrc, (unsigned long)Record->EntryCrc);
-        /* The mini core's games are uploaded whole, from their first byte, too. */
+        /* The mini and Atari cores' games are uploaded whole, from their first byte, too. */
         if (pExtension && (!strcasecmp(pExtension, ".gg") || !strcasecmp(pExtension, ".sms") || !strcasecmp(pExtension, ".sg") ||
-                           !strcasecmp(pExtension, ".a26") || !strcasecmp(pExtension, ".hex") || !strcasecmp(pExtension, ".ch8")))
+                           !strcasecmp(pExtension, ".a26") || !strcasecmp(pExtension, ".hex") || !strcasecmp(pExtension, ".ch8") ||
+                           !strcasecmp(pExtension, ".a78") || !strcasecmp(pExtension, ".a52")))
             Result = ESP_ERR_INVALID_CRC;
     }
     Record->RomCrc = RomCrc;
@@ -1525,7 +1526,7 @@ static bool GameName(const char *pName)
 {
     const char *pDot = strrchr(pName, '.');
     static const char *const Extensions[] = {".gg", ".sms", ".sg", ".nes", ".lnx", ".lyx", ".o", ".gb", ".gbc",
-                                             ".a26", ".hex", ".ch8"};
+                                             ".a26", ".hex", ".ch8", ".a78", ".a52"};
     for (size_t i = 0; pDot && i < sizeof(Extensions) / sizeof(Extensions[0]); ++i)
         if (!strcasecmp(pDot, Extensions[i])) return true;
     return false;
@@ -1535,7 +1536,7 @@ static uint8_t SystemFor(const char *pName)
 {
     const CoreSystem_t System = CoreSwitch_SystemForPath(pName);
     return System == kCoreSystem_GG ? 1 : System == kCoreSystem_Lynx ? 2 : System == kCoreSystem_NES ? 3 :
-        System == kCoreSystem_Mini ? 4 : 0;
+        System == kCoreSystem_Mini ? 4 : System == kCoreSystem_Atari ? 5 : 0;
 }
 
 static esp_err_t AddFn(void *pContext)

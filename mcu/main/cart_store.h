@@ -62,7 +62,7 @@ enum {
 
 typedef struct {
     char Name[kCartStoreNameSize];
-    uint8_t System; /* 0 = GB, 1 = GG, 2 = Lynx, 3 = NES, 4 = mini core (informational; the extension decides) */
+    uint8_t System; /* 0 = GB, 1 = GG, 2 = Lynx, 3 = NES, 4 = mini core, 5 = Atari core (informational; the extension decides) */
     uint32_t Offset;
     uint32_t Size;
     uint32_t Crc;

@@ -30,6 +30,7 @@ STEPS = {
     'fpga_nes': ('NES CORE', 'Writing the NES core to the FPGA.', 2),
     'fpga_mini': ('2600 / ARDUBOY / CHIP-8', 'Writing the Atari 2600, Arduboy and CHIP-8 core to the FPGA.', 2),
     'fpga_lynx': ('ATARI LYNX CORE', 'Writing the Atari Lynx core to the FPGA.', 2.5),
+    'fpga_atari': ('ATARI 7800 / 5200', 'Writing the Atari 7800 and Atari 5200 core to the FPGA.', 2.5),
     'fpga_gb': ('GAME BOY CORE', 'Writing the Game Boy and Game Boy Color core to the FPGA.', 2.5),
     'table': ('SWITCH OVER', 'Switching the MCU over to the new firmware.', 0.3),
     'mcu_restore': ('RESTORE MCU', 'Putting your saved MCU flash back. This takes a few minutes.', 6),
@@ -57,6 +58,9 @@ TITLES = {'install': 'INSTALLING', 'uninstall': 'UNINSTALLING', 'restore': 'REST
           'games': 'ADDING GAMES', 'covers': 'BOX ART', 'cheats': 'CHEATS', 'previews': 'ADDING CLIPS',
           'remove': 'REMOVING GAMES'}
 LIBRARY = ('games', 'covers', 'cheats', 'previews', 'remove')
+# Short core names for the picker summary on the home screen.
+CORE_SHORT = {'gg': 'GAME GEAR / SMS', 'nes': 'NES', 'mini': '2600 / ARDUBOY / CHIP-8', 'lynx': 'LYNX',
+              'atari': '7800 / 5200'}
 # How the library reaches the SD card: key, label, speed note.
 ROUTES = [('folder', 'CARD READER', 'Fastest. Take the SD card out of the Chromatic and put it in this computer.'),
           ('wifi', 'WI-FI', 'No cable needed. On the Chromatic, open Settings, then Wi-Fi Files.'),
@@ -376,8 +380,8 @@ class App:
     # ---------- home ----------
     def show_home(self):
         self.clear(); self.mode = 'home'
-        self.label(self.screen, 'Game Boy, Game Boy Color, Game Gear, Master System, SG-1000, NES, Atari Lynx, Atari 2600, Arduboy and CHIP-8 '
-                   'on one Chromatic. What would you like to do?',
+        self.label(self.screen, 'Game Boy, Game Boy Color, Game Gear, Master System, SG-1000, NES, Atari Lynx, Atari 2600, Arduboy, '
+                   'CHIP-8, Atari 7800 and Atari 5200 on one Chromatic. What would you like to do?',
                    self.f_body_big, INK, wrap=840).pack(anchor='w', pady=(4, 8))
         note = tk.Frame(self.screen, bg=BG); note.pack(fill='x')
         self.label(note, '! BETA: installed at your own risk. Magic Trick isn\'t made or supported by ModRetro and may '
@@ -406,6 +410,11 @@ class App:
             words = tk.Frame(tile, bg=PANEL); words.pack(side='left', fill='x', expand=True, padx=16, pady=7)
             self.label(words, title, self.f_pixel, ACCENT if kind == 'primary' else INK).pack(anchor='w')
             self.label(words, text, self.f_body, MUTED, wrap=600).pack(anchor='w', pady=(3, 0))
+            if key == 'install':
+                link = self.label(words, 'CORES: ' + self.cores_summary() + '  CHANGE ▸', self.f_pixel, ACCENT,
+                                  cursor='hand2', wrap=600)
+                link.pack(anchor='w', pady=(4, 0))
+                on_click(link, lambda e: self.show_cores())
             button = PixelButton(tile, 'START ▶', (lambda k=key: self.begin(k)), self.f_pixel, kind)
             button.pack(side='right', padx=16)
             self.tiles[key] = button
@@ -428,6 +437,70 @@ class App:
             PixelButton(tile, 'OPEN ▶', self.show_cartridge, self.f_pixel, 'secondary').pack(side='right', padx=16)
         self.refresh_device()
         self.fit_window()
+
+    # ---------- FPGA core picker ----------
+    def cores_summary(self):
+        pick = getattr(self, 'core_pick', None)
+        if pick is None:
+            return 'KEEP WHAT\'S INSTALLED (NEW INSTALL: ' + ', '.join(CORE_SHORT[k] for k in core.DEFAULT_PICK) + ')'
+        return ', '.join(CORE_SHORT[k] for k in pick)
+
+    def show_cores(self):
+        """Four FPGA slots, five cores: pick four. Game Boy / Game Boy Color is always installed."""
+        if self.busy:
+            return
+        self.clear(); self.mode = 'cores'
+        self.status_dot.configure(fg=ACCENT); self.status_text.configure(text='FPGA CORES')
+        top = tk.Frame(self.screen, bg=BG); top.pack(fill='x', pady=(4, 6))
+        self.label(top, 'FPGA CORES', self.f_pixel_big, ACCENT).pack(side='left')
+        PixelButton(top, '◀ BACK', self.show_home, self.f_pixel, 'secondary').pack(side='right')
+        self.label(self.screen, 'The Chromatic\'s FPGA has room for five cores. Game Boy / Game Boy Color is always '
+                   'one of them; pick the other four. Systems whose core you leave out are hidden on the Chromatic '
+                   '(their games stay on the SD card). You can change this any time with INSTALL / UPDATE, which '
+                   'only rewrites the slots that change.', self.f_body_big, INK, wrap=840).pack(anchor='w')
+        self.core_choice = list(getattr(self, 'core_pick', None) or [])
+        self.keep_row = self.label(self.screen, '', self.f_pixel, INK, cursor='hand2')
+        self.keep_row.pack(anchor='w', pady=(14, 6))
+        on_click(self.keep_row, lambda e: self.toggle_core(None))
+        self.core_rows = {}
+        for key, _, label, _ in core.PICKABLE:
+            row = self.label(self.screen, '', self.f_pixel, INK, cursor='hand2')
+            row.pack(anchor='w', pady=3, padx=(24, 0))
+            on_click(row, lambda e, k=key: self.toggle_core(k))
+            self.core_rows[key] = (row, label)
+        self.core_note = self.label(self.screen, '', self.f_body, MUTED, wrap=840)
+        self.core_note.pack(anchor='w', pady=(10, 0))
+        PixelButton(self.screen, 'DONE ▶', self.cores_done, self.f_pixel, 'primary').pack(anchor='w', pady=(12, 0))
+        self.draw_cores()
+        self.fit_window()
+
+    def toggle_core(self, key):
+        if key is None:
+            self.core_choice = []
+        elif key in self.core_choice:
+            self.core_choice.remove(key)
+        else:
+            self.core_choice.append(key)
+        self.draw_cores()
+
+    def draw_cores(self):
+        keep = not self.core_choice
+        self.keep_row.configure(text=('(•) ' if keep else '( ) ') + 'KEEP THE CORES INSTALLED NOW (A NEW INSTALL GETS '
+                                + ', '.join(CORE_SHORT[k] for k in core.DEFAULT_PICK) + ')', fg=GREEN if keep else INK)
+        for key, (row, label) in self.core_rows.items():
+            on = key in self.core_choice
+            row.configure(text=('[X] ' if on else '[ ] ') + label.upper(), fg=GREEN if on else INK)
+        n = len(self.core_choice)
+        self.core_note.configure(
+            text='' if keep else (f'{n} of 4 picked.' if n != 4 else 'Four cores picked.'),
+            fg=AMBER if n and n != 4 else MUTED)
+
+    def cores_done(self):
+        if self.core_choice and len(self.core_choice) != 4:
+            messagebox.showinfo('FPGA cores', 'Pick exactly four cores, or KEEP THE CORES INSTALLED NOW.'); return
+        # Slot order follows the list of cores, not the order they were ticked.
+        self.core_pick = [k for k, _, _, _ in core.PICKABLE if k in self.core_choice] or None
+        self.show_home()
 
     # ---------- SD card library ----------
     def show_library(self):
@@ -456,7 +529,7 @@ class App:
         self.draw_routes()
         self.label(self.screen, '2. WHAT TO DO', self.f_pixel, ACCENT).pack(anchor='w', pady=(12, 4))
         for key, title, text, buttons in [
-                ('games', 'ADD GAMES', 'Pick game files (.gb .gbc .gg .sms .sg .nes .lnx .a26 .hex .arduboy .ch8) or a folder of them. Zip files are '
+                ('games', 'ADD GAMES', 'Pick game files (.gb .gbc .gg .sms .sg .nes .lnx .a26 .hex .arduboy .ch8 .a78 .a52) or a folder of them. Zip files are '
                  'fine. No need to sort them: each game is put in its system\'s folder for you.',
                  [('FILES ▶', 'files'), ('FOLDER ▶', 'folder')]),
                 ('covers', 'GET BOX ART', 'Press START. It finds box art for every game on the card that has '
@@ -526,7 +599,7 @@ class App:
         sources = []
         if operation not in ('covers', 'cheats', 'remove'):
             if operation == 'games':
-                kinds = [('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.arduboy *.ch8 *.zip'), ('All files', '*')]
+                kinds = [('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.arduboy *.ch8 *.a78 *.a52 *.zip'), ('All files', '*')]
             else:
                 kinds = [('Video clips', ' '.join('*' + e for e in sorted(library.VIDEO_EXTENSIONS))), ('All files', '*')]
             what = 'games' if operation == 'games' else 'gameplay clips'   # used in the picker titles
@@ -807,7 +880,8 @@ class App:
         if operation == 'install':
             question = ('Install Magic Trick ' + core.RELEASE + '?\n\nThe installer backs up your MCU first, then writes '
                         'Magic Trick. It takes about 15 minutes. Some steps retry a few times; that\'s normal. Keep '
-                        'the Chromatic on and plugged in. Your SD card isn\'t touched.')
+                        'the Chromatic on and plugged in. Your SD card isn\'t touched.\n\nFPGA cores: ' +
+                        self.cores_summary().lower() + ', and Game Boy / Game Boy Color.')
         else:
             question = ('Uninstall Magic Trick?\n\nThe installer backs up your MCU, puts back the ChroMagic FPGA and '
                         'switches back to the firmware you had before Magic Trick 1.0. About 10 minutes. To return '
@@ -816,7 +890,11 @@ class App:
             return
         port = self.ports[0]
         folder = Path(parent) / ('Magic-Trick-backup-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
-        self.run(operation, lambda: getattr(core, operation)(port, folder, self.log), folder)
+        if operation == 'install':
+            pick = getattr(self, 'core_pick', None)
+            self.run(operation, lambda: core.install(port, folder, self.log, pick=pick), folder)
+        else:
+            self.run(operation, lambda: getattr(core, operation)(port, folder, self.log), folder)
 
     def begin_restore(self):
         """Recovery: put back the backup made before Magic Trick was first installed. Works without
@@ -1699,7 +1777,7 @@ class App:
 
     def cart_add_games(self):
         paths = list(ask_open_filenames(title='Choose games for the cart', filetypes=[
-            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.arduboy *.ch8 *.zip'), ('All files', '*')]))
+            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.arduboy *.ch8 *.a78 *.a52 *.zip'), ('All files', '*')]))
         if not paths:
             return
         have = {g.name.lower() for g in self.cart['games']}

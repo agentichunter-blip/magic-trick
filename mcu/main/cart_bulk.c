@@ -126,6 +126,10 @@ static esp_err_t DrainDisplayTransactions(void)
     return ESP_OK;
 }
 
+/* The last bulk failure's detail, for the diagnostic log (CartBulk_LastFail). */
+static char LastFail[64];
+const char *CartBulk_LastFail(void) { return LastFail; }
+
 static esp_err_t TransactionOk(CartLinkOperation_t Operation,
                                uint16_t Address, uint8_t Value,
                                CartLinkResponse_t *pResponse)
@@ -136,6 +140,8 @@ static esp_err_t TransactionOk(CartLinkOperation_t Operation,
     {
         return Result;
     }
+    if (pResponse->Status != 0)
+        snprintf(LastFail, sizeof(LastFail), "op%u_status%u", (unsigned)Operation, (unsigned)pResponse->Status);
     return pResponse->Status == 0 ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
 }
 
@@ -155,6 +161,9 @@ static esp_err_t ReadUploadStatus(bool *pReady, uint8_t *pSequence)
         QspiUploadStatus[3] > 1 || QspiUploadStatus[5] != 0 ||
         QspiUploadStatus[6] != 0x00 || QspiUploadStatus[7] != 0x04)
     {
+        snprintf(LastFail, sizeof(LastFail), "upload_status_%02x%02x%02x%02x%02x%02x%02x%02x",
+                 QspiUploadStatus[0], QspiUploadStatus[1], QspiUploadStatus[2], QspiUploadStatus[3],
+                 QspiUploadStatus[4], QspiUploadStatus[5], QspiUploadStatus[6], QspiUploadStatus[7]);
         return ESP_ERR_INVALID_RESPONSE;
     }
     *pReady = QspiUploadStatus[3] != 0;
@@ -178,6 +187,7 @@ static esp_err_t WaitForPSRAMWriter(bool RequireSequence,
             return ESP_OK;
         }
     } while (esp_timer_get_time() < Deadline);
+    snprintf(LastFail, sizeof(LastFail), "upload_timeout_seq%u", (unsigned)ExpectedSequence);
     return ESP_ERR_TIMEOUT;
 }
 
@@ -277,6 +287,7 @@ esp_err_t CartBulk_Init(spi_device_handle_t Spi)
 
 esp_err_t CartBulk_Begin(void)
 {
+    LastFail[0] = '\0';
     if (Qspi == NULL || QspiGate == NULL)
     {
         return ESP_ERR_INVALID_STATE;

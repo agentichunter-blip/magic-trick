@@ -7,10 +7,14 @@
 #include "rom_browser_ui.h"
 #include "sd_card.h"
 #include "recent_games.h"
+#include "core_switch.h"
 
 static RomBrowserDataSource_t Source;
 static RecentGames_t History[3];
 static char CheatPath[320];
+/* The installer's core record: the Atari core in a slot or not. */
+static bool AtariInstalled;
+bool CoreSwitch_Installed(CoreSystem_t System) { return System != kCoreSystem_Atari || AtariInstalled; }
 esp_err_t RecentGames_Read(RecentSystem_t System,RecentGames_t *Games) { assert(System==kRecentGB || System==kRecentGBC || System==kRecentGG); *Games=History[System-1]; return ESP_OK; }
 static bool Mounted;
 static unsigned Mounts, Unmounts, Starts;
@@ -184,6 +188,13 @@ int main(void) {
     assert(mkdir(ROM_BROWSER_ROOT "/gb/0-F/Nested", 0700) == 0);
     assert(mkdir(ROM_BROWSER_ROOT "/GBC/M-R", 0700) == 0);
     FileAt(ROM_BROWSER_ROOT "/gb/0-F/Game.gb");
+    /* A system folder whose core isn't installed is hidden at the root. */
+    assert(mkdir(ROM_BROWSER_ROOT "/A78", 0700) == 0);
+    assert(Source.Open(&Count) == ESP_OK && Count == 2);
+    AtariInstalled = true;
+    assert(Source.Open(&Count) == ESP_OK && Count == 3 && Source.FolderPlatform(0) == kRomPlatformA78);
+    AtariInstalled = false;
+    assert(rmdir(ROM_BROWSER_ROOT "/A78") == 0);
     assert(Source.Open(&Count) == ESP_OK && Count == 2);
     assert(Source.FolderPlatform(0) == kRomPlatformGB);
     assert(Source.FolderPlatform(1) == kRomPlatformGBC);

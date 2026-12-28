@@ -806,13 +806,15 @@ static bool LynxCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_Lynx); }
 static bool NesCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_NES); }
 /* The mini core (Atari 2600, Arduboy, CHIP-8) has no USB either, like the Lynx core. */
 static bool MiniCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_Mini); }
-static bool NoUsbCoreLoaded(void) { return LynxCoreLoaded() || NesCoreLoaded() || MiniCoreLoaded(); }
+/* The Atari core (7800, 5200) neither. */
+static bool AtariCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_Atari); }
+static bool NoUsbCoreLoaded(void) { return LynxCoreLoaded() || NesCoreLoaded() || MiniCoreLoaded() || AtariCoreLoaded(); }
 static const char *NoUsbText(void)
 {
     /* Say how to get it: any Game Boy game loads the core with USB. */
     return LynxCoreLoaded() ? "NO USB IN\nLYNX GAMES:\nPLAY A GAME\nBOY GAME,\nTHEN TURN ON"
          : NesCoreLoaded()  ? "NO USB IN\nNES GAMES:\nPLAY A GAME\nBOY GAME,\nTHEN TURN ON"
-         : MiniCoreLoaded() ? "NO USB IN\nTHESE GAMES:\nPLAY A GAME\nBOY GAME,\nTHEN TURN ON" : NULL;
+         : MiniCoreLoaded() || AtariCoreLoaded() ? "NO USB IN\nTHESE GAMES:\nPLAY A GAME\nBOY GAME,\nTHEN TURN ON" : NULL;
 }
 
 esp_err_t PCBackup_Init(void)

@@ -23,9 +23,9 @@ import chip8_classics
 
 GAMES, ART, VIDEO, CHEATS = 'CHROMAGIC/BACKUPS', 'CHROMAGIC/ART', 'CHROMAGIC/VIDEO', 'CHROMAGIC/CHEATS'
 EXTENSIONS = {'.gb': 'GB', '.gbc': 'GBC', '.gg': 'GG', '.sms': 'SMS', '.sg': 'SG', '.nes': 'NES', '.lnx': 'LYNX', '.lyx': 'LYNX',
-              '.a26': 'A26', '.hex': 'ARDUBOY', '.ch8': 'CH8'}
+              '.a26': 'A26', '.hex': 'ARDUBOY', '.ch8': 'CH8', '.a78': 'A78', '.a52': 'A52'}
 SYSTEM_NAMES = {'GB': 'Game Boy', 'GBC': 'Game Boy Color', 'GG': 'Game Gear', 'SMS': 'Master System', 'SG': 'SG-1000', 'NES': 'NES', 'LYNX': 'Lynx',
-                'A26': 'Atari 2600', 'ARDUBOY': 'Arduboy', 'CH8': 'CHIP-8'}
+                'A26': 'Atari 2600', 'ARDUBOY': 'Arduboy', 'CH8': 'CHIP-8', 'A78': 'Atari 7800', 'A52': 'Atari 5200'}
 VIDEO_EXTENSIONS = {'.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v'}
 
 # Which pack catalogues to try for each system folder, in order (PACK_FORMAT.md "Shared catalogues").
@@ -44,6 +44,8 @@ PACKS = {
     'ARDUBOY': [(arduboy_art.GROUP, '')],
     # CHIP-8 games have no box art.
     'CH8': [],
+    'A78': [('atari', 'ATARI7800')],
+    'A52': [('atari', 'ATARI5200')],
 }
 ART_CREDIT = ('Box art: ScreenScraper, via the MiSTer Artwork Pack by chipster6502. ' + arduboy_art.CREDIT)
 
@@ -627,12 +629,14 @@ def existing(target, folder):
 
 def rom_crcs(name, data):
     """CRC32/size pairs a dump may be catalogued under (Lynx: also without its 64-byte .lnx header;
-    NES: also without its 16-byte iNES header, as No-Intro lists them)."""
+    NES: also without its 16-byte iNES header, as No-Intro lists them; Atari 7800: without its 128-byte A78 header)."""
     out = [(zlib.crc32(data), len(data))]
     if data[:4] == b'LYNX' and len(data) > 64:
         out.append((zlib.crc32(data[64:]), len(data) - 64))
     if data[:4] == b'NES\x1a' and len(data) > 16:
         out.append((zlib.crc32(data[16:]), len(data) - 16))
+    if data[1:10] == b'ATARI7800' and len(data) > 128:
+        out.append((zlib.crc32(data[128:]), len(data) - 128))
     return out
 
 
@@ -710,7 +714,7 @@ def add_games(target, sources, log=print, cheats=True):
     emit('step', key='lib_scan')
     games = collect_games(sources)
     if not games:
-        raise ValueError('No games found there. Pick .gb, .gbc, .gg, .sms, .sg, .nes, .lnx, .lyx, .a26, .hex, .arduboy or .ch8 files, '
+        raise ValueError('No games found there. Pick .gb, .gbc, .gg, .sms, .sg, .nes, .lnx, .lyx, .a26, .hex, .arduboy, .ch8, .a78 or .a52 files, '
                          'or zip files with them inside.')
     on_card = {}
     for path, size, system in card_games(target):

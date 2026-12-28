@@ -3,11 +3,11 @@ import hashlib, json, os, re, struct, subprocess, sys, threading, time
 from pathlib import Path
 import fpga
 
-RELEASE = '1.0.0-beta.22'          # firmware this installer installs
-INSTALLER_VERSION = '1.0.0-beta.38'
+RELEASE = '1.0.0-beta.23'          # firmware this installer installs
+INSTALLER_VERSION = '1.0.0-beta.40'
 FIRMWARE_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'firmware'
 IMAGES = {
-    'mcu': ('magic-trick-1.0.0-beta.22-mcu.bin', 'b74239a63d632ccc3509871137bf2b49fd11b73da6fba0b11af41615f02f7f26'),
+    'mcu': ('magic-trick-1.0.0-beta.23-mcu.bin', '143475e8704ef0a51aee84579e2dbbf306aabed2e829437828ffc10879ed010d'),
     'table_three_systems': ('partition-table-three-systems.bin', '20e934b5a603f40f0851baf5e5037dd36f9f1c4c2f413f6ca47757de986203a6'),
     'table_stock': ('partition-table-stock.bin', '7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820'),
     # .bin: the bytes openFPGALoader writes (the same as an .fs decodes to). GB/GBC in slot 0 is
@@ -19,6 +19,7 @@ IMAGES = {
     'fpga_nes': ('magic-trick-nes.bin', '4bebf1f0d98d82aa6a037fb673e9ed85ddf0eb9fe06830d8962a934064edb131'),
     'fpga_mini': ('magic-trick-mini.bin', '41c2f18ba7afd2ee060b729baae7f37a73c758fd7ab91db795ad446d5dcb7d3c'),
     'fpga_lynx': ('magic-trick-lynx.bin', '304040b84caf2bfaf57556769bf09356ad895f14bd8ce4399c49cfbbf698b4d0'),
+    'fpga_atari': ('magic-trick-atari.bin', '130d49d06efcc47c756b83c211afcab436b842767aa5be3644be5f9b753a69c0'),
     # Put in slot 0 while the other slots are written (see install), then replaced.
     'fpga_chromagic': ('chromagic-1.0.1-fpga.fs', '79791d915060a9898c9be6adc7ab22f298cbea9619c6bb765b8667db62c337a2'),
 }
@@ -34,9 +35,18 @@ SLOT_GB, SLOT_GG, SLOT_NES, SLOT_MINI, SLOT_LYNX = 0x000000, 0x0F0000, 0x1B0000,
 # 0x100000, Lynx 0x200000, NES 0x300000); their record names none of today's slots
 # except 0, and the GB image changed, so an update from them rewrites every core.
 SLOT_SIZE = {SLOT_GB: 0xF0000, SLOT_GG: 0xC0000, SLOT_NES: 0xC0000, SLOT_MINI: 0xC0000, SLOT_LYNX: 0xC0000}
-# The cores written before Game Boy, in order: (image, slot, label).
-OTHER_CORES = [('fpga_gg', SLOT_GG, 'Game Gear'), ('fpga_nes', SLOT_NES, 'NES'),
-               ('fpga_mini', SLOT_MINI, 'Atari 2600 / Arduboy / CHIP-8'), ('fpga_lynx', SLOT_LYNX, 'Atari Lynx')]
+# The core picker: slots 1-4 (named for their default cores above) each take one of these cores,
+# GB/GBC always being slot 0. (key, image, label, FPGA version minor = the core's identity).
+PICKABLE = [('gg', 'fpga_gg', 'Game Gear / Master System / SG-1000', 2), ('nes', 'fpga_nes', 'NES', 4),
+            ('mini', 'fpga_mini', 'Atari 2600 / Arduboy / CHIP-8', 5), ('lynx', 'fpga_lynx', 'Atari Lynx', 3),
+            ('atari', 'fpga_atari', 'Atari 7800 / Atari 5200', 6)]
+PICK_SLOTS = [SLOT_GG, SLOT_NES, SLOT_MINI, SLOT_LYNX]   # in boot-ring order
+DEFAULT_PICK = ['gg', 'nes', 'mini', 'lynx']
+CORE_IMAGE = {key: image for key, image, _, _ in PICKABLE}
+CORE_LABEL = {key: label for key, _, label, _ in PICKABLE}
+CORE_MINOR = {key: minor for key, _, _, minor in PICKABLE}
+# The cores written before Game Boy with today's default pick, in order: (image, slot, label).
+OTHER_CORES = [(CORE_IMAGE[k], slot, CORE_LABEL[k]) for k, slot in zip(DEFAULT_PICK, PICK_SLOTS)]
 # Which bundled core each FPGA slot holds, as written and verified by this installer. Reading
 # the FPGA flash back isn't repeatable while a core runs, so the installer keeps its own record
 # in an MCU flash sector that no partition uses (0x110000-0x260000 is free in both layouts).
@@ -60,12 +70,12 @@ TARGET = {'mcu': 'v' + RELEASE, 'fpga': '50.1', 'chromatic': 'Magic Trick 1.0 be
 # A JTAG reset boots the slot the running core points to next, so after installation
 # any core may be running (50.1 GB, 50.2 GG, 50.3 Lynx, 50.4 NES, 50.5 mini); a real power-on always starts
 # the Game Boy core.
-INSTALLED = dict(TARGET, fpga=('50.1', '50.2', '50.3', '50.4', '50.5'))
+INSTALLED = dict(TARGET, fpga=('50.1', '50.2', '50.3', '50.4', '50.5', '50.6'))
 
 # Applications this installer recognises in a backup. Anything else is refused.
 KNOWN_APP = re.compile(r'0\.13\.[0-8](?:-art\d+(?:-wifi\d+)?)?|three-systems-mb\d+|1\.0\.0-beta(?:\.\d+)?')
 KNOWN_RUNNING_MCU = re.compile(r'v(?:' + KNOWN_APP.pattern + r')')
-KNOWN_RUNNING_FPGA = re.compile(r'18\.\d+|50\.[12345]')
+KNOWN_RUNNING_FPGA = re.compile(r'18\.\d+|50\.[123456]')
 
 
 def image(key):
@@ -75,7 +85,7 @@ def image(key):
     if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
         raise ValueError(f'Bundled firmware {name} is missing or damaged. Extract the complete download. Nothing was written.')
     room = dict([('fpga_gb', SLOT_SIZE[SLOT_GB]), ('fpga_chromagic', SLOT_SIZE[SLOT_GB])] +
-                [(k, SLOT_SIZE[slot]) for k, slot, _ in OTHER_CORES]).get(key)
+                [(CORE_IMAGE[k], min(SLOT_SIZE[s] for s in PICK_SLOTS)) for k in CORE_IMAGE]).get(key)
     if room is not None and fpga_image_size(path) > room:
         raise ValueError(f'Bundled firmware {name} is larger than its FPGA slot. Nothing was written.')
     return path
@@ -234,9 +244,13 @@ def classify(entries):
     raise ValueError('Unsupported application layout. Nothing was written.')
 
 
-def core_record(slots):
-    """One flash sector recording {slot offset: SHA-256 of the bundled .fs written there}."""
-    body = json.dumps({f'0x{slot:06x}': digest for slot, digest in sorted(slots.items())}).encode()
+def core_record(slots, systems=None):
+    """One flash sector recording {slot offset: SHA-256 of the image written there} and, once every slot
+    is written, "systems": the core identity in each slot, slot 0 first (the MCU reads it: core_switch.c)."""
+    items = {f'0x{slot:06x}': digest for slot, digest in sorted(slots.items())}
+    if systems is not None:
+        items['systems'] = list(systems)
+    body = json.dumps(items).encode()
     blob = CORE_RECORD_MAGIC + len(body).to_bytes(2, 'little') + body + hashlib.sha256(body).digest()
     return blob + b'\xff' * (CORE_RECORD_SIZE - len(blob))
 
@@ -260,12 +274,87 @@ def parse_core_record(flash):
             if re.fullmatch(r'0x[0-9a-f]{6}', k) and isinstance(v, str) and re.fullmatch(r'[0-9a-f]{64}', v)}
 
 
-def fpga_plan(layout, running, record):
+def parse_core_systems(flash):
+    """The core picker's keys slot by slot (slot 0 is 'gb') from the record's "systems", or None. A record
+    from an installer before the picker names no systems: its slots hold the default pick if the digests say so."""
+    sector = flash[CORE_RECORD_OFFSET:CORE_RECORD_OFFSET + CORE_RECORD_SIZE]
+    record = parse_core_record(flash)
+    if not record:
+        return None
+    size = int.from_bytes(sector[8:10], 'little')
+    try:
+        systems = json.loads(sector[10:10 + size]).get('systems')
+    except (ValueError, AttributeError):
+        return None
+    by_minor = {minor: key for key, minor in CORE_MINOR.items()}
+    if systems is None:
+        default = [(CORE_IMAGE[k], slot) for k, slot in zip(DEFAULT_PICK, PICK_SLOTS)]
+        return ['gb'] + DEFAULT_PICK if all(record.get(slot) == IMAGES[image][1] for image, slot in default) else None
+    if (not isinstance(systems, list) or len(systems) != 1 + len(PICK_SLOTS) or systems[0] != 1 or
+            any(m not in by_minor for m in systems[1:]) or len(set(systems)) != len(systems)):
+        return None
+    return ['gb'] + [by_minor[m] for m in systems[1:]]
+
+
+def check_pick(pick):
+    """A pick is four different cores from PICKABLE."""
+    pick = list(pick)
+    if len(pick) != len(PICK_SLOTS) or len(set(pick)) != len(pick) or any(k not in CORE_IMAGE for k in pick):
+        raise ValueError('Pick four different cores for the four FPGA slots. Nothing was written.')
+    return pick
+
+
+def assign_slots(pick, current=None):
+    """Which picked core goes in which of slots 1-4. A core already in a slot stays there (current: the
+    keys parse_core_systems found), so changing one core rewrites one slot; new ones fill the gaps."""
+    pick = check_pick(pick)
+    out = [None] * len(PICK_SLOTS)
+    for i, key in enumerate((current or [])[1:len(PICK_SLOTS) + 1]):
+        if key in pick and key not in out:
+            out[i] = key
+    rest = [k for k in pick if k not in out]
+    return [k if k is not None else rest.pop(0) for k in out]
+
+
+NEXT_BOOT_MARKER = bytes([0xd2, 0x00, 0xff, 0xff])
+
+
+def next_boot_at(data):
+    """Offset of the multiboot next-boot word in a GW5A bitstream header (fpga/tools/set_next_boot.py)."""
+    at = data.find(NEXT_BOOT_MARKER, 0, 0x100)
+    if at < 0 or data.find(NEXT_BOOT_MARKER, at + 1, 0x100) >= 0:
+        raise ValueError('Bundled FPGA image has no next-boot address. Nothing was written.')
+    return at + 4
+
+
+def slot_image(key, slot, folder):
+    """(path, SHA-256) of a picked core's image for a slot: the bundled image, its next-boot address set
+    to the following slot (slot 4 boots GB, slot 0), so the cores form a ring in slot order."""
+    image_key = CORE_IMAGE[key]
+    path = image(image_key)
+    i = PICK_SLOTS.index(slot)
+    target = PICK_SLOTS[i + 1] if i + 1 < len(PICK_SLOTS) else SLOT_GB
+    data = bytearray(path.read_bytes())
+    at = next_boot_at(data)
+    if int.from_bytes(data[at:at + 4], 'big') == target:
+        return path, IMAGES[image_key][1]
+    data[at:at + 4] = target.to_bytes(4, 'big')
+    out = Path(folder) / f'{Path(IMAGES[image_key][0]).stem}-slot-{slot:06x}.bin'
+    out.write_bytes(data)
+    return out, hashlib.sha256(data).hexdigest()
+
+
+def fpga_plan(layout, running, record, wanted=None):
     """Which FPGA writes an install needs: (write temporary ChroMagic first, [other cores to write
-    as (image, slot, label)], write Game Boy)."""
+    as (image, slot, label)], write Game Boy). wanted: {slot: (image, SHA-256)} for slots 1-4
+    (default: today's default pick as bundled)."""
+    if wanted is None:
+        wanted = {slot: (image_key, IMAGES[image_key][1]) for image_key, slot, _ in OTHER_CORES}
+    labels = {CORE_IMAGE[k]: CORE_LABEL[k] for k in CORE_IMAGE}
     multiboot_in_slot0 = layout == 'three-systems' or (running is not None and running.get('fpga', '').startswith('50.'))
     trusted = layout == 'three-systems' and running is not None and running.get('fpga', '').startswith('50.')
-    others = [c for c in OTHER_CORES if not (trusted and record.get(c[1]) == IMAGES[c[0]][1])]
+    others = [(wanted[slot][0], slot, labels[wanted[slot][0]]) for slot in PICK_SLOTS
+              if not (trusted and record.get(slot) == wanted[slot][1])]
     gb_current = trusted and record.get(SLOT_GB) == IMAGES['fpga_gb'][1]
     # Writing another slot needs a non-multiboot core in slot 0 first, which then has to be replaced.
     temporary = bool(others) and multiboot_in_slot0
@@ -493,13 +582,13 @@ def write_record(port, folder, slots, log):
     return write_and_verify(port, CORE_RECORD_OFFSET, path, log)
 
 
-def write_record_after_fpga(port, folder, slots, log, sleep):
+def write_record_after_fpga(port, folder, slots, log, sleep, systems=None):
     """The core record after the FPGA writes: first straight away, and only if that fails after an
     FPGA restart (issue #11). The restart also restarts the MCU, which resumes the last game about
     11 s later; if that game runs on a core without USB (Lynx, mini) the port is gone for good, so
     the restart is the fallback, not the rule."""
     path = Path(folder) / 'core-record.bin'
-    path.write_bytes(core_record(slots))
+    path.write_bytes(core_record(slots, systems))
     try:
         run_tool(port, ['--before', 'default_reset', '--after', 'hard_reset', 'write_flash', '--flash_mode', 'dio',
                         '--flash_freq', '40m', '--flash_size', '4MB', hex(CORE_RECORD_OFFSET), str(path)])
@@ -704,10 +793,13 @@ def confirm(expected, log, sleep, window=CONFIRM_WINDOW):
     raise NoVersionAnswer(message) if after is None else ValueError(message)
 
 
-def install(port, backup_dir, log, sleep=time.sleep):
-    """Install or upgrade Magic Trick 1.0 beta (MCU, both FPGA cores, partition table)."""
+def install(port, backup_dir, log, sleep=time.sleep, pick=None):
+    """Install or upgrade Magic Trick 1.0 beta (MCU, the FPGA cores, partition table). pick: the four cores for
+    slots 1-4 (core picker keys); None keeps the cores installed now (a fresh install gets DEFAULT_PICK)."""
+    if pick is not None:
+        pick = check_pick(pick)
     files, running = preconditions(port, log, ['mcu', 'table_three_systems', 'fpga_gb', 'fpga_chromagic'] +
-                                   [k for k, _, _ in OTHER_CORES])
+                                   [CORE_IMAGE[k] for k in (pick or CORE_IMAGE)])
     s = Session(port, backup_dir, log, 'install', sleep)
     data, layout, app = s.backup()
     port = s.port   # can change if the backup had to restart the FPGA
@@ -715,9 +807,17 @@ def install(port, backup_dir, log, sleep=time.sleep):
     # slot 1 is partly erased the engine keeps reading it and blocks further flash access,
     # so slot 1 must only be written while a non-multiboot image is in slot 0 (fpga_plan).
     record = parse_core_record(data) if layout == 'three-systems' else {}
-    temporary, others, write_gb = fpga_plan(layout, running, record)
-    s.checkpoint('fpga_planned', core_record=record, write_chromagic=temporary, write_cores=[k for k, _, _ in others],
-                 write_gb=write_gb)
+    current = parse_core_systems(data) if layout == 'three-systems' else None
+    assignment = assign_slots(pick or (current[1:] if current else DEFAULT_PICK), current)
+    slot_files = {}
+    for key, slot in zip(assignment, PICK_SLOTS):
+        path, digest = slot_image(key, slot, s.folder)
+        slot_files[slot] = (CORE_IMAGE[key], path, digest)
+    wanted = {slot: (image_key, digest) for slot, (image_key, _, digest) in slot_files.items()}
+    temporary, others, write_gb = fpga_plan(layout, running, record, wanted)
+    log('FPGA slots: ' + ', '.join(CORE_LABEL[k] for k in assignment) + ' (and Game Boy / Game Boy Color).')
+    s.checkpoint('fpga_planned', core_record=record, cores=assignment, write_chromagic=temporary,
+                 write_cores=[k for k, _, _ in others], write_gb=write_gb)
     emit('plan', steps=['check', 'backup', 'mcu'] + (['fpga_chromagic'] if temporary else []) +
          [k for k, _, _ in others] + (['fpga_gb'] if write_gb else []) +
          (['table'] if layout == 'stock' else []) + ['confirm'])
@@ -733,8 +833,9 @@ def install(port, backup_dir, log, sleep=time.sleep):
     # 2. FPGA: the other slots first (never booted at power-on), Game Boy slot 0 last.
     steps = ([('fpga_chromagic', SLOT_GB, 'temporary ChroMagic')] if temporary else []) + others + \
             ([('fpga_gb', SLOT_GB, 'Game Boy / Game Boy Color')] if write_gb else [])
-    for key, slot, label in OTHER_CORES + [('fpga_gb', SLOT_GB, 'Game Boy / Game Boy Color')]:
+    for slot, (key, _, _) in sorted(slot_files.items()) + [(SLOT_GB, ('fpga_gb', None, None))]:
         if not any(slot == s_slot and key == s_key for s_key, s_slot, _ in steps):
+            label = 'Game Boy / Game Boy Color' if key == 'fpga_gb' else CORE_LABEL[assignment[PICK_SLOTS.index(slot)]]
             log(f'The {label} FPGA core on your Chromatic is already this version. Skipping it.')
     # Only today's slots are kept (a record from the old four-slot layout names other offsets).
     written = {slot for _, slot, _ in steps}
@@ -748,7 +849,8 @@ def install(port, backup_dir, log, sleep=time.sleep):
             emit('step', key=key)
             s.checkpoint(f'fpga_{key}_started')
             log(f'Writing the {label} FPGA core. This can take several attempts; keep USB and power connected.')
-            attempts = fpga.flash(files[key], offset, log, sleep=sleep)
+            path = slot_files[offset][1] if offset in slot_files and key == slot_files[offset][0] else files[key]
+            attempts = fpga.flash(path, offset, log, sleep=sleep)
             s.checkpoint(f'fpga_{key}_verified', **{f'{key}_attempts': attempts})
     except Exception as exc:
         s.checkpoint('partial_install_fpga_failed')
@@ -756,8 +858,8 @@ def install(port, backup_dir, log, sleep=time.sleep):
 
     if steps:
         port = write_record_after_fpga(port, s.folder, dict([(SLOT_GB, IMAGES['fpga_gb'][1])] +
-                                                            [(slot, IMAGES[k][1]) for k, slot, _ in OTHER_CORES]),
-                                       log, sleep)
+                                                            [(slot, digest) for slot, (_, _, digest) in slot_files.items()]),
+                                       log, sleep, systems=[1] + [CORE_MINOR[k] for k in assignment])
         s.checkpoint('core_record_written')
     # 3. Partition table last: this switches the MCU to the new application.
     if layout == 'stock':

@@ -18,6 +18,8 @@ enum {
 esp_err_t CartBulk_Init(spi_device_handle_t Spi);
 
 esp_err_t CartBulk_Begin(void);
+/* The last bulk-transfer failure's detail ("" if none yet), for diaglog. */
+const char *CartBulk_LastFail(void);
 void CartBulk_End(void);
 
 bool CartBulk_DisplayTransferBegin(void);

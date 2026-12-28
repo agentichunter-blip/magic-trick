@@ -12,7 +12,11 @@
  * - Mini core (Atari 2600, Arduboy, CHIP-8): 17 blocks of 1 KiB from the
  *   same engine; the image starts 'M','S','S','1', system (1-3), version 1,
  *   then its length in 64-bit words (mini_ss_adapter.sv). The cartridge type
- *   byte of the file header holds the system. */
+ *   byte of the file header holds the system.
+ * - Atari core (Atari 7800, Atari 5200): 31 blocks of 1 KiB from the same
+ *   engine; the image starts 'A','S','S','1', system (1 7800, 2 5200),
+ *   version 1, then its length in 64-bit words (atari_ss_adapter.sv). The
+ *   cartridge type byte of the file header holds the system. */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -45,6 +49,11 @@ enum {
     kStateFileMiniCoreArduboy = 2,
     kStateFileMiniVersionArduboy = 4,
     kStateFileMiniPayload = 17 * 1024,
+    /* Atari payload: "ASS1", byte 4 the system, byte 5 version 1. The file
+     * header stores 'A','S', version, system. */
+    kStateFileAtariSignature = 0x41530100,
+    kStateFileAtariVersion = 1,
+    kStateFileAtariPayload = 31 * 1024,
 };
 
 typedef enum {
@@ -53,6 +62,7 @@ typedef enum {
     kStateEngine_Lynx = 2,
     kStateEngine_NES = 3,
     kStateEngine_Mini = 4,
+    kStateEngine_Atari = 5,
 } StateEngine_t;
 
 typedef struct {

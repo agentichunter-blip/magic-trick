@@ -9,6 +9,11 @@
 #include <string.h>
 #include <strings.h>
 #include <stdatomic.h>
+#include <stdlib.h>
+#ifdef ESP_PLATFORM
+#include "esp_flash.h"
+#include "mbedtls/sha256.h"
+#endif
 
 static atomic_uchar CoreIdentity;
 static const char Namespace[] = "core_switch";
@@ -19,7 +24,7 @@ static const char ViaKey[] = "via";
 
 void CoreSwitch_ObserveVersion(uint8_t Major, uint8_t Minor)
 {
-    atomic_store(&CoreIdentity, Major == 50 && Minor >= 1 && Minor <= 5 ? Minor : 0);
+    atomic_store(&CoreIdentity, Major == 50 && Minor >= 1 && Minor <= kCoreSystem_Last ? Minor : 0);
 }
 bool CoreSwitch_IsSupported(void) { return atomic_load(&CoreIdentity) != 0; }
 CoreSystem_t CoreSwitch_Current(void) { return (CoreSystem_t)atomic_load(&CoreIdentity); }
@@ -36,13 +41,97 @@ CoreSystem_t CoreSwitch_SystemForPath(const char *Path)
     /* Atari 2600, Arduboy and CHIP-8 share the mini core. */
     if (Extension && (!strcasecmp(Extension, ".a26") || !strcasecmp(Extension, ".hex") ||
                       !strcasecmp(Extension, ".ch8"))) return kCoreSystem_Mini;
+    /* Atari 7800 and Atari 5200 share the Atari core. */
+    if (Extension && (!strcasecmp(Extension, ".a78") || !strcasecmp(Extension, ".a52"))) return kCoreSystem_Atari;
     return kCoreSystem_GB;
 }
+
+/* ---- the installed cores ----
+ * installer/core.py keeps one MCU flash sector (CORE_RECORD_OFFSET): "MTCORES1",
+ * the JSON body's length (2 bytes, little endian), the body, then its SHA-256.
+ * The body names each slot's image by hash and, from installers with the core
+ * picker, "systems": the core identity in each slot, slot 0 first. */
+enum { kRecordOffset = 0x25F000, kRecordSize = 0x1000 };
+static const uint8_t DefaultRing[kCoreSwitchSlots] = {kCoreSystem_GB, kCoreSystem_GG, kCoreSystem_NES, kCoreSystem_Mini, kCoreSystem_Lynx};
+static uint8_t Ring[kCoreSwitchSlots];
+static atomic_bool RingKnown;
+
+bool CoreSwitch_ParseRecord(const uint8_t *pSector, size_t Size, uint8_t Out[kCoreSwitchSlots])
+{
+    memcpy(Out, DefaultRing, kCoreSwitchSlots);
+    if (!pSector || Size < 10 || memcmp(pSector, "MTCORES1", 8)) return false;
+    const size_t Length = pSector[8] | pSector[9] << 8;
+    if (10 + Length + 32 > Size) return false;
+    const char *pBody = (const char *)pSector + 10;
+    const char Key[] = "\"systems\"";
+    const char *p = NULL;
+    for (size_t i = 0; i + sizeof(Key) - 1 <= Length; ++i)
+        if (!memcmp(pBody + i, Key, sizeof(Key) - 1)) { p = pBody + i + sizeof(Key) - 1; break; }
+    if (!p) return false;
+    const char *const pEnd = pBody + Length;
+    while (p < pEnd && (*p == ' ' || *p == ':')) ++p;
+    if (p >= pEnd || *p++ != '[') return false;
+    uint8_t Parsed[kCoreSwitchSlots];
+    size_t Count = 0;
+    bool Seen[kCoreSystem_Last + 1] = {false};
+    while (p < pEnd) {
+        while (p < pEnd && (*p == ' ' || *p == ',')) ++p;
+        if (p < pEnd && *p == ']') break;
+        if (p >= pEnd || *p < '0' || *p > '9' || Count == kCoreSwitchSlots) return false;
+        unsigned Value = 0;
+        while (p < pEnd && *p >= '0' && *p <= '9') Value = Value * 10 + (unsigned)(*p++ - '0');
+        /* Each core at most once, GB/GBC only in slot 0. */
+        if (Value < kCoreSystem_GB || Value > kCoreSystem_Last || Seen[Value] ||
+            (Count == 0) != (Value == kCoreSystem_GB)) return false;
+        Seen[Value] = true;
+        Parsed[Count++] = (uint8_t)Value;
+    }
+    if (p >= pEnd || Count != kCoreSwitchSlots) return false;
+    memcpy(Out, Parsed, kCoreSwitchSlots);
+    return true;
+}
+
+void CoreSwitch_SetRing(const uint8_t NewRing[kCoreSwitchSlots])
+{
+    memcpy(Ring, NewRing ? NewRing : DefaultRing, kCoreSwitchSlots);
+    atomic_store(&RingKnown, true);
+}
+
+static void LoadRing(void)
+{
+    if (atomic_load(&RingKnown)) return;
+    uint8_t NewRing[kCoreSwitchSlots];
+    memcpy(NewRing, DefaultRing, kCoreSwitchSlots);
+#ifdef ESP_PLATFORM
+    uint8_t *pSector = malloc(kRecordSize);
+    if (pSector && esp_flash_read(NULL, pSector, kRecordOffset, kRecordSize) == ESP_OK) {
+        const size_t Length = pSector[8] | pSector[9] << 8;
+        uint8_t Digest[32];
+        /* Only a record the installer wrote whole (its hash matches). */
+        if (!memcmp(pSector, "MTCORES1", 8) && 10 + Length + 32 <= kRecordSize &&
+            mbedtls_sha256(pSector + 10, Length, Digest, 0) == 0 && !memcmp(Digest, pSector + 10 + Length, 32))
+            (void)CoreSwitch_ParseRecord(pSector, kRecordSize, NewRing);
+    }
+    free(pSector);
+    printf("CORE_SWITCH ring=%u,%u,%u,%u,%u\n", NewRing[0], NewRing[1], NewRing[2], NewRing[3], NewRing[4]);
+#endif
+    CoreSwitch_SetRing(NewRing);
+}
+
+bool CoreSwitch_Installed(CoreSystem_t System)
+{
+    LoadRing();
+    for (size_t i = 0; i < kCoreSwitchSlots; ++i)
+        if (Ring[i] == System) return true;
+    return false;
+}
+
 CoreSystem_t CoreSwitch_NextCore(CoreSystem_t System)
 {
-    return System == kCoreSystem_GB ? kCoreSystem_GG : System == kCoreSystem_GG ? kCoreSystem_NES :
-        System == kCoreSystem_NES ? kCoreSystem_Mini : System == kCoreSystem_Mini ? kCoreSystem_Lynx :
-        System == kCoreSystem_Lynx ? kCoreSystem_GB : kCoreSystem_None;
+    LoadRing();
+    for (size_t i = 0; i < kCoreSwitchSlots; ++i)
+        if (Ring[i] == System) return (CoreSystem_t)Ring[(i + 1) % kCoreSwitchSlots];
+    return kCoreSystem_None;
 }
 static esp_err_t ClearPending(void)
 {
@@ -107,7 +196,7 @@ esp_err_t CoreSwitch_TakePendingTarget(char Path[LAST_GAME_PATH_SIZE], uint8_t *
     if (Result == ESP_OK && !LastGame_ValidPath(Path) && !CartStore_IsCartPath(Path)) Result = ESP_ERR_INVALID_ARG;
     if (Result != ESP_OK) Path[0] = 0;
     if (Result == ESP_OK && pTarget)
-        *pTarget = Via >= kCoreSystem_GB && Via <= kCoreSystem_Mini ? (CoreSystem_t)Via : CoreSwitch_SystemForPath(Path);
+        *pTarget = Via >= kCoreSystem_GB && Via <= kCoreSystem_Last ? (CoreSystem_t)Via : CoreSwitch_SystemForPath(Path);
     return Result;
 }
 esp_err_t CoreSwitch_TakePending(char Path[LAST_GAME_PATH_SIZE])
@@ -117,7 +206,7 @@ esp_err_t CoreSwitch_TakePending(char Path[LAST_GAME_PATH_SIZE])
 static const char *Name(CoreSystem_t System)
 {
     return System == kCoreSystem_GG ? "GG" : System == kCoreSystem_Lynx ? "LYNX" : System == kCoreSystem_NES ? "NES" :
-        System == kCoreSystem_Mini ? "MINI" : "GB_GBC";
+        System == kCoreSystem_Mini ? "MINI" : System == kCoreSystem_Atari ? "ATARI" : "GB_GBC";
 }
 static esp_err_t Reload(const char *Path, uint8_t Hops, CoreSystem_t Target)
 {
@@ -125,6 +214,8 @@ static esp_err_t Reload(const char *Path, uint8_t Hops, CoreSystem_t Target)
     if (!CoreSwitch_IsSupported()) return ESP_ERR_NOT_SUPPORTED;
     if (Target == kCoreSystem_None) Target = CoreSwitch_SystemForPath(Path);
     if (CoreSwitch_IsCore(Target)) return ESP_ERR_INVALID_STATE;
+    /* A core the installer didn't put in a slot is never reached: don't hop around the ring for it. */
+    if (!CoreSwitch_Installed(Target)) return ESP_ERR_NOT_FOUND;
     if (Hops > kCoreSwitchMaxHops) return ESP_ERR_INVALID_STATE;
     nvs_handle_t Handle;
     esp_err_t Result = nvs_open(Namespace, NVS_READWRITE, &Handle);

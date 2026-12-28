@@ -1,0 +1,11 @@
+impl/
+build.log
+build.time
+syn/*/impl/
+syn/*/syn.log
+tests/sim/build/
+*.cf
+# made by a52-rtl/make_gowin.sh from vendor/Atari800_MiSTer
+a52-rtl/gowin/
+# a commercial-style title screen with a third-party logo: local test only, never published
+tests/sim/roms/a78_title.a78

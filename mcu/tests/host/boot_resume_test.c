@@ -54,7 +54,7 @@ esp_err_t nvs_commit(nvs_handle_t H) {
 void nvs_close(nvs_handle_t H) { assert(H==1 && HandleOpen); HandleOpen=false; }
 
 static bool PC, PCActive, Visible, Active, Busy, Present, UnknownCart, BadReply;
-static bool NoButtons, RequestFailed, FailLoad, FailStart, ManualMenu, ManualLoad;
+static bool NoButtons, RequestFailed, FailLoad, FailLoadOnce, FailStart, ManualMenu, ManualLoad;
 static unsigned Starts, Pings, ButtonRequests, SleepLocks, MenuOpens, Sequence, Clock;
 static unsigned BAt, BReleaseAt, InsertAt, AckAt;
 static bool PulseRejected;
@@ -104,7 +104,7 @@ esp_err_t VirtualCart_Start(const char *Path) {
 }
 void vTaskDelay(TickType_t Ticks) {
     Clock+=Ticks;
-    if(Busy && Starts) { Busy=false; Active=!FailLoad; }
+    if(Busy && Starts) { Busy=false; Active=!FailLoad && !(FailLoadOnce && Starts==1); }
 }
 uint32_t Button_GetSnapshot(uint16_t *Out) { *Out=Held; return Sequence; }
 esp_err_t FPGA_Tx_RequestButtons(void) {
@@ -141,7 +141,7 @@ static void Reset(void) {
     assert(!SleepLocks && !HandleOpen && !Bulk && !Entered);
     SwitchPath[0]=0;SwitchResult=ESP_ERR_NVS_NOT_FOUND;SwitchTarget=true;
     PC=PCActive=Visible=Active=Busy=Present=UnknownCart=BadReply=false;
-    NoButtons=RequestFailed=FailLoad=FailStart=ManualMenu=ManualLoad=false;
+    NoButtons=RequestFailed=FailLoad=FailLoadOnce=FailStart=ManualMenu=ManualLoad=false;
     Starts=Pings=ButtonRequests=MenuOpens=Sequence=Clock=0; Held=0;
     BAt=InsertAt=~0u; BReleaseAt=15; AckAt=0; PulseRejected=false; ReadFailed=ExitFailed=UnstableHeader=false; EmptyValue=0xf0; HeaderReads=Enters=Exits=0; MagicCart=false; CartGames=1; DirectoryReads=0; strcpy(Stored,Game); StartedPath[0]=0; StartUpMenu=false;
     CardMode=false; CardPulses=CardHides=0;
@@ -286,11 +286,17 @@ int main(void) {
     assert(BootResume_ShowSwitchCard(CardHide) && Visible && CardPulses==1 && !CardHides);
     BootResume_Run(NULL);
     assert(Starts==1 && !strcmp(StartedPath,Game) && CardHides==1 && CardPulses==2 && !Visible && !SleepLocks);
-    /* A failed load leaves the overlay up as the menu (no second toggle). */
+    /* A failed load is tried once more, then leaves the overlay up as the
+     * menu (no second toggle). */
     Reset(); CardMode=true; strcpy(SwitchPath,Game); SwitchResult=ESP_OK; FailLoad=true;
     assert(BootResume_ShowSwitchCard(CardHide));
     BootResume_Run(NULL);
-    assert(Starts==1 && CardHides==1 && CardPulses==1 && Visible && !SleepLocks);
+    assert(Starts==2 && CardHides==1 && CardPulses==1 && Visible && !SleepLocks);
+    /* A load that fails once and then works shows the game. */
+    Reset(); CardMode=true; strcpy(SwitchPath,Game); SwitchResult=ESP_OK; FailLoadOnce=true;
+    assert(BootResume_ShowSwitchCard(CardHide));
+    BootResume_Run(NULL);
+    assert(Starts==2 && !strcmp(StartedPath,Game) && CardHides==1 && CardPulses==2 && !Visible && !SleepLocks);
     /* No pending switch: no card. */
     Reset(); CardMode=true; assert(!BootResume_ShowSwitchCard(CardHide) && !CardPulses);
 

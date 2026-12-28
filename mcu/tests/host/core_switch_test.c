@@ -113,7 +113,33 @@ int main(void) {
  assert(CoreSwitch_SystemForPath("/x/Game.SG")==kCoreSystem_GG);
  CoreSwitch_ObserveVersion(50,4);assert(CoreSwitch_IsCore(kCoreSystem_NES));
  CoreSwitch_ObserveVersion(50,5);assert(CoreSwitch_IsCore(kCoreSystem_Mini));
- CoreSwitch_ObserveVersion(50,6);assert(!CoreSwitch_IsSupported());
+ CoreSwitch_ObserveVersion(50,6);assert(CoreSwitch_IsCore(kCoreSystem_Atari));
+ CoreSwitch_ObserveVersion(50,7);assert(!CoreSwitch_IsSupported());
+ assert(CoreSwitch_SystemForPath("/x/Game.A78")==kCoreSystem_Atari && CoreSwitch_SystemForPath("/x/Game.a52")==kCoreSystem_Atari);
+ /* No record (an older install): the five classic cores, no Atari core; its games are refused, no reload. */
+ assert(CoreSwitch_Installed(kCoreSystem_Lynx) && !CoreSwitch_Installed(kCoreSystem_Atari));
+ Reset();assert(CoreSwitch_Request("/sdcard/CHROMAGIC/BACKUPS/A78/Game.a78")==ESP_ERR_NOT_FOUND && !Sends && !Stored[0]);
+ /* The core picker's record: the Atari core in the mini core's slot. */
+ {
+  static uint8_t Sector[4096];
+  const char Body[]="{\"0x000000\": \"ab\", \"systems\": [1, 2, 4, 6, 3]}";
+  memset(Sector,0xff,sizeof(Sector));memcpy(Sector,"MTCORES1",8);
+  Sector[8]=(uint8_t)(sizeof(Body)-1);Sector[9]=0;memcpy(Sector+10,Body,sizeof(Body)-1);
+  uint8_t Ring[kCoreSwitchSlots];
+  assert(CoreSwitch_ParseRecord(Sector,sizeof(Sector),Ring) && Ring[3]==kCoreSystem_Atari && Ring[4]==kCoreSystem_Lynx);
+  CoreSwitch_SetRing(Ring);
+  assert(CoreSwitch_Installed(kCoreSystem_Atari) && !CoreSwitch_Installed(kCoreSystem_Mini));
+  assert(CoreSwitch_NextCore(kCoreSystem_NES)==kCoreSystem_Atari && CoreSwitch_NextCore(kCoreSystem_Atari)==kCoreSystem_Lynx);
+  /* Anything unexpected keeps the classic ring: GB not first, a core twice, too few, a bad number, no list. */
+  const char *Bad[]={"{\"systems\": [2, 1, 4, 6, 3]}","{\"systems\": [1, 2, 2, 6, 3]}","{\"systems\": [1, 2, 4, 6]}",
+                     "{\"systems\": [1, 2, 4, 9, 3]}","{\"0x000000\": \"ab\"}","{\"systems\": [1, 2, 4, 6, 3"};
+  for(size_t i=0;i<sizeof(Bad)/sizeof(Bad[0]);++i) {
+   const size_t n=strlen(Bad[i]);Sector[8]=(uint8_t)n;memcpy(Sector+10,Bad[i],n);
+   assert(!CoreSwitch_ParseRecord(Sector,sizeof(Sector),Ring) && Ring[3]==kCoreSystem_Mini);
+  }
+  memcpy(Sector,"MTCORES0",8);assert(!CoreSwitch_ParseRecord(Sector,sizeof(Sector),Ring));
+  CoreSwitch_SetRing(NULL);assert(!CoreSwitch_Installed(kCoreSystem_Atari));
+ }
  Stored[0]=0;StoredHops=-1;
  puts("PASS: durable handoff, reset consumption, no retry loops, NVS and UART failures");
 }

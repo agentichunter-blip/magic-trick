@@ -7,6 +7,8 @@
 #include "lynx_rom.h"
 #include "nes_rom.h"
 #include "mini_rom.h"
+#include "atari_rom.h"
+#include "atari5200_bios.h"
 #include "lynx_hle.h"
 #ifdef ESP_PLATFORM
 #include "diag_log.h"
@@ -93,6 +95,10 @@ enum {
      * Lynx core's state engine with 17 KiB images, staged at 0x200000 (above
      * the largest game, 512 KiB from window offset 0x1000). */
     kMiniStateRomAddress = 0x200000,
+    /* Atari core (7800, 5200; atari_board_core.sv): the same engine with 31 KiB
+     * images, staged at 0x200000 (above the largest game, a 1 MiB 7800 board
+     * plus its header from window offset 0x1000). */
+    kAtariStateRomAddress = 0x200000,
     /* State blocks are 0-64; the panel framebuffer (diagnostics) is 80-124. */
     kLynxScreenBlock = 80,
     kLynxFlagBios = 0x01,
@@ -160,26 +166,31 @@ typedef struct {
     LynxRomInfo_t LynxRom;
     bool Nes;
     NesRomInfo_t NesRom;
-    bool Mini;      /* mini core: .a26, .sv, .ch8 */
+    bool Mini;      /* mini core: .a26, .hex, .ch8 */
     MiniRomInfo_t MiniRom;
+    bool Atari;     /* Atari core: .a78, .a52 */
+    AtariRomInfo_t AtariRom;
     char Title[17];
 } VirtualCartInfo_t;
 
 /* Core identity byte in the status response (byte 3): 0 GB/GBC, 'G' Game
- * Gear, 'L' Atari Lynx, 'N' NES, 'M' mini core. */
+ * Gear, 'L' Atari Lynx, 'N' NES, 'M' mini core, 'A' Atari core. */
 static uint8_t CoreTag(const VirtualCartInfo_t *pInfo)
 {
-    return pInfo->GameGear ? 0x47 : pInfo->Lynx ? 0x4c : pInfo->Nes ? 0x4e : pInfo->Mini ? 0x4d : 0;
+    return pInfo->GameGear ? 0x47 : pInfo->Lynx ? 0x4c : pInfo->Nes ? 0x4e : pInfo->Mini ? 0x4d : pInfo->Atari ? 0x41 : 0;
 }
 /* Cores whose games use the Game Gear / Lynx style engine (start, frame
  * wait, freeze-and-copy save states). */
 static bool EngineCore(const VirtualCartInfo_t *pInfo)
 {
-    return pInfo->GameGear || pInfo->Lynx || pInfo->Nes || pInfo->Mini;
+    return pInfo->GameGear || pInfo->Lynx || pInfo->Nes || pInfo->Mini || pInfo->Atari;
 }
 
-/* Cores without a USB console (Lynx, mini): state problems go to the diagnostic log. */
-static inline bool NoConsoleCore(void) { return CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_Mini); }
+/* Cores without a USB console (Lynx, mini, Atari): state problems go to the diagnostic log. */
+static inline bool NoConsoleCore(void)
+{
+    return CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_Mini) || CoreSwitch_IsCore(kCoreSystem_Atari);
+}
 
 static const char *TAG = "VirtualCart";
 static const char *RomDirectory = "/sdcard/CHROMAGIC/BACKUPS/";
@@ -410,7 +421,7 @@ static esp_err_t ResolvePath(const char *pInput, char Output[kPathSize])
         (strcasecmp(pDot, ".gb") != 0 && strcasecmp(pDot, ".gbc") != 0 && strcasecmp(pDot, ".gg") != 0 &&
          strcasecmp(pDot, ".sms") != 0 && strcasecmp(pDot, ".sg") != 0 && strcasecmp(pDot, ".nes") != 0 &&
          strcasecmp(pDot, ".lnx") != 0 && strcasecmp(pDot, ".lyx") != 0 && strcasecmp(pDot, ".o") != 0 &&
-         !MiniRom_SystemForPath(Output)))
+         !MiniRom_SystemForPath(Output) && !AtariRom_SystemForPath(Output)))
     {
         return ESP_ERR_NOT_SUPPORTED;
     }
@@ -884,6 +895,42 @@ static esp_err_t UploadMini(FILE *pRom, const VirtualCartInfo_t *pInfo, UploadMo
         if (Mode == kUploadCapture) CartStore_StageBlock(kRomBase + kMiniFileAddress + Offset, TransferBuffer);
         ESP_RETURN_ON_ERROR(CartBulk_WritePSRAMBlock(kRomBase + kMiniFileAddress + Offset, TransferBuffer),
                             TAG, "mini ROM upload");
+        RomBrowserUI_SetProgress(Offset + Count, Size);
+    }
+    return ESP_OK;
+}
+
+/* Atari core: the 4 KiB info block (atari_rom.h; a 5200 game's BIOS in its
+ * second half) at the window start, the game file from window offset 0x1000. */
+static esp_err_t UploadAtari(FILE *pRom, const VirtualCartInfo_t *pInfo, UploadMode_t Mode, uint32_t ReplayCrc)
+{
+    const uint32_t Size = pInfo->AtariRom.Size;
+    if (Mode == kUploadReplay) return ReplayStaged(ReplayCrc, Size);
+    for (uint32_t Offset = 0; Offset < kAtariInfoBytes; Offset += sizeof(TransferBuffer))
+    {
+        memset(TransferBuffer, 0, sizeof(TransferBuffer));
+        if (Offset == 0) AtariRom_InfoBlock(&pInfo->AtariRom, TransferBuffer);
+        if (pInfo->AtariRom.System == kAtariSystem5200 && Offset >= kAtariBiosOffset &&
+            Offset < kAtariBiosOffset + kAtariBiosBytes)
+            memcpy(TransferBuffer, kAtari5200Bios + (Offset - kAtariBiosOffset), sizeof(TransferBuffer));
+        if (Mode == kUploadCapture) CartStore_StageBlock(kRomBase + Offset, TransferBuffer);
+        ESP_RETURN_ON_ERROR(CartBulk_WritePSRAMBlock(kRomBase + Offset, TransferBuffer), TAG, "atari info");
+    }
+    printf("ATARI_ROM system=%s size=%lu type=0x%02x cart=0x%04x mapper=%u flags=0x%02x\n",
+           AtariRom_SystemName(pInfo->AtariRom.System), (unsigned long)Size, (unsigned)pInfo->AtariRom.Type,
+           (unsigned)pInfo->AtariRom.CartType, (unsigned)pInfo->AtariRom.Mapper, (unsigned)pInfo->AtariRom.Flags);
+    GGRomCrc = 0;
+    if (fseek(pRom, 0, SEEK_SET)) return ESP_FAIL;
+    for (uint32_t Offset = 0; Offset < Size; Offset += sizeof(TransferBuffer))
+    {
+        const size_t Count = Size - Offset < sizeof(TransferBuffer) ? Size - Offset : sizeof(TransferBuffer);
+        memset(TransferBuffer, 0, sizeof(TransferBuffer));
+        if (fread(TransferBuffer, 1, Count, pRom) != Count) return ESP_FAIL;
+        /* The file's CRC identifies the game in its save-state files. */
+        GGRomCrc = StateFile_Crc32(GGRomCrc, TransferBuffer, Count);
+        if (Mode == kUploadCapture) CartStore_StageBlock(kRomBase + kAtariFileAddress + Offset, TransferBuffer);
+        ESP_RETURN_ON_ERROR(CartBulk_WritePSRAMBlock(kRomBase + kAtariFileAddress + Offset, TransferBuffer),
+                            TAG, "atari ROM upload");
         RomBrowserUI_SetProgress(Offset + Count, Size);
     }
     return ESP_OK;
@@ -2340,6 +2387,9 @@ static esp_err_t StartAndWaitForFrame(const VirtualCartInfo_t *pInfo,
     return ESP_ERR_TIMEOUT;
 }
 
+/* The load step that failed, for the diagnostic log (diaglog). */
+static const char *LoadStep = "";
+
 static esp_err_t RunLoad(const char *pPath)
 {
     esp_err_t Result = ESP_FAIL;
@@ -2351,6 +2401,7 @@ static esp_err_t RunLoad(const char *pPath)
     bool SwitchRequested = false;
     VirtualCartInfo_t Info = {0};
     LoadFailDetail[0] = '\0';
+    LoadStep = "mount";
     char SelectedSavePath[kPathSize] = {0};
     char SelectedRtcPath[kPathSize] = {0};
     uint32_t RtcState = 0;
@@ -2419,6 +2470,7 @@ static esp_err_t RunLoad(const char *pPath)
     Info.Lynx=CoreSwitch_SystemForPath(pPath)==kCoreSystem_Lynx;
     Info.Nes=CoreSwitch_SystemForPath(pPath)==kCoreSystem_NES;
     Info.Mini=CoreSwitch_SystemForPath(pPath)==kCoreSystem_Mini;
+    Info.Atari=CoreSwitch_SystemForPath(pPath)==kCoreSystem_Atari;
 
     if (!ViaGB) pRom = fopen(pPath, "rb");
     if (!ViaGB && pRom == NULL)
@@ -2470,6 +2522,15 @@ static esp_err_t RunLoad(const char *pPath)
         Info.RomSize=Info.MiniRom.Size;
         Info.MappedRomSize=Info.RomSize;
         snprintf(Info.Title,sizeof(Info.Title),"%s",MiniRom_SystemName(Info.MiniRom.System));
+    } else if (Info.Atari) {
+        Result=AtariRom_Inspect(pRom,pPath,&Info.AtariRom);
+        if (Result==ESP_ERR_INVALID_SIZE)
+            (void)snprintf(LoadFailDetail,sizeof(LoadFailDetail),"%s FILE:\nWRONG SIZE",
+                           AtariRom_SystemName(AtariRom_SystemForPath(pPath)));
+        Info.RomSize=Info.AtariRom.Size;
+        Info.MappedRomSize=Info.RomSize;
+        /* The state file identifies the game by title (system), size and CRC. */
+        snprintf(Info.Title,sizeof(Info.Title),"%s",AtariRom_SystemName(Info.AtariRom.System));
     } else if (Info.GameGear) {
         if (Replay) { Info.RomSize=ReplaySize; Result=ESP_OK; }
         else Result=GGRom_InspectSystem(pRom,&Info.RomSize,Info.Sms);
@@ -2491,9 +2552,11 @@ static esp_err_t RunLoad(const char *pPath)
            (unsigned long)Info.RomSize, (unsigned long)Info.RamSize,
            Info.Mbc1m ? 1u : 0u);
 
+    LoadStep = "bulk_begin";
     Result = CartBulk_Begin();
     if (Result != ESP_OK) goto Cleanup;
     BulkOpen = true;
+    LoadStep = "status";
     /* Reject mismatched images before preparing/resetting or writing memory.
      * A legacy GB FPGA has zero in the high status byte. */
     CartLinkResponse_t identity={0};
@@ -2528,6 +2591,7 @@ static esp_err_t RunLoad(const char *pPath)
                 Result = Info.Lynx ? UploadLynx(pRom, &Info, pPath, kUploadCapture, 0)
                        : Info.Nes ? UploadNes(pRom, &Info, kUploadCapture, 0)
                        : Info.Mini ? UploadMini(pRom, &Info, kUploadCapture, 0)
+                       : Info.Atari ? UploadAtari(pRom, &Info, kUploadCapture, 0)
                                   : UploadGGOnce(pRom, &Info, kUploadCapture, 0);
             if (Result == ESP_OK) Result = CartStore_StageCommit(GGRomCrc);
             if (Result != ESP_OK) goto Cleanup;
@@ -2543,17 +2607,21 @@ static esp_err_t RunLoad(const char *pPath)
     }
 
     VirtualDisturbed = true;
+    LoadStep = "prepare";
     Result = PrepareAndWaitForReset(&Info, &RtcSupported);
     if (Result != ESP_OK) goto Cleanup;
     SetActive(false);
     ClearActiveSave();
 
+    LoadStep = "upload";
     if (Info.Lynx)
         Result = UploadLynx(pRom, &Info, pPath, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
     else if (Info.Nes)
         Result = UploadNes(pRom, &Info, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
     else if (Info.Mini)
         Result = UploadMini(pRom, &Info, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
+    else if (Info.Atari)
+        Result = UploadAtari(pRom, &Info, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
     else if (Info.GameGear && FromCart)
         Result = UploadGGOnce(pRom, &Info, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
     else
@@ -2574,7 +2642,7 @@ static esp_err_t RunLoad(const char *pPath)
         if (CoreSwitch_IsCore(Info.Nes ? kCoreSystem_NES : kCoreSystem_GG)) Result=GGCheats_Install(&Cheats);
         else if(Cheats.Count) Result=ESP_ERR_NOT_SUPPORTED;
         if(Result!=ESP_OK) goto Cleanup;
-    } else if (!Info.Lynx && !Info.Mini) {
+    } else if (!Info.Lynx && !Info.Mini && !Info.Atari) {
         /* GameShark / Action Replay codes go to the Game Boy core's engine, replaced on every launch.
          * A Game Boy core without the engine (an older install) still runs games that use none. */
         const esp_err_t Codes = CoreSwitch_IsCore(kCoreSystem_GB) ? GBCheats_Install(&Cheats) : ESP_ERR_NOT_SUPPORTED;
@@ -2583,6 +2651,7 @@ static esp_err_t RunLoad(const char *pPath)
             if (Cheats.RamCount) { Result = Codes; goto Cleanup; }
         }
     }
+    LoadStep = "save";
     Result = UploadSave(pPath, &Info, SelectedSavePath);
     if (Result != ESP_OK) goto Cleanup;
     bool GGArmed = false, GGEnabled = false;
@@ -2604,8 +2673,10 @@ static esp_err_t RunLoad(const char *pPath)
     {
         printf("VIRTUAL_CART_RTC=UNSUPPORTED reason=fpga-capability\n");
     }
+    LoadStep = "start";
     Result = StartAndWaitForFrame(&Info, RtcState, &RtcSupported);
     if (Result != ESP_OK) goto Cleanup;
+    LoadStep = "after_start";
     if (GGArmed)
     {
         /* Never run (and later save over) a game whose save did not load. */
@@ -2687,6 +2758,7 @@ Cleanup:
         if (Info.Lynx) { DiagLog_Append("lynx load PASS %s", Info.Title); LynxDiagMaybeStart(); }
         /* No USB console in the mini core either. */
         if (Info.Mini) DiagLog_Append("mini load PASS %s %s", Info.Title, pPath);
+        if (Info.Atari) DiagLog_Append("atari load PASS %s %s", Info.Title, pPath);
         /* Cartridge games often land on a core whose console can't be watched (a
          * core switch, or no USB on Lynx): note the outcome for diaglog. */
         if (CartStore_IsCartPath(pPath)) DiagLog_Append("cart load PASS %s %s", Info.Title, Replay ? "replay" : "direct");
@@ -2722,6 +2794,7 @@ Cleanup:
 #ifdef ESP_PLATFORM
         if (Info.Lynx || CoreSwitch_IsCore(kCoreSystem_Lynx)) DiagLog_Append("lynx load FAIL %s %s", esp_err_to_name(Result), pPath);
         else if (Info.Mini || CoreSwitch_IsCore(kCoreSystem_Mini)) DiagLog_Append("mini load FAIL %s %s", esp_err_to_name(Result), pPath);
+        else if (Info.Atari || CoreSwitch_IsCore(kCoreSystem_Atari)) DiagLog_Append("atari load FAIL %s step=%s bulk=%s %s", esp_err_to_name(Result), LoadStep, CartBulk_LastFail(), pPath);
         else if (CartStore_IsCartPath(pPath)) DiagLog_Append("cart load FAIL %s %s", esp_err_to_name(Result), pPath);
 #endif
         if (LoadFailDetail[0] != '\0') RomBrowserUI_SetErrorText(LoadFailDetail);
@@ -2966,10 +3039,10 @@ static void ActiveStateGame(StateFileGame_t *pGame)
     if (EngineCore(&ActiveInfo))
     {
         pGame->RamSize = 0;
-        /* Mini core: the system (1-3) is part of the game's identity. */
-        pGame->CartType = ActiveInfo.Mini ? ActiveInfo.MiniRom.System : 0;
+        /* Mini and Atari cores: the system is part of the game's identity. */
+        pGame->CartType = ActiveInfo.Mini ? ActiveInfo.MiniRom.System : ActiveInfo.Atari ? ActiveInfo.AtariRom.System : 0;
         pGame->Engine = ActiveInfo.Lynx ? kStateEngine_Lynx : ActiveInfo.Nes ? kStateEngine_NES :
-            ActiveInfo.Mini ? kStateEngine_Mini : kStateEngine_GameGear;
+            ActiveInfo.Mini ? kStateEngine_Mini : ActiveInfo.Atari ? kStateEngine_Atari : kStateEngine_GameGear;
     }
 }
 
@@ -3103,7 +3176,8 @@ static esp_err_t ImportStateFromSd(unsigned Slot)
         const uint32_t Base = Game.Engine == kStateEngine_GameGear ? kRomBase + kGGStateRomAddress :
             Game.Engine == kStateEngine_Lynx ? kRomBase + kLynxStateRomAddress :
             Game.Engine == kStateEngine_NES ? kRomBase + kNesStateRomAddress :
-            Game.Engine == kStateEngine_Mini ? kRomBase + kMiniStateRomAddress : kStateSlotBase;
+            Game.Engine == kStateEngine_Mini ? kRomBase + kMiniStateRomAddress :
+            Game.Engine == kStateEngine_Atari ? kRomBase + kAtariStateRomAddress : kStateSlotBase;
         Result = CartBulk_WritePSRAMBlock(Base + Offset, TransferBuffer);
     }
     if (Result == ESP_OK && fgetc(pFile) != EOF) Result = ESP_ERR_INVALID_SIZE;
@@ -3116,7 +3190,7 @@ static esp_err_t ImportStateFromSd(unsigned Slot)
     if (Result != ESP_OK) return Result;
     /* Game Gear: staged and verified; the caller asks the FPGA to load it. */
     if (Game.Engine == kStateEngine_GameGear || Game.Engine == kStateEngine_Lynx || Game.Engine == kStateEngine_NES ||
-        Game.Engine == kStateEngine_Mini) return ESP_OK;
+        Game.Engine == kStateEngine_Mini || Game.Engine == kStateEngine_Atari) return ESP_OK;
 
     CartLinkResponse_t Response = {0};
     ESP_RETURN_ON_ERROR(VirtualCommand(kVirtualCommandStateImport, NULL, &Response),
@@ -3338,7 +3412,8 @@ static esp_err_t GGStateCapture(bool load, unsigned slot)
     if (ActiveInfo.GameGear && RestoreGGRomMirror() != ESP_OK) printf("STATE_GG_MIRROR=FAIL\n");
     printf("STATE_FILE_LOAD=PASS path=%s bytes=%u\n", ActiveStatePath[slot - 1],
            (unsigned)(ActiveInfo.Lynx ? kStateFileLynxPayload : ActiveInfo.Nes ? kStateFileNesPayload :
-                      ActiveInfo.Mini ? kStateFileMiniPayload : kStateFileGameGearPayload));
+                      ActiveInfo.Mini ? kStateFileMiniPayload : ActiveInfo.Atari ? kStateFileAtariPayload :
+                      kStateFileGameGearPayload));
 cleanup:
     if (frozen && (!submitted || !StateUncertain))
     {

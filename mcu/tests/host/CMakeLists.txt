@@ -265,6 +265,10 @@ add_executable(nes_rom_test nes_rom_test.c)
 add_test(NAME nes_rom_header COMMAND nes_rom_test)
 target_link_libraries(nes_rom_test PRIVATE lvgl_host m)
 
+add_executable(atari_rom_test atari_rom_test.c)
+add_test(NAME atari_rom_info COMMAND atari_rom_test)
+target_link_libraries(atari_rom_test PRIVATE lvgl_host m)
+
 add_executable(mini_rom_test mini_rom_test.c)
 add_test(NAME mini_rom_info COMMAND mini_rom_test)
 target_compile_definitions(mini_rom_test PRIVATE MINI_SS_TABLE="${CMAKE_CURRENT_LIST_DIR}/../../../fpga/cores/mini/generated/mini_ss_table.vh")

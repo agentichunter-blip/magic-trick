@@ -38,7 +38,8 @@ static uint32_t EngineSignature(const StateFileGame_t *pGame)
     return pGame->Engine == kStateEngine_GameGear ? kStateFileGameGearSignature :
         pGame->Engine == kStateEngine_Lynx ? kStateFileLynxSignature :
         pGame->Engine == kStateEngine_NES ? kStateFileNesSignature :
-        pGame->Engine == kStateEngine_Mini ? kStateFileMiniSignature | pGame->CartType : kStateFileEngineSignature;
+        pGame->Engine == kStateEngine_Mini ? kStateFileMiniSignature | pGame->CartType :
+        pGame->Engine == kStateEngine_Atari ? kStateFileAtariSignature | pGame->CartType : kStateFileEngineSignature;
 }
 
 uint32_t StateFile_GamePayloadLength(const StateFileGame_t *pGame)
@@ -46,7 +47,8 @@ uint32_t StateFile_GamePayloadLength(const StateFileGame_t *pGame)
     return pGame->Engine == kStateEngine_GameGear ? kStateFileGameGearPayload :
         pGame->Engine == kStateEngine_Lynx ? kStateFileLynxPayload :
         pGame->Engine == kStateEngine_NES ? kStateFileNesPayload :
-        pGame->Engine == kStateEngine_Mini ? kStateFileMiniPayload : StateFile_PayloadLength(pGame->RamSize);
+        pGame->Engine == kStateEngine_Mini ? kStateFileMiniPayload :
+        pGame->Engine == kStateEngine_Atari ? kStateFileAtariPayload : StateFile_PayloadLength(pGame->RamSize);
 }
 
 /* Layout:
@@ -112,6 +114,10 @@ bool StateFile_GamePayloadSignatureOk(const StateFileGame_t *pGame,
      * version 4, so neither a Supervision image (2, version 1) nor an Arduboy
      * image from before the EEPROM fixes (versions 2 and 3, other chain
      * orders) is taken for one. */
+    /* Atari: this game's system and the image version. */
+    if (pGame->Engine == kStateEngine_Atari)
+        return Size >= 8 && !memcmp(pPayload, "ASS1", 4) && pPayload[4] == pGame->CartType &&
+            pPayload[5] == kStateFileAtariVersion;
     if (pGame->Engine == kStateEngine_Mini)
     {
         const bool Arduboy = pGame->CartType == kStateFileMiniSystemArduboy;

@@ -10,6 +10,7 @@
 #include "cheats.h"
 #include "recent_games.h"
 #include "cart_store.h"
+#include "core_switch.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -93,7 +94,21 @@ static bool IsRomName(const char *pName)
            (strcasecmp(pDot, ".gb") == 0 || strcasecmp(pDot, ".gbc") == 0 || strcasecmp(pDot, ".gg") == 0 ||
             strcasecmp(pDot, ".sms") == 0 || strcasecmp(pDot, ".sg") == 0 || strcasecmp(pDot, ".nes") == 0 ||
             strcasecmp(pDot, ".lnx") == 0 || strcasecmp(pDot, ".lyx") == 0 || strcasecmp(pDot, ".o") == 0 ||
-            strcasecmp(pDot, ".a26") == 0 || strcasecmp(pDot, ".hex") == 0 || strcasecmp(pDot, ".ch8") == 0);
+            strcasecmp(pDot, ".a26") == 0 || strcasecmp(pDot, ".hex") == 0 || strcasecmp(pDot, ".ch8") == 0 ||
+            strcasecmp(pDot, ".a78") == 0 || strcasecmp(pDot, ".a52") == 0);
+}
+
+/* The core a system folder at the library root needs (none: not a system folder). */
+static CoreSystem_t FolderCore(const char *pName)
+{
+    static const struct { const char *Name; CoreSystem_t Core; } Folders[] = {
+        {"GB", kCoreSystem_GB}, {"GBC", kCoreSystem_GB}, {"GG", kCoreSystem_GG}, {"SMS", kCoreSystem_GG},
+        {"SG", kCoreSystem_GG}, {"NES", kCoreSystem_NES}, {"LYNX", kCoreSystem_Lynx}, {"A26", kCoreSystem_Mini},
+        {"ARDUBOY", kCoreSystem_Mini}, {"CH8", kCoreSystem_Mini}, {"A78", kCoreSystem_Atari}, {"A52", kCoreSystem_Atari},
+    };
+    for (size_t i = 0; i < sizeof(Folders) / sizeof(Folders[0]); ++i)
+        if (!strcasecmp(pName, Folders[i].Name)) return Folders[i].Core;
+    return kCoreSystem_None;
 }
 
 static int CompareNames(const void *pLeft, const void *pRight)
@@ -199,7 +214,8 @@ static RecentSystem_t CurrentSystem(void)
     return !strcasecmp(Name,"GB") ? kRecentGB : !strcasecmp(Name,"GBC") ? kRecentGBC :
         !strcasecmp(Name,"GG") ? kRecentGG : !strcasecmp(Name,"SMS") ? kRecentSMS : !strcasecmp(Name,"SG") ? kRecentSG : !strcasecmp(Name,"NES") ? kRecentNES :
         !strcasecmp(Name,"LYNX") ? kRecentLynx : !strcasecmp(Name,"A26") ? kRecentA26 :
-        !strcasecmp(Name,"ARDUBOY") ? kRecentAB : !strcasecmp(Name,"CH8") ? kRecentCH8 : kRecentNone;
+        !strcasecmp(Name,"ARDUBOY") ? kRecentAB : !strcasecmp(Name,"CH8") ? kRecentCH8 :
+        !strcasecmp(Name,"A78") ? kRecentA78 : !strcasecmp(Name,"A52") ? kRecentA52 : kRecentNone;
 }
 
 /* At most 20 stat calls, on the existing worker-owned SD mount. */
@@ -340,6 +356,11 @@ static esp_err_t ReadCatalog(size_t *pCount, bool ResumeLocation)
                            Length + kSavePathReserve >= kPathSize)) continue;
         if (Directory) {
             if (Range.Active) continue;   /* folders are listed beside the ranges */
+            /* A system whose core the installer left out (core picker): its folder stays on the card, hidden. */
+            if (AtRoot()) {
+                const CoreSystem_t Core = FolderCore(pEntry->d_name);
+                if (Core != kCoreSystem_None && !CoreSwitch_Installed(Core)) continue;
+            }
             Result = AppendName(pEntry->d_name, true);
             if (Result != ESP_OK) break;
             continue;
@@ -572,6 +593,8 @@ static RomPlatform_t FolderPlatform(size_t Index)
     if (Length == 3 && strncasecmp(Name, "A26", 3) == 0) return kRomPlatformA26;
     if (Length == 7 && strncasecmp(Name, "ARDUBOY", 7) == 0) return kRomPlatformAB;
     if (Length == 3 && strncasecmp(Name, "CH8", 3) == 0) return kRomPlatformCH8;
+    if (Length == 3 && strncasecmp(Name, "A78", 3) == 0) return kRomPlatformA78;
+    if (Length == 3 && strncasecmp(Name, "A52", 3) == 0) return kRomPlatformA52;
     return kRomPlatformUnknown;
 }
 

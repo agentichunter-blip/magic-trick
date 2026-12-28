@@ -2,7 +2,8 @@
 #include "core_switch.h"
 #ifdef ESP_PLATFORM
 #include "diag_log.h"
-#define LYNX_DIAG(...) do { if (CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_Mini)) DiagLog_Append(__VA_ARGS__); } while (0)
+#include "esp_system.h"
+#define LYNX_DIAG(...) do { if (CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_Mini) || CoreSwitch_IsCore(kCoreSystem_Atari)) DiagLog_Append(__VA_ARGS__); } while (0)
 /* Dedicated-cart boot steps: also kept in NVS ("diaglog" reads them back),
  * since a USB console reconnect restarts the MCU and loses the power-on log. */
 #define CART_DIAG(...) do { printf(__VA_ARGS__); printf("\n"); DiagLog_Append(__VA_ARGS__); } while (0)
@@ -387,7 +388,7 @@ void BootResume_Run(const BootResumeCartridge_t *Cartridge)
     uint8_t Hops = 1;
     CoreSystem_t Target = kCoreSystem_None;
     const esp_err_t PendingResult = CoreSwitch_TakePendingTarget(Path, &Hops, &Target);
-    LYNX_DIAG("boot pending=%s hops=%u path=%s", esp_err_to_name(PendingResult), (unsigned)Hops, Path);
+    LYNX_DIAG("boot reason=%d pending=%s hops=%u path=%s", (int)esp_reset_reason(), esp_err_to_name(PendingResult), (unsigned)Hops, Path);
     /* main kept the start-up hold for a core switch: a cartridge game staged
      * here takes it over (CartStore_HoldCart), anything else lets the
      * cartridge go now. */
@@ -424,7 +425,15 @@ void BootResume_Run(const BootResumeCartridge_t *Cartridge)
         if (StartResult != ESP_OK) goto Fallback;
         while (VirtualCart_IsBusy()) vTaskDelay(pdMS_TO_TICKS(50));
         LYNX_DIAG("boot active=%u", VirtualCart_IsActive() ? 1u : 0u);
-        if (!VirtualCart_IsActive()) goto Fallback;
+        if (!VirtualCart_IsActive()) {
+            /* A load right after a core switch has failed once in a while
+             * (2026-12-28, Atari): try once more before giving up. */
+            vTaskDelay(pdMS_TO_TICKS(300));
+            const esp_err_t RetryResult = VirtualCart_Start(Path);
+            if (RetryResult == ESP_OK) while (VirtualCart_IsBusy()) vTaskDelay(pdMS_TO_TICKS(50));
+            LYNX_DIAG("boot retry start=%s active=%u", esp_err_to_name(RetryResult), VirtualCart_IsActive() ? 1u : 0u);
+            if (!VirtualCart_IsActive()) goto Fallback;
+        }
         goto Done;
     }
     if (PendingResult != ESP_ERR_NVS_NOT_FOUND) {

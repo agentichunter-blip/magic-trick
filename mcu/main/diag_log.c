@@ -20,7 +20,9 @@ void DiagLog_Append(const char *Format, ...)
     va_end(Args);
     printf("DIAGLOG %s\n", Line);
     if (!Lock) Lock = xSemaphoreCreateMutex();
-    if (!Lock || xSemaphoreTake(Lock, pdMS_TO_TICKS(500)) != pdTRUE) return;
+    /* Wait well past an NVS write (a page clean-up can take a few hundred ms):
+     * with 500 ms, lines written close together were lost (2026-12-28). */
+    if (!Lock || xSemaphoreTake(Lock, pdMS_TO_TICKS(5000)) != pdTRUE) return;
     nvs_handle_t Handle;
     if (nvs_open("diaglog", NVS_READWRITE, &Handle) == ESP_OK) {
         size_t Size = sizeof(Buffer);
@@ -58,6 +60,7 @@ static int Command(int argc, char **argv)
 
 void DiagLog_RegisterConsoleCommand(void)
 {
+    if (!Lock) Lock = xSemaphoreCreateMutex();   /* at start-up, before two tasks can race to create it */
     const esp_console_cmd_t Cmd = {.command = "diaglog", .help = "Print (or clear) the persistent diagnostic log",
                                    .hint = "[clear]", .func = Command};
     (void)esp_console_cmd_register(&Cmd);

@@ -12,23 +12,43 @@ typedef enum {
     kCoreSystem_Lynx = 3, /* Atari Lynx, flash 0x200000 */
     kCoreSystem_NES = 4,  /* NES, flash 0x300000 */
     kCoreSystem_Mini = 5, /* mini core: Atari 2600, Arduboy, CHIP-8 */
+    kCoreSystem_Atari = 6, /* Atari core: Atari 7800, Atari 5200 */
+    kCoreSystem_Last = kCoreSystem_Atari,
 } CoreSystem_t;
+
+/* FPGA flash slots: GB/GBC always in slot 0, then four slots whose cores the
+ * installer's picker chooses (installer/core.py). */
+enum { kCoreSwitchSlots = 5 };
 
 /* Only the explicitly qualified multiboot protocol advertises major 50. */
 void CoreSwitch_ObserveVersion(uint8_t Major, uint8_t Minor);
 bool CoreSwitch_IsSupported(void);
 bool CoreSwitch_IsTarget(bool GameGear);
 bool CoreSwitch_IsCore(CoreSystem_t System);
-/* The Lynx, NES and mini cores carry a stub cartridge engine (no logic to spare):
+/* The Lynx, NES, mini and Atari cores carry a stub cartridge engine (no logic to spare):
  * the physical cartridge slot reads as empty and PC mode is tracked in software. */
-static inline bool CoreSwitch_HasCartStub(void) { return CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_NES) || CoreSwitch_IsCore(kCoreSystem_Mini); }
+static inline bool CoreSwitch_HasCartStub(void)
+{
+    return CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_NES) || CoreSwitch_IsCore(kCoreSystem_Mini) ||
+        CoreSwitch_IsCore(kCoreSystem_Atari);
+}
 CoreSystem_t CoreSwitch_Current(void);
 /* The core a game file needs (.gg/.sms/.sg Game Gear; .lnx/.lyx/.o Lynx; .nes NES;
- * .a26/.hex/.ch8 mini; else GB). */
+ * .a26/.hex/.ch8 mini; .a78/.a52 Atari; else GB). */
 CoreSystem_t CoreSwitch_SystemForPath(const char *Path);
 /* A reload boots the running image's static next slot, so the cores form a
- * cycle GB -> GG -> NES -> MINI -> Lynx -> GB; reaching a core can take four reloads. */
+ * ring in slot order, GB first: GB -> GG -> NES -> MINI -> Lynx -> GB unless
+ * the installer's core picker chose others. Reaching a core can take four reloads. */
 CoreSystem_t CoreSwitch_NextCore(CoreSystem_t System);
+/* Whether the installer put this core in a slot (the core record the installer
+ * keeps in MCU flash; an install without the list has the five classic cores).
+ * Games of a missing core are hidden and refused. */
+bool CoreSwitch_Installed(CoreSystem_t System);
+/* The ring, slot by slot (Ring[0] is GB). From the record's "systems" list:
+ * returns false and leaves the default ring for anything unexpected. */
+bool CoreSwitch_ParseRecord(const uint8_t *pSector, size_t Size, uint8_t Ring[kCoreSwitchSlots]);
+/* Host tests / diagnostics: use this ring instead of the record. */
+void CoreSwitch_SetRing(const uint8_t Ring[kCoreSwitchSlots]);
 /* Caller must have saved active battery data, stopped the core, closed files,
  * released bulk transport and unmounted SD. Success resets the device. */
 esp_err_t CoreSwitch_Request(const char *Path);
