@@ -42,6 +42,32 @@ int main(void)
            (Info.Flags & 1) && Info.Size == 0x8000);
     assert(AtariRom_Inspect(f, "/A78/Game (USA).a78", &Info) == ESP_OK && !(Info.Flags & 1));
     fclose(f);
+    /* no header, 128 KB: Activision when the SuperGame reset vector is
+     * useless and the one at 0x1DFFC is not (Rampage, Double Dragon) */
+    {
+        uint8_t *pBig = calloc(1, 0x20000);
+        assert(pBig);
+        pBig[0x1FFFC] = 0xFF; pBig[0x1FFFD] = 0xFF;   /* Rampage: $FFFF */
+        pBig[0x1DFFC] = 0x3A; pBig[0x1DFFD] = 0xF0;   /* $F03A */
+        f = Make(pBig, 0x20000);
+        assert(AtariRom_Inspect(f, "/A78/Rampage (USA).a78", &Info) == ESP_OK && Info.CartType == 0x0100 && Info.Type == 0);
+        AtariRom_InfoBlock(&Info, Block);
+        assert(Block[10] == 0 && Block[11] == 1);
+        fclose(f);
+        pBig[0x1FFFC] = 0x00; pBig[0x1FFFD] = 0x00;   /* Double Dragon: $0000 */
+        f = Make(pBig, 0x20000);
+        assert(AtariRom_Inspect(f, "/A78/Double Dragon (USA).a78", &Info) == ESP_OK && Info.CartType == 0x0100);
+        fclose(f);
+        pBig[0x1FFFC] = 0x00; pBig[0x1FFFD] = 0xFF;   /* a SuperGame game: $FF00 */
+        f = Make(pBig, 0x20000);
+        assert(AtariRom_Inspect(f, "/A78/Rampart (USA) (Proto).a78", &Info) == ESP_OK && Info.CartType == 0);
+        fclose(f);
+        pBig[0x1FFFC] = 0xFF; pBig[0x1FFFD] = 0xFF; pBig[0x1DFFC] = 0xFF; pBig[0x1DFFD] = 0xFF;
+        f = Make(pBig, 0x20000);   /* neither vector works: left as SuperGame */
+        assert(AtariRom_Inspect(f, "/A78/Blank.a78", &Info) == ESP_OK && Info.CartType == 0);
+        fclose(f);
+        free(pBig);
+    }
     f = Make(Rom, 0);
     assert(AtariRom_Inspect(f, "/A78/Empty.a78", &Info) == ESP_ERR_INVALID_SIZE);
     fclose(f);

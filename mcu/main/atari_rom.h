@@ -44,6 +44,9 @@ enum {
     kAtari7800MaxBytes = 0x100000 + kAtariA78HeaderBytes,
     kAtari5200MaxBytes = 0x80000,
     kAtari7800FlagHeader = 0x01,
+    kAtari7800CartActivision = 0x0100,   /* A78 header byte 53 bit 0 */
+    kAtari7800ActivisionBytes = 0x20000,
+    kAtari7800ActivisionReset = 0x1DFFC,
     kAtari7800FlagPal = 0x01,
     kAtari5200FlagBountyType1 = 0x01,
     kAtari5200Type32K = 0x04,
@@ -201,6 +204,19 @@ static inline uint8_t AtariRom_A52TypeForSize(uint32_t Size)
     }
 }
 
+/* Activision's two 7800 games (Double Dragon, Rampage) switch 8 KB banks by
+ * writing to $FF80-$FF87 and keep their reset vector in the second-to-last
+ * 8 KB of the 128 KB file, which the core maps at $E000. Without a header
+ * they would run as SuperGame, whose reset vector (file bytes 0x1FFFC-D) is
+ * useless in both ($0000 and $FFFF), so they hang before anything is drawn.
+ * A headerless 128 KB file is Activision when that vector cannot start a game
+ * and the Activision one (file bytes 0x1DFFC-D) can. Of the No-Intro 7800 set
+ * exactly Double Dragon (USA, Europe) and Rampage match (2026-12-29). */
+static inline bool AtariRom_7800Activision(unsigned Activision, unsigned SuperGame)
+{
+    return (SuperGame < 0x4000 || SuperGame == 0xFFFF) && Activision >= 0x4000 && Activision != 0xFFFF;
+}
+
 /* ESP_ERR_INVALID_SIZE: empty, too big, or (5200) a size no cartridge has. */
 static inline esp_err_t AtariRom_Inspect(FILE *pRom, const char *pPath, AtariRomInfo_t *pInfo)
 {
@@ -222,6 +238,14 @@ static inline esp_err_t AtariRom_Inspect(FILE *pRom, const char *pPath, AtariRom
         } else {
             if (pInfo->Size > kAtari7800MaxBytes - kAtariA78HeaderBytes) return ESP_ERR_INVALID_SIZE;
             if (NesRom_PalRegion(pPath)) pInfo->Flags |= kAtari7800FlagPal;
+            if (pInfo->Size == kAtari7800ActivisionBytes) {
+                uint8_t Activision[2], SuperGame[2];
+                if (fseek(pRom, kAtari7800ActivisionReset, SEEK_SET) || fread(Activision, 1, 2, pRom) != 2 ||
+                    fseek(pRom, kAtari7800ActivisionBytes - 4, SEEK_SET) || fread(SuperGame, 1, 2, pRom) != 2)
+                    return ESP_FAIL;
+                if (AtariRom_7800Activision(Activision[0] | Activision[1] << 8, SuperGame[0] | SuperGame[1] << 8))
+                    pInfo->CartType = kAtari7800CartActivision;
+            }
         }
         return ESP_OK;
     }
