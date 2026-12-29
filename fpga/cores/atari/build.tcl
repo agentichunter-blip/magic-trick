@@ -36,8 +36,9 @@ add_file -type cst      "src/board/evt1_x2/evt1_x2.cst"
 
 add_file -type verilog "../../esp32t/src/gowin_pll_preevt/gowin_pll.v"
 add_file -type verilog "src/top.v"
-# Placement algorithm 4, as the Lynx core (routing congested there).
-set_option -place_option 4
+# Placement algorithm 3: with the Rampart and pixel-pair changes (2026-12-28), 4 left
+# xclk 0.15 ns short of 67.109 MHz; 3 gives 67.46 (0, 1 and 2 also met it, by less).
+set_option -place_option 3
 # Timing-driven routing: route_option 0 left the 5200 memory-hole fix 0.3-0.4 ns
 # short of 67.109 MHz (2026-12-27); 1 gives 67.49 MHz.
 set_option -route_option 1
