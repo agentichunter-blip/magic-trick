@@ -125,7 +125,7 @@ assign SaveStateBus_Dout  = SaveStateBus_wired_or[ 0] | SaveStateBus_wired_or[ 1
 							SaveStateBus_wired_or[ 4] | SaveStateBus_wired_or[ 5] | SaveStateBus_wired_or[ 6] | SaveStateBus_wired_or[ 7] | 
 							SaveStateBus_wired_or[ 8] | SaveStateBus_wired_or[ 9] | SaveStateBus_wired_or[10] | SaveStateBus_wired_or[11] |
 							SaveStateBus_wired_or[12] | SaveStateBus_wired_or[13] | SaveStateBus_wired_or[14] | SaveStateBus_wired_or[15] | 
-							SaveStateBus_wired_or[16] | SaveStateBus_wired_or[17] | SaveStateBus_wired_or[18] | ss_extra_dout | sprite_state_dout | bg_state_q | ob_state_q;
+							SaveStateBus_wired_or[16] | SaveStateBus_wired_or[17] | SaveStateBus_wired_or[18] | ss_extra_dout | sprite_state_dout | palette_state_q;
 
 
 wire [7:0] oam_do;
@@ -197,16 +197,12 @@ reg [5:0] bgpi; //Bit 0-5   Index (00-3F)
 reg bgpi_ai;    //Bit 7     Auto Increment  (0=Disabled, 1=Increment after Writing)
 
 //FF69 - BCPD/BGPD - Background Palette Data
-wire[7:0] bgpd [63:0]; //64 bytes
-wire [7:0] bug1 = bgpd[0];
 
 //FF6A - OCPS/OBPI - Sprite Palette Index
 reg [5:0] obpi; //Bit 0-5   Index (00-3F)
 reg obpi_ai;    //Bit 7     Auto Increment  (0=Disabled, 1=Increment after Writing)
 
 //FF6B - OCPD/OBPD - Sprite Palette Data
-wire[7:0] obpd [63:0]; //64 bytes
-wire [7:0] bug2 = obpd[0];
 
 // Combined game palette data for games' default palette detection
 assign gpd_out = {bg_colors[7:0],bg_colors[15:8],bg_colors[23:16],bg_colors[31:24],ob_colors[7:0],ob_colors[15:8],ob_colors[23:16],ob_colors[31:24]};
@@ -441,7 +437,7 @@ assign SS_Video2_BACK[61:54] = lyc_r_dmg;
 assign SS_Video2_BACK[   62] = ff6c_opri;
 assign SS_Video2_BACK[   63] = obj_prio_dmg_mode;
 
-// Palette readback is supplied exclusively by bg_state_q / ob_state_q.
+// Palette readback is supplied exclusively by palette_state_q.
 
 
 // Use negedge on some registers to pass tests
@@ -882,9 +878,9 @@ assign cpu_do =
 	(cpu_addr == 8'h4b)?wx:
 	isGBC?
 		(cpu_addr == 8'h68)?{bgpi_ai,1'd1,bgpi}:
-		(cpu_addr == 8'h69 && isGBC_mode && vram_cpu_allow)?bg_cpu_q:
+		(cpu_addr == 8'h69 && isGBC_mode && vram_cpu_allow)?palette_cpu_q:
 		(cpu_addr == 8'h6a)?{obpi_ai,1'd1,obpi}:
-		(cpu_addr == 8'h6b && isGBC_mode && vram_cpu_allow)?ob_cpu_q:
+		(cpu_addr == 8'h6b && isGBC_mode && vram_cpu_allow)?palette_cpu_q:
 		(cpu_addr == 8'h6c) ? { 7'h7f, ff6c_opri } :
 		8'hff:
 	8'hff;
@@ -1460,7 +1456,7 @@ assign paletteCustomOBJ[15] = paletteOBJ1In[63:56];
 
 // apply bg palette
 wire [2:0] palette_index_gb = palette_index[2:0];
-wire [14:0] gbc_paletteBG = isGBC ? bg_pixel_q[14:0] : // gbc
+wire [14:0] gbc_paletteBG = isGBC ? pixel_q[14:0] : // gbc
                                     {13'd0, bgp_data};
 wire [14:0] pix_rgb_data = (customPaletteEna && ~isGBC_mode) ? {paletteCustomBG[palette_index_gb+1][6:0], paletteCustomBG[palette_index_gb]} : // custom
                                                                 gbc_paletteBG;
@@ -1470,7 +1466,7 @@ wire [2:0] spr_cgb_pal_out = {spr_cgb_pal_shift[2][7], spr_cgb_pal_shift[1][7], 
 wire [5:0] sprite_palette_index = isGBC_mode ? {spr_cgb_pal_out, sprite_pixel_data, 1'b0 } : //gbc game
                                                {sprite_pixel_cmap, obp_data, 1'b0}; //GB game in GBC mode
 
-wire [14:0] gbc_paletteSprite = isGBC ? ob_pixel_q[14:0] : // gbc
+wire [14:0] gbc_paletteSprite = isGBC ? pixel_q[14:0] : // gbc
                                         {13'd0, obp_data};
 wire [14:0] sprite_pix = (customPaletteEna && ~isGBC_mode) ? {paletteCustomOBJ[sprite_palette_index+1][6:0], paletteCustomOBJ[sprite_palette_index]} : // custom
                                                               gbc_paletteSprite;
@@ -1753,24 +1749,18 @@ wire [4:0] ss_read_index = SaveStateBus_Adr - 60;
 assign ss_extra_dout = (SaveStateBus_Adr >= 60 && SaveStateBus_Adr < 82) ? ss_read_words[ss_read_index*64 +: 64] : 64'd0;
 
 
-wire [7:0] bg_cpu_q,ob_cpu_q;
-wire [15:0] bg_pixel_q,ob_pixel_q;
-wire [63:0] bg_state_q,ob_state_q;
-wire [31:0] bg_colors,ob_colors;
-wire [511:0] bg_debug,ob_debug;
-wire palette_write = !reset && ce_cpu && cpu_sel_reg && cpu_wr && isGBC && isGBC_mode && vram_cpu_allow;
 wire [7:0] palette_cpu_q;
-assign bg_cpu_q=palette_cpu_q;assign ob_cpu_q=palette_cpu_q;
-assign ob_state_q=64'd0;
+wire [15:0] pixel_q;
+wire [63:0] palette_state_q;
+wire [31:0] bg_colors,ob_colors;
+wire palette_write = !reset && ce_cpu && cpu_sel_reg && cpu_wr && isGBC && isGBC_mode && vram_cpu_allow;
+// One lookup per pixel: the sprite's color when it shows, else the background's.
 snapshot_palettes_ram #(.BASE(60),.OFFSET(133)) palettes(
  .clk(clk),.cpu_we(palette_write && (cpu_addr==8'h69 || cpu_addr==8'h6b)),
- .cpu_bank(cpu_addr==8'h6b),.cpu_addr(cpu_addr==8'h6b ? obpi : bgpi),.cpu_data(cpu_di),
- .bg_pixel_addr(palette_index),.ob_pixel_addr(sprite_palette_index),.cpu_q(palette_cpu_q),
- .bg_pixel_q(bg_pixel_q),.ob_pixel_q(ob_pixel_q),.ss_addr(SaveStateBus_Adr),
- .ss_we(SaveStateBus_wren && !SaveStateBus_rst),.ss_data(SaveStateBus_Din),.ss_q(bg_state_q),
- .bg_colors(bg_colors),.ob_colors(ob_colors),.debug_bytes({ob_debug,bg_debug}));
-for(genvar i=0;i<64;i=i+1)begin: palette_debug
- assign bgpd[i]=bg_debug[i*8+:8];assign obpd[i]=ob_debug[i*8+:8];
-end
+ .cpu_bank(cpu_addr==8'h6b),.cpu_addr(cpu_addr==8'h6b ? obpi : bgpi),.cpu_data(cpu_di),.cpu_q(palette_cpu_q),
+ .pixel_sprite(sprite_pixel_visible),.pixel_addr(sprite_pixel_visible ? sprite_palette_index : palette_index),
+ .pixel_q(pixel_q),.ss_addr(SaveStateBus_Adr),
+ .ss_we(SaveStateBus_wren && !SaveStateBus_rst),.ss_data(SaveStateBus_Din),.ss_q(palette_state_q),
+ .bg_colors(bg_colors),.ob_colors(ob_colors));
 
 endmodule

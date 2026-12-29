@@ -1232,6 +1232,16 @@ wire [63:0] SaveStateBus_Dout  = SaveStateBus_wired_or[0] | SaveStateBus_wired_o
  
 wire sleep_rewind, sleep_savestates;
 
+// The palettes move through their block RAM one byte per clock, so the engine
+// may start the next word only 15 clocks after memory is done with this one
+// (8,192 words: about 7 ms per state). Requests never overlap: one at a time.
+reg [3:0] done_delay = 4'd0;
+wire state_word_done = done_delay == 4'd1;
+always @(posedge clk_sys)
+   if (reset_r) done_delay <= 4'd0;
+   else if (SAVE_out_done) done_delay <= 4'd15;
+   else if (done_delay != 4'd0) done_delay <= done_delay - 4'd1;
+
 gb_savestates gb_savestates (
    .clk                    (clk_sys),
    .reset_in               (reset_r),
@@ -1278,7 +1288,7 @@ gb_savestates gb_savestates (
    .bus_out_rnw            (SAVE_out_rnw),   
    .bus_out_ena            (SAVE_out_ena),   
    .bus_out_be             (SAVE_out_be),   
-   .bus_out_done           (SAVE_out_done)
+   .bus_out_done           (state_word_done)
 );
 
 gb_statemanager #(1114112, 1114112) gb_statemanager (

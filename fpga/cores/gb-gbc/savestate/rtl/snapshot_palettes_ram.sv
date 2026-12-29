@@ -1,69 +1,77 @@
-// Shared CPU/snapshot storage for both palettes, plus independent pixel copies.
-// CPU reads are used only outside snapshot addresses; execution is paused during
-// snapshot transfers. The packed layout is unchanged (BG followed by OBJ).
+// Both Game Boy Color palettes (64 bytes background, then 64 bytes sprites) in
+// one block RAM. The GW5A-25A has no usable LUT RAM (Gowin UG300, chapter 5:
+// RAM16S*/RAM16SDP* are not supported on it); building with it anyway lost
+// pixels and colors on some units (issue #23).
+//
+// Port A: CPU, or the save-state sequencer while the machine is paused.
+// Port B: the pixel being drawn, background or sprite. Both ports answer one
+// clock after the address; their users look at the earliest two clocks (CPU) or
+// four clocks (pixels) after an address change.
+//
+// Save states: the palettes are bits OFFSET.. of the 64-bit words from BASE, as
+// before. The engine walks the words in order, so one byte per clock is enough
+// as long as consecutive words are at least 12 clocks apart (see done_delay in
+// gb.v): a write is unpacked after its strobe, and the next word to be saved is
+// collected while the current one is being stored.
 module snapshot_palettes_ram #(parameter BASE=60,OFFSET=133)(
- input clk,cpu_we,cpu_bank,input[5:0] cpu_addr,input[7:0] cpu_data,
- input[5:0] bg_pixel_addr,ob_pixel_addr,output[7:0] cpu_q,
- output[15:0] bg_pixel_q,ob_pixel_q,
+ input clk,cpu_we,cpu_bank,input[5:0] cpu_addr,input[7:0] cpu_data,output[7:0] cpu_q,
+ input pixel_sprite,input[5:0] pixel_addr,output[15:0] pixel_q,
  input[9:0] ss_addr,input ss_we,input[63:0] ss_data,output[63:0] ss_q,
- output[31:0] bg_colors,ob_colors,output[1023:0] debug_bytes);
-`ifdef __ICARUS__
- reg[7:0] mem[0:127];
- initial for(integer i=0;i<128;i=i+1)mem[i]=0;
+ output[31:0] bg_colors,ob_colors);
+
+ // First word holding palette bits; the palettes start 5 bits into it.
+ localparam FIRST=BASE+OFFSET/64;
+ initial if(OFFSET%64!=5)$fatal(1,"the byte sequencer assumes OFFSET%%64 == 5");
+
+ // Byte 0 of a word's sequence is the last byte of the row before it (its low
+ // three bits were in the previous word), bytes 1-7 are the first seven bytes of
+ // its own row. When saving, byte 8 adds the last byte's low three bits.
+ reg[9:0] addr_d=0;
+ reg active=0,writing=0,in_range=0,shift=0,shift_valid=0;
+ reg[3:0] step=0;
+ reg[7:0] pos=0;                       // byte position; bit 7 = outside
+ reg[2:0] carry=0;
+ reg[71:0] collected=0;
+ wire[7:0] q_a;
+ wire changed=ss_addr!=addr_d;
+ wire[9:0] target=ss_we ? ss_addr : ss_addr+1'b1;
+ wire[9:0] word=target-FIRST;
+ wire[66:0] packed_in={ss_data,carry};
+ wire[7:0] unpacked=packed_in[step[2:0]*8 +: 8];
  always @(posedge clk)begin
-  if(cpu_we)mem[{cpu_bank,cpu_addr}]<=cpu_data;
-  for(integer i=0;i<128;i=i+1)for(integer j=0;j<8;j=j+1)
-   if(ss_we && ss_addr==BASE+(OFFSET+i*8+j)/64)mem[i][j]<=ss_data[(OFFSET+i*8+j)%64];
- end
- assign cpu_q=mem[{cpu_bank,cpu_addr}];
- assign bg_pixel_q={mem[{1'b0,bg_pixel_addr[5:1],1'b1}],mem[{1'b0,bg_pixel_addr[5:1],1'b0}]};
- assign ob_pixel_q={mem[{1'b1,ob_pixel_addr[5:1],1'b1}],mem[{1'b1,ob_pixel_addr[5:1],1'b0}]};
- assign bg_colors={mem[5],mem[4],mem[3],mem[2]};
- assign ob_colors={mem[77],mem[76],mem[75],mem[74]};
- reg[63:0] state_q;
- always @* begin
-  state_q=0;
-  for(integer i=0;i<128;i=i+1)for(integer j=0;j<8;j=j+1)
-   if(ss_addr==BASE+(OFFSET+i*8+j)/64)state_q[(OFFSET+i*8+j)%64]=mem[i][j];
- end
- assign ss_q=state_q;
- for(genvar i=0;i<128;i=i+1)assign debug_bytes[i*8+:8]=mem[i];
-`else
- wire[7:0] cpu_lanes[0:7],bg_lanes[0:7],ob_lanes[0:7];
- wire[63:0] read_bits;
- for(genvar lane=0;lane<8;lane=lane+1)begin: lanes
-  for(genvar segment=0;segment<(lane==7 ? 3 : 2);segment=segment+1)begin: groups
-   localparam START=lane==7 ? (segment==0 ? 0 : segment==1 ? 3 : 7) : segment*4;
-   localparam WIDTH=lane==7 ? (segment==0 ? 3 : segment==1 ? 4 : 1) : 4;
-   localparam WORD=BASE+(OFFSET+lane*8+START)/64;
-   localparam BITPOS=(OFFSET+lane*8+START)%64;
-   wire selected=ss_addr>=WORD && ss_addr<WORD+16;
-   wire[3:0] state_row=ss_addr-WORD;
-   wire state_write=ss_we && selected;
-   wire we=state_write || (cpu_we && cpu_addr[2:0]==lane);
-   wire[3:0] wa=state_write ? state_row : {cpu_bank,cpu_addr[5:3]};
-   wire[3:0] data_in=state_write ? {{(4-WIDTH){1'b0}},ss_data[BITPOS+:WIDTH]} : {{(4-WIDTH){1'b0}},cpu_data[START+:WIDTH]};
-   wire[3:0] ra=selected ? state_row : {cpu_bank,cpu_addr[5:3]};
-   wire[3:0] cq,bq,oq;
-   RAM16SDP4 cpu_ram(.DO(cq),.DI(data_in),.WAD(wa),.RAD(ra),.WRE(we),.CLK(clk));
-   RAM16SDP4 bg_ram(.DO(bq),.DI(data_in),.WAD({1'b0,wa[2:0]}),.RAD({1'b0,bg_pixel_addr[5:3]}),.WRE(we && !wa[3]),.CLK(clk));
-   RAM16SDP4 ob_ram(.DO(oq),.DI(data_in),.WAD({1'b0,wa[2:0]}),.RAD({1'b0,ob_pixel_addr[5:3]}),.WRE(we && wa[3]),.CLK(clk));
-   assign cpu_lanes[lane][START+:WIDTH]=cq[WIDTH-1:0];
-   assign bg_lanes[lane][START+:WIDTH]=bq[WIDTH-1:0];
-   assign ob_lanes[lane][START+:WIDTH]=oq[WIDTH-1:0];
-   assign read_bits[BITPOS+:WIDTH]=selected ? cq[WIDTH-1:0] : {WIDTH{1'b0}};
-`ifdef VERILATOR
-   for(genvar row=0;row<16;row=row+1)begin: debug_rows
-    wire[3:0] stored={cpu_ram.mem3[row],cpu_ram.mem2[row],cpu_ram.mem1[row],cpu_ram.mem0[row]};
-    assign debug_bytes[(row*8+lane)*8+START+:WIDTH]=stored[WIDTH-1:0];
+  addr_d<=ss_addr;
+  shift<=active && !writing;
+  shift_valid<=in_range && !pos[7];
+  if(shift)collected<={shift_valid ? q_a : 8'd0,collected[71:8]};
+  if(ss_we || (changed && !(active && writing)))begin
+   active<=1;writing<=ss_we;step<=0;
+   in_range<=word<=10'd16;
+   pos<={word[4:0]-5'd1,3'b111};
+  end else if(active)begin
+   step<=step+1'b1;pos<=pos+1'b1;
+   if(step==(writing ? 4'd7 : 4'd8))begin
+    active<=0;
+    if(writing)carry<=ss_data[63:61];
    end
-`endif
   end
  end
- assign ss_q=read_bits;
- assign cpu_q=cpu_lanes[cpu_addr[2:0]];
- assign bg_pixel_q={bg_lanes[{bg_pixel_addr[2:1],1'b1}],bg_lanes[{bg_pixel_addr[2:1],1'b0}]};
- assign ob_pixel_q={ob_lanes[{ob_pixel_addr[2:1],1'b1}],ob_lanes[{ob_pixel_addr[2:1],1'b0}]};
+ assign ss_q=collected[66:3];
+
+ wire seq_we=active && writing && in_range && !pos[7];
+ wire we_a=active ? seq_we : cpu_we;
+ wire[6:0] a_a=active ? pos[6:0] : {cpu_bank,cpu_addr};
+ wire[7:0] d_a=active ? unpacked : cpu_data;
+ assign cpu_q=q_a;
+ wire[7:0] unused_a;
+ // Never read an address on port B while port A writes: hold for that clock.
+ DPB #(.READ_MODE0(1'b0),.READ_MODE1(1'b0),.WRITE_MODE0(2'b00),.WRITE_MODE1(2'b00),
+  .BIT_WIDTH_0(8),.BIT_WIDTH_1(16),.BLK_SEL_0(3'b000),.BLK_SEL_1(3'b000),.RESET_MODE("SYNC"))
+ ram(.CLKA(clk),.CEA(1'b1),.OCEA(1'b1),.RESETA(1'b0),.WREA(we_a),
+  .ADA({4'd0,a_a,3'd0}),.DIA({8'd0,d_a}),.DOA({unused_a,q_a}),.BLKSELA(3'd0),
+  .CLKB(clk),.CEB(!we_a),.OCEB(1'b1),.RESETB(1'b0),.WREB(1'b0),
+  .ADB({4'd0,pixel_sprite,pixel_addr[5:1],4'd0}),.DIB(16'd0),.DOB(pixel_q),.BLKSELB(3'd0));
+
+ // The colors the menu shows for a game's default palette.
  reg[63:0] colors=0;
  for(genvar bank=0;bank<2;bank=bank+1)begin: colors_bank
   for(genvar i=0;i<4;i=i+1)begin: colors_byte
@@ -78,8 +86,4 @@ module snapshot_palettes_ram #(parameter BASE=60,OFFSET=133)(
   end
  end
  assign bg_colors=colors[31:0];assign ob_colors=colors[63:32];
-`ifndef VERILATOR
- assign debug_bytes=0;
-`endif
-`endif
 endmodule

@@ -59,6 +59,10 @@ module ST7785_panel_master(
     end
     wire hGbVsync = hgVs_r1 & ~hgVs_r2;
     
+    // Plain registers on purpose. The tool once turned this delay into LUT RAM,
+    // which the GW5A-25A does not support; on units where a bit of it read wrong
+    // the line appeared to end every 16 clocks and every 4th pixel was lost
+    // (issue #23). build.tcl keeps LUT RAM off for the whole core.
     reg [15:0] hs_sr;
     always@(posedge hClk)
         hs_sr <= {hs_sr[14:0], hHsync};
