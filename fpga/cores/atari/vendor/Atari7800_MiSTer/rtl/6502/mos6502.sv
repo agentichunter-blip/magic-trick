@@ -95,7 +95,7 @@ module mos6502
 	);
 
 	mos6502_dp #(.BCD_EN(BCD_EN)) dp (
-		.clk_sys(clk_sys), .phi1_en(phi1_en), .phi2_en(phi2_en),
+		.clk_sys(clk_sys), .phi1_en(phi1_en), .phi2_en(phi2_en), .res_n(res_n),
 		.c(c), .ir(ir), .data_in(data_in),
 		.a(a), .x(x), .y(y), .s(s), .p(p), .dl(dl),
 		.addr_out(addr_out), .data_out(data_out),

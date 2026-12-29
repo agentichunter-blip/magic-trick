@@ -44,6 +44,7 @@ module mos6502_dp
 	input  logic       clk_sys,
 	input  logic       phi1_en,
 	input  logic       phi2_en,
+	input  logic       res_n,        // RES, only to preset A (below)
 
 	input  ctl_t       c,
 	input  logic [7:0] ir,           // for IR5, the CLC/SEC/CLI/SEI/CLD/SED bit
@@ -202,7 +203,15 @@ module mos6502_dp
 		if (phi1_en) begin
 			if (c.sb_x)  x <= sb;
 			if (c.sb_y)  y <= sb;
-			if (c.sb_ac) a <= a_next;
+			// A real 6502 leaves A alone on reset. On a 7800 the BIOS runs
+			// first and enters the game with A holding a byte of its signature
+			// check; without the BIOS, A held 0 (or the last game's value).
+			// Rampart (proto) stores A to MARIA's CTRL before loading it (LDX
+			// #$7F / STA CTRL): 0 selects a test DMA mode, display-list NMIs
+			// from leftover RAM nest over its sound bank and the game crashes.
+			// $7F keeps DMA off, as Rampart meant.
+			if (!res_n)        a <= 8'h7F;
+			else if (c.sb_ac)  a <= a_next;
 			if      (c.sb_s) s_in <= sb;
 			else if (c.s_inc) s_in <= s_out + 8'd1;
 			else if (c.s_dec) s_in <= s_out - 8'd1;
