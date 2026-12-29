@@ -3,6 +3,7 @@
 # two changes Gowin needs. Run again after updating vendor/Atari800_MiSTer.
 #  - address_decoder.vhdl: Gowin cannot index the result of a type conversion
 #    (two SuperCart bank lines; same value, written without the slice).
+#  - antic.vhdl: playfield DMA ends at or after its end clock (Moon Patrol, below).
 #  - pot_wobble.py: a held d-pad direction wobbles 0-2 lines at its stop, as a
 #    real stick does (Galaxian calibrates only from even readings).
 #  - tools/strip_defaults.py: connect every input with a default that an instance
@@ -27,6 +28,14 @@ done
 perl -0pi -e "s/std_logic_vector\(unsigned\('0' & bank1next & bank0next\)\+1\)\(4 downto 1\)/std_logic_vector(unsigned('0' & bank1next & bank0next(1))+1)/; s/std_logic_vector\(unsigned\('0' & bank1next & bank0next\)\+1\)\(3 downto 1\)/std_logic_vector(unsigned(bank1next & bank0next(1))+1)/" gowin/address_decoder.vhdl
 grep -q "bank0next(1))+1)" gowin/address_decoder.vhdl
 python3 pot_wobble.py gowin/pot_from_signed.vhdl
+# ANTIC: end playfield DMA once hcount reaches or passes its end, not only on the
+# exact clock. The end moves with HSCROL; a smaller HSCROL written just before it
+# (Moon Patrol's DLI writes one at cycle ~106) moved it behind hcount, the DMA ran
+# on into the next line and its character-name fetch cancelled the display-list
+# fetch there: ANTIC repeated a DLI row down the screen and the stacked DLIs ran the
+# VBI twice (2026-12-28).
+perl -0pi -e 's/if \(hcount_reg = playfield_dma_end_cycle\) then/if (unsigned(hcount_reg) >= unsigned(playfield_dma_end_cycle)) then/' gowin/antic.vhdl
+grep -q "unsigned(hcount_reg) >= unsigned(playfield_dma_end_cycle)" gowin/antic.vhdl
 # Only controller 1 exists: ports 2-4 read as unplugged (every POT 228, as a
 # real 5200 with nothing in them) instead of centred sticks. Galaxian checks
 # port 2 at each turn and, if a stick is there, may read it instead (2026-12-28).
