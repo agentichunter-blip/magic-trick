@@ -357,18 +357,22 @@ module atari_board_core(
    else begin cap_pix<=a52_pix; cap_c<=a52_col; cap_hb<=a52_hb; cap_vb<=a52_vb; cap_vs<=a52_vs; cap_al<=a52_al; cap_ar<=a52_ar; end
   end
  end
- // The picture: X0.. 320 source pixels across (pairs make 160, the brighter
- // of each pair kept so 320-mode text survives), and H lines from Y0 down,
+ // The picture: X0.. 320 source pixels across (pairs make 160), and H lines from Y0 down,
  // H/144 lines per panel row (one or two). Where two lines share a row the
  // first is drawn, then the second replaces it at each pixel where the first
  // only repeated the line above it, so a one-line detail shows on either line
  // (as the mini core's 2600 picture).
+ // Of a pair that differs, the pixel kept is the one that differs from the pixel
+ // to its left, so 320-mode text survives whether it is lighter or darker than
+ // what is behind it; when that doesn't decide, the brighter. Keeping only the
+ // brighter broke dark text on a light background into dots (Pole Position II's
+ // score and lap times on its sky, 2026-12-28).
  wire [8:0] X0=mine_a78 ? 9'd0 : 9'd16;
  wire [8:0] Y0=mine_a78 ? (pal ? 9'd1 : 9'd0) : 9'd24;
  wire [8:0] H=mine_a78 ? (pal ? 9'd272 : 9'd224) : 9'd192;
  reg hb_d=1, vb_d=1, line_any=0, frame_on=0;
  reg [9:0] sx=0; reg [8:0] sy=0, ly=0; reg [8:0] vacc=0; reg [7:0] row=0; reg second=0;
- reg [7:0] p0=0;
+ reg [7:0] p0=0, pl=0;     // the pair's first pixel; the pixel before it
  reg [7:0] lb[0:1023];
  reg lb_we=0; reg [9:0] lb_wa=0, lb_ra=0; reg [7:0] lb_wd=0, lb_q=0;
  always @(posedge clk) begin
@@ -377,7 +381,8 @@ module atari_board_core(
  end
  reg [1:0] m=0; reg [7:0] m1=0, mx=0, my=0, mc=0;
  wire [9:0] px=sx-{1'b0,X0};
- wire [7:0] pc=p0[3:0]>=cap_c[3:0] ? p0 : cap_c;    // the brighter of the pair
+ wire [7:0] pc=p0==cap_c ? p0 : p0==pl ? cap_c : cap_c==pl ? p0 :
+               p0[3:0]>=cap_c[3:0] ? p0 : cap_c;
  wire in_rows=frame_on && sy>=Y0 && sy<Y0+H;
  always @(posedge clk) begin
   pix_we<=0; lb_we<=0;
@@ -403,8 +408,9 @@ module atari_board_core(
    if(cap_pix && !cap_hb && !cap_vb) begin
     sx<=sx+1'b1;
     if(sx>={1'b0,X0} && px<10'd320 && in_rows && row<8'd144) begin
-     if(!px[0]) p0<=cap_c;
+     if(!px[0]) begin p0<=cap_c; if(px==10'd0) pl<=cap_c; end
      else begin
+      pl<=cap_c;
       lb_we<=1; lb_wa<={ly[1:0],px[8:1]}; lb_wd<=pc;
       if(!second) begin pix_we<=1; pix_x<=px[8:1]; pix_y<=row; pix_c<=pc; end
       else begin m<=2'd1; lb_ra<={ly[1:0]-2'd1,px[8:1]}; mx<=px[8:1]; my<=row; mc<=pc; end
