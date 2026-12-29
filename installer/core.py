@@ -4,7 +4,7 @@ from pathlib import Path
 import fpga
 
 RELEASE = '1.0.0-beta.23'          # firmware this installer installs
-INSTALLER_VERSION = '1.0.0-beta.40'
+INSTALLER_VERSION = '1.0.0-beta.41'
 FIRMWARE_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'firmware'
 IMAGES = {
     'mcu': ('magic-trick-1.0.0-beta.23-mcu.bin', 'ee074cd623e396a874a5e6849d28f0d0d64ac8ef672f4bd7494c57ad525185ed'),
@@ -19,7 +19,7 @@ IMAGES = {
     'fpga_nes': ('magic-trick-nes.bin', '4bebf1f0d98d82aa6a037fb673e9ed85ddf0eb9fe06830d8962a934064edb131'),
     'fpga_mini': ('magic-trick-mini.bin', '94601ad0fc6995c6b8daca4050fc91499803f2ee4a6ee6a33656e98a93e30578'),
     'fpga_lynx': ('magic-trick-lynx.bin', '304040b84caf2bfaf57556769bf09356ad895f14bd8ce4399c49cfbbf698b4d0'),
-    'fpga_atari': ('magic-trick-atari.bin', '130d49d06efcc47c756b83c211afcab436b842767aa5be3644be5f9b753a69c0'),
+    'fpga_atari': ('magic-trick-atari.bin', 'b67d85cc2f39925f62c2ac7b604267d52de30fedb048749b03ad275038f66ab2'),
     # Put in slot 0 while the other slots are written (see install), then replaced.
     'fpga_chromagic': ('chromagic-1.0.1-fpga.fs', '79791d915060a9898c9be6adc7ab22f298cbea9619c6bb765b8667db62c337a2'),
 }
