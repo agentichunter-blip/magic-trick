@@ -3,11 +3,11 @@ import hashlib, json, os, re, struct, subprocess, sys, threading, time
 from pathlib import Path
 import fpga
 
-RELEASE = '1.0.0-beta.90'          # firmware this installer installs
-INSTALLER_VERSION = '1.0.0-beta.90'   # local Neo Geo Pocket test build, never released
+RELEASE = '1.0.0-beta.91'          # firmware this installer installs
+INSTALLER_VERSION = '1.0.0-beta.91'   # local Neo Geo Pocket test build, never released
 FIRMWARE_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'firmware'
 IMAGES = {
-    'mcu': ('magic-trick-1.0.0-beta.90-mcu.bin', '9edbe74dfcba0dd729153a4e86933036185bf48534b8d4bf6c8132a12d11fd7a'),
+    'mcu': ('magic-trick-1.0.0-beta.91-mcu.bin', '4edc032491b88b89a16a8226c2ce83c5668ef5750e1e7cabb305c21bb2b846f9'),
     'table_three_systems': ('partition-table-three-systems.bin', '20e934b5a603f40f0851baf5e5037dd36f9f1c4c2f413f6ca47757de986203a6'),
     'table_stock': ('partition-table-stock.bin', '7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820'),
     # .bin: the bytes openFPGALoader writes (the same as an .fs decodes to). GB/GBC in slot 0 is

@@ -7,11 +7,19 @@
 #include "rom_browser_ui.h"
 #include "sd_card.h"
 #include "recent_games.h"
+#include "last_game.h"
 #include "core_switch.h"
 
 static RomBrowserDataSource_t Source;
 static RecentGames_t History[3];
 static char CheatPath[320];
+/* The last game played, as kept in flash (none: nothing played yet). */
+static const char *pLastGame;
+esp_err_t LastGame_Read(char Path[LAST_GAME_PATH_SIZE]) {
+    Path[0]='\0';
+    if (!pLastGame) return ESP_ERR_NVS_NOT_FOUND;
+    snprintf(Path,LAST_GAME_PATH_SIZE,"%s",pLastGame); return ESP_OK;
+}
 /* The installer's core record: the Atari core in a slot or not. */
 static bool AtariInstalled;
 bool CoreSwitch_Installed(CoreSystem_t System) { return (System != kCoreSystem_Atari && System != kCoreSystem_NGP) || AtariInstalled; }
@@ -68,6 +76,19 @@ int main(void) {
     assert(Source.AtRoot());
     assert(Source.Open(&Count) == ESP_OK && Count == 3);
     Row(0, "Empty.folder", true); Row(1, "Japan.v1", true); Row(2, "Pokemon.gbc", false);
+    /* Just powered on: the list keeps its order and opens on the last game's folder. */
+    assert(Source.Restore() == 0);
+    pLastGame = ROM_BROWSER_ROOT "/japan.v1/Deeper/Pokemon.gbc"; assert(Source.Restore() == 1);
+    Row(0, "Empty.folder", true); Row(1, "Japan.v1", true); Row(2, "Pokemon.gbc", false);
+    pLastGame = ROM_BROWSER_ROOT "/Removed/Pokemon.gbc"; assert(Source.Restore() == 0);
+    pLastGame = ROM_BROWSER_ROOT "/Japan/Pokemon.gbc"; assert(Source.Restore() == 0);
+    pLastGame = ROM_BROWSER_ROOT "/Pokemon.gbc"; assert(Source.Restore() == 0);
+    pLastGame = "/elsewhere/Japan.v1/Pokemon.gbc"; assert(Source.Restore() == 0);
+    /* A row picked since then wins; inside a folder the last game doesn't matter. */
+    pLastGame = ROM_BROWSER_ROOT "/Japan.v1/Pokemon.gbc";
+    Source.Remember(0); assert(Source.Restore() == 0);
+    assert(Source.Enter(1, &Count) == ESP_OK && Source.Restore() == 0);
+    assert(Source.Parent(&Count, &Selected) == ESP_OK && Selected == 1 && Count == 3);
     assert(Source.Enter(2, &Count) == ESP_ERR_INVALID_ARG);
     assert(Source.Parent(&Count, &Selected) == ESP_ERR_INVALID_ARG);
     assert(Source.Enter(0, &Count) == ESP_OK && Count == 0 && !Source.AtRoot());

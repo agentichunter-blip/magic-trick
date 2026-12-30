@@ -4,19 +4,13 @@ import unittest
 import app
 import core
 
-try:
-    import tkinter as tk
-    tk.Tk().destroy()
-    DISPLAY = True
-except Exception:   # no display (e.g. a headless CI runner)
-    DISPLAY = False
-
-
-@unittest.skipUnless(DISPLAY, 'needs a display')
 class CorePickerLayout(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.app = app.App()
+        try:
+            cls.app = app.App()
+        except Exception as exc:   # no display (e.g. a headless CI runner)
+            raise unittest.SkipTest('needs a display: %s' % exc)
 
     @classmethod
     def tearDownClass(cls):

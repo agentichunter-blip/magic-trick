@@ -9,6 +9,7 @@
 #include "rom_title.h"
 #include "cheats.h"
 #include "recent_games.h"
+#include "last_game.h"
 #include "cart_store.h"
 #include "core_switch.h"
 
@@ -532,13 +533,28 @@ static void Remember(size_t Index)
     snprintf(Locations[Slot].Name, sizeof(Locations[Slot].Name), "%s", Catalog.pEntries[Index].pPath ? Catalog.pEntries[Index].pPath : NameAt(Index));
 }
 
+/* After a power-on nothing is remembered yet: start on the console of the last
+ * game played, which last_game.c keeps in flash. The console order never changes. */
+static size_t LastConsole(void)
+{
+    static char Path[LAST_GAME_PATH_SIZE]; /* off the worker's stack */
+    const size_t Root = strlen(RomDirectory);
+    if (LastGame_Read(Path) != ESP_OK || strncmp(Path, RomDirectory, Root) || Path[Root] != '/') return 0;
+    char *pFolder = Path + Root + 1, *pSlash = strchr(pFolder, '/');
+    if (!pSlash) return 0;
+    *pSlash = '\0';
+    for (size_t I = 0; I < Catalog.Count; ++I)
+        if (Catalog.pEntries[I].Directory && !Catalog.pEntries[I].Cart && !strcasecmp(Catalog.pEntries[I].pName, pFolder)) return I;
+    return 0; /* that console's core or folder is gone */
+}
+
 static size_t Restore(void)
 {
     for (unsigned Slot = 0; Slot < 8; ++Slot)
         if (Locations[Slot].Recent==RecentView && Locations[Slot].Range==RangeKey() && !strcmp(Locations[Slot].Directory, CurrentDirectory))
             for (size_t I = 0; I < Catalog.Count; ++I)
                 if (!strcmp(Locations[Slot].Name, Catalog.pEntries[I].pPath ? Catalog.pEntries[I].pPath : NameAt(I))) return I;
-    return 0;
+    return AtRoot() && !CartView && !RecentView ? LastConsole() : 0;
 }
 
 static bool RomPath(size_t Index, char *Path, size_t Size)
