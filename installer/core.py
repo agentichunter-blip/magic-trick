@@ -3,18 +3,18 @@ import hashlib, json, os, re, struct, subprocess, sys, threading, time
 from pathlib import Path
 import fpga
 
-RELEASE = '1.0.0-beta.25'          # firmware this installer installs
-INSTALLER_VERSION = '1.0.0-beta.43'
+RELEASE = '1.0.0-beta.26'          # firmware this installer installs
+INSTALLER_VERSION = '1.0.0-beta.44'
 FIRMWARE_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'firmware'
 IMAGES = {
-    'mcu': ('magic-trick-1.0.0-beta.25-mcu.bin', '01770e90e7b3a1a32911fe5f3922a75ebbd85bc28acf507d69e21b03eba3faaa'),
+    'mcu': ('magic-trick-1.0.0-beta.26-mcu.bin', '47b5d9f8807358064924a873dbd7c6787b59b679e7b9a40a0337e4dd8de42064'),
     'table_three_systems': ('partition-table-three-systems.bin', '20e934b5a603f40f0851baf5e5037dd36f9f1c4c2f413f6ca47757de986203a6'),
     'table_stock': ('partition-table-stock.bin', '7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820'),
     # .bin: the bytes openFPGALoader writes (the same as an .fs decodes to). GB/GBC in slot 0 is
     # uncompressed: with a compressed core in slot 0, JTAG writes to the other slots fail (erase
     # timeouts, bad verifies; 13 of 13 attempts on hardware). GG, NES, mini and Lynx are
     # compressed so that five cores fit.
-    'fpga_gb': ('magic-trick-gb-gbc.bin', 'a4b790513f28bfaa8309fe949834ae969383ac784954f2b19a88d212f3a64649'),
+    'fpga_gb': ('magic-trick-gb-gbc.bin', '30aaff9cdca356155b534cfc01852a1a257007f2dbd8a5b5195709da18b61645'),
     'fpga_gg': ('magic-trick-game-gear.bin', '635cc1807a83265b76c69ca2b972e2dbe5c7042607181b02ebce412a5c8b4a8d'),
     'fpga_nes': ('magic-trick-nes.bin', '4bebf1f0d98d82aa6a037fb673e9ed85ddf0eb9fe06830d8962a934064edb131'),
     'fpga_mini': ('magic-trick-mini.bin', '94601ad0fc6995c6b8daca4050fc91499803f2ee4a6ee6a33656e98a93e30578'),
