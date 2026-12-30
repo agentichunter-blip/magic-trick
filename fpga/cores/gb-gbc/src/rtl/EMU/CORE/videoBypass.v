@@ -152,6 +152,15 @@ always @(posedge clk) begin
          RESET_WAITCE        : if (ce)                       begin reset_state <= RESET_WAITVSYNCEND;  reset_now <= 1'b0; end
          RESET_WAITVSYNCEND  : if (mode_real == 2'b00)       begin reset_state <= RESET_OFF;           end
       endcase
+
+      // LCD switched off again before its first frame got to VBlank: the real
+      // PPU never reaches the mode waited for, lcd_on stayed low and the panel
+      // was no longer refreshed (it faded to black, issue #23). Go back to
+      // supplying the picture.
+      if (~lcdc_on) begin
+         reset_state <= RESET_OFF;
+         reset_now   <= 1'b0;
+      end
       
 	end
 

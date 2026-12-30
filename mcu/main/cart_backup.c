@@ -6,6 +6,7 @@
 #include "cart_backup_ui.h"
 #include "cart_bulk.h"
 #include "cart_link.h"
+#include "pc_session.h"
 #include "cart_mapper.h"
 #include "cart_rtc.h"
 #include "esp_attr.h"
@@ -123,6 +124,8 @@ static const uint8_t NintendoLogo[48] = {
 
 static esp_err_t RunBackup(void);
 static void BackupTask(void *pArg);
+/* The open PC mode session is one without a cartridge (guarded by BeginRun). */
+static bool PCModeSDOnly;
 static bool BeginRun(bool NeedsBuffers);
 static void EndRun(void);
 
@@ -1305,21 +1308,29 @@ esp_err_t CartBackup_SetPCMode(bool Enabled)
         Result = TransactionOk(kCartLinkOp_Ping, 0, 0, &Response);
     }
     LYNX_STEP("pcmode ping %s", esp_err_to_name(Result));
-    bool HardwareActive = Result == ESP_OK &&
-                          PingReportsMaintenanceActive(&Response);
-    if (Result == ESP_OK && Enabled && HardwareActive &&
-        !SoftwareOwnsSession)
+    if (Result == ESP_OK)
     {
-        Result = TransactionOk(kCartLinkOp_Exit, 0, 0, &Response);
-        HardwareActive = false;
-    }
-    if (Result == ESP_OK && Enabled && !HardwareActive)
-    {
-        Result = TransactionOk(kCartLinkOp_Enter, 0, 1, &Response);
-    }
-    else if (Result == ESP_OK && !Enabled && HardwareActive)
-    {
-        Result = TransactionOk(kCartLinkOp_Exit, 0, 0, &Response);
+        const PCSessionPlan_t Plan = PCSession_Plan(
+            Enabled, PingReportsMaintenanceActive(&Response),
+            Response.Count >= 2 && (Response.Data[1] & 2u) != 0,
+            SoftwareOwnsSession, PCModeSDOnly);
+        if (Plan.Exit)
+        {
+            Result = TransactionOk(kCartLinkOp_Exit, 0, 0, &Response);
+        }
+        if (Result == ESP_OK && Plan.Enter != 0)
+        {
+            uint8_t Kind = Plan.Enter;
+            Result = TransactionOk(kCartLinkOp_Enter, 0, Kind, &Response);
+            if (Result == ESP_ERR_INVALID_RESPONSE && Kind == kPCSession_Cartridge &&
+                Response.Status == kPCSession_StatusNoCartridge)
+            {
+                /* The cartridge was pulled, or is still settling, since the ping. */
+                Kind = kPCSession_SDOnly;
+                Result = TransactionOk(kCartLinkOp_Enter, 0, Kind, &Response);
+            }
+            if (Result == ESP_OK) PCModeSDOnly = Kind == kPCSession_SDOnly;
+        }
     }
     if (Result == ESP_OK)
     {

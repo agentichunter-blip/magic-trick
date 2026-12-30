@@ -665,7 +665,11 @@ static void TransferTask(void *Arg)
     esp_err_t Result = PCBackup_BeginWireless();
     LYNX_STEP("wifi lease %s", esp_err_to_name(Result));
     LYNX_HEAP("lease");
-    if (Result != ESP_OK) { Failure = "BUSY: STOP USB TRANSFERS"; goto Cleanup; }
+    if (Result != ESP_OK)
+    {
+        if (Result == ESP_ERR_INVALID_STATE) Failure = "BUSY: STOP USB TRANSFERS";
+        goto Cleanup;
+    }
     Lease = true;
     if (Stopping()) goto Cleanup;
     printf("WIFI_FILES before_sd heap8=%u largest_dma=%u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));

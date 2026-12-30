@@ -57,6 +57,8 @@ target_compile_definitions(rom_browser_test PRIVATE ROM_BROWSER_ROOT="${CMAKE_CU
 target_link_libraries(rom_browser_test PRIVATE lvgl_host m)
 add_test(NAME backup_folders COMMAND rom_browser_test)
 add_test(NAME pc_mode_lifecycle COMMAND pc_mode_test)
+add_executable(pc_session_test pc_session_test.c)
+add_test(NAME pc_mode_without_cartridge COMMAND pc_session_test)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME qspi_input_timing COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_LIST_DIR}/qspi_timing_test.py" --cc "${CMAKE_C_COMPILER}")
