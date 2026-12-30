@@ -20,7 +20,7 @@ IMAGES = {
     'fpga_mini': ('magic-trick-mini.bin', '94601ad0fc6995c6b8daca4050fc91499803f2ee4a6ee6a33656e98a93e30578'),
     'fpga_lynx': ('magic-trick-lynx.bin', '304040b84caf2bfaf57556769bf09356ad895f14bd8ce4399c49cfbbf698b4d0'),
     'fpga_atari': ('magic-trick-atari.bin', 'be9b9bb7b339f07edbf9d6221149a7e3c36056684f09d91910fd5d4c9e8dc1d0'),
-    'fpga_ngp': ('magic-trick-ngp.bin', '1b83561921414df524b5a293f697cdf2275e5b825012d88b5d9c42b349506e0a'),
+    'fpga_ngp': ('magic-trick-ngp.bin', '61f89cf1184c98fab5012a6dac375c657fae1e7c9c70d912ba1312eb64afaf6a'),
     # Put in slot 0 while the other slots are written (see install), then replaced.
     'fpga_chromagic': ('chromagic-1.0.1-fpga.fs', '79791d915060a9898c9be6adc7ab22f298cbea9619c6bb765b8667db62c337a2'),
 }
