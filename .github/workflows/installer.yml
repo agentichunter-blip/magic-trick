@@ -46,6 +46,7 @@ jobs:
         shell: bash
         run: |
           cp ../mcu/LICENSE dist/LICENSE.txt
+          cp ../fpga/cores/ngp/vendor/NGPC_MiSTer/LICENSE.md dist/LICENSE-GPL-2.0.txt   # Lynx, Arduboy, Neo Geo Pocket
           cp ../NOTICE dist/NOTICE.txt
           cp README.md dist/README.txt
           if [ "${{ runner.os }}" = "macOS" ]; then

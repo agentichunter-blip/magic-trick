@@ -43,6 +43,12 @@ AltirraOS 5200, Copyright (c) 2017-2026 Avery Lee, in the MCU firmware (mcu/main
   without royalty provided the copyright notice and this notice are preserved. This file is offered
   as-is, without any warranty.
 
+Neo Geo Pocket core (fpga/cores/ngp):
+NGPC_MiSTer, Copyright (c) 2026 Jamie Blanks: https://github.com/MiSTer-devel/NGPC_MiSTer
+  Its license file is the GNU GPL, version 2 (fpga/cores/ngp/vendor/NGPC_MiSTer/LICENSE.md, and
+  LICENSE-GPL-2.0.txt in the installer packages). Three of its files are changed; the notice at the
+  top of each file in fpga/cores/ngp/generated says how.
+
 T80 Z80 CPU core, used in synthesized form in the Game Gear FPGA image:
 Copyright (c) 2001-2002 Daniel Wallner (jesus@opencores.org)
 All rights reserved
@@ -156,3 +162,46 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+TV80 Z80 CPU core, used in synthesized form in the Neo Geo Pocket FPGA image,
+based on the T80 core by Daniel Wallner (notice above), with changes by NGPC_MiSTer:
+Copyright (c) 2004, 2007 Guy Hutchison (ghutchis@opencores.org)
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Simple UART for FPGA (https://github.com/jakubcabal/uart-for-fpga), in the
+Chromatic FPGA design, used in synthesized form in every FPGA image:
+Copyright (c) 2015 Jakub Cabal
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

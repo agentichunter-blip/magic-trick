@@ -6,5 +6,6 @@
   "fpga/cores/lynx/vendor/AtariLynx_MiSTer": "3708e457e413aa7a33f8bec8fcd79eba45ce4702",
   "fpga/cores/nes/core (NES_MiSTer)": "cf7fe6c394b9568896b903c62b38aa4ee58491f2",
   "fpga/cores/mini/vendor/Atari2600_MiSTer": "59411dc51e6fa489688f4a921489c48a1777d7de",
-  "fpga/cores/mini/vendor/Arduboy_MiSTer": "6e5b3a2d283c4e66cf7d0869afb63aa1af4482b2"
+  "fpga/cores/mini/vendor/Arduboy_MiSTer": "6e5b3a2d283c4e66cf7d0869afb63aa1af4482b2",
+  "fpga/cores/ngp/vendor/NGPC_MiSTer": "238299fd4c128406d506daa787e5b6abf92915ad"
 }

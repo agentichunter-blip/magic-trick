@@ -153,6 +153,7 @@ Magic Trick is a modification of other people's work, and they deserve the credi
 - **rayjt9**: boot ROM palette improvements, credited upstream.
 - **[Atari7800_MiSTer](https://github.com/MiSTer-devel/Atari7800_MiSTer)** by Jamie Blanks and contributors (MIT): the Atari 7800 in the Atari core.
 - **Mark Watson** and the **[Atari800_MiSTer](https://github.com/MiSTer-devel/Atari800_MiSTer)** contributors: the Atari 5200 in the Atari core, built from Mark Watson's Atari 800 FPGA core. Its VHDL is free for non-commercial use only; commercial use needs his permission (see [CREDITS.md](CREDITS.md)).
+- **[NGPC_MiSTer](https://github.com/MiSTer-devel/NGPC_MiSTer)** by Jamie Blanks (GPL): the Neo Geo Pocket core, apart from its CPU.
 - **Avery Lee**: AltirraOS, the free Atari 5200 BIOS built into the firmware.
 - **[GOWIN Semiconductor](https://www.gowinsemi.com/en/)**: acknowledged in the upstream FPGA notices.
 - **[Espressif ESP-IDF and esptool](https://github.com/espressif)**, **[LVGL](https://lvgl.io/)**, **[openFPGALoader](https://github.com/trabucayre/openFPGALoader)**, **[libusb](https://libusb.info/)**, **Python** and **PyInstaller**: firmware framework, UI library, and the flashing tools bundled in the installer.
@@ -162,9 +163,9 @@ Magic Trick is a modification of other people's work, and they deserve the credi
 
 Additional authors are named in the source file headers; those notices are preserved. See [CREDITS.md](CREDITS.md) for source provenance and exactly what Magic Trick adds. The repository's neutral commit author does not claim authorship of upstream work.
 
-Magic Trick is released under the **GNU GPL v3.0**, the same license as the upstream firmware and FPGA design: see [LICENSE](LICENSE), [mcu/LICENSE](mcu/LICENSE), [fpga/LICENSE](fpga/LICENSE) and [NOTICE](NOTICE). Bundled tools keep their own licenses, and the Atari core's 5200 part keeps Mark Watson's non-commercial license (see [CREDITS.md](CREDITS.md)). `SOURCE_SNAPSHOT.json` records upstream component snapshots; the base ChroMagic commit is `e611a1ef36eb9aa93f706d836f5b0e46129d7137`.
+Magic Trick is released under the **GNU GPL v3.0**, the same license as the upstream firmware and FPGA design: see [LICENSE](LICENSE), [mcu/LICENSE](mcu/LICENSE), [fpga/LICENSE](fpga/LICENSE) and [NOTICE](NOTICE). Bundled tools keep their own licenses, and the Atari core's 5200 part keeps Mark Watson's non-commercial license (see [CREDITS.md](CREDITS.md)). The Atari Lynx, Arduboy and Neo Geo Pocket parts come from projects that ship the GPL version 2 text, which the installer packages include as `LICENSE-GPL-2.0.txt`. `SOURCE_SNAPSHOT.json` records upstream component snapshots; the base ChroMagic commit is `e611a1ef36eb9aa93f706d836f5b0e46129d7137`.
 
-Game Boy and Game Boy Color are trademarks of Nintendo. NES is a trademark of Nintendo. Game Gear and Master System are trademarks of Sega. Atari and Lynx are trademarks of Atari. Chromatic is a trademark of ModRetro. Magic Trick is not affiliated with or endorsed by any of them.
+Game Boy and Game Boy Color are trademarks of Nintendo. NES is a trademark of Nintendo. Game Gear and Master System are trademarks of Sega. Atari and Lynx are trademarks of Atari. Neo Geo Pocket is a trademark of SNK. Chromatic is a trademark of ModRetro. Magic Trick is not affiliated with or endorsed by any of them.
 
 ## Follow and support
 

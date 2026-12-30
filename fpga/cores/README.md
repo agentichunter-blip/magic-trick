@@ -1,6 +1,6 @@
-# Magic Trick FPGA cores (six cores, five slots, MB1)
+# Magic Trick FPGA cores (seven cores, five slots, MB1)
 
-Magic Trick has six FPGA images; the Chromatic's 4 MiB FPGA configuration flash holds five. Game Boy / Game Boy Color is always in slot 0, and the installer's core picker puts four of the other five in slots 1-4 (the default pick is shown). The MCU switches between them when you open a game for another system.
+Magic Trick has seven FPGA images; the Chromatic's 4 MiB FPGA configuration flash holds five. Game Boy / Game Boy Color is always in slot 0, and the installer's core picker puts four of the other six in slots 1-4 (the default pick is shown). The MCU switches between them when you open a game for another system.
 
 | Flash offset | Size | Default core | Directory | Boots next |
 |---|---|---|---|---|
@@ -10,7 +10,7 @@ Magic Trick has six FPGA images; the Chromatic's 4 MiB FPGA configuration flash 
 | `0x270000` | `0xC0000` (compressed) | Atari 2600 / Arduboy / CHIP-8 (mini core) | [`mini/`](mini) | `0x330000` |
 | `0x330000` | `0xC0000` (compressed) | Atari Lynx | [`lynx/`](lynx) | `0x000000` |
 
-The sixth core, Atari 7800 / Atari 5200 ([`atari/`](atari)), takes any of slots 1-4 when picked. The installer patches each image's next-boot word for the slot it goes in (`fpga/tools/set_next_boot.py`), so the five slots always form one ring, and records which core is in each slot; the MCU reads that record, hides systems whose core isn't installed and counts reloads around the ring. Slot 0 must stay uncompressed: a compressed core there breaks JTAG flash writes.
+The other two, Atari 7800 / Atari 5200 ([`atari/`](atari)) and Neo Geo Pocket / Color ([`ngp/`](ngp)), take any of slots 1-4 when picked. The installer patches each image's next-boot word for the slot it goes in (`fpga/tools/set_next_boot.py`), so the five slots always form one ring, and records which core is in each slot; the MCU reads that record, hides systems whose core isn't installed and counts reloads around the ring. Slot 0 must stay uncompressed: a compressed core there breaks JTAG flash writes.
 
 A real power-on always boots slot 0. A core switch asks the running image to reconfigure the FPGA, and the next image is the one named by the running bitstream's static `-multiboot_spi_flash_address`. On this device the SAMB primitive's dynamic address does **not** steer the reload, so each core must keep its static next-boot address. Reaching a core can take up to four reloads (GB to the last slot), and the MCU reloads again when it lands on a core in between (`mcu/main/core_switch.c`). A blank or invalid target falls back to slot 0.
 
@@ -61,4 +61,5 @@ The bitstream lands in `impl/pnr/`. The installer writes each image at its slot'
 - [jt89](https://github.com/jotego/jt89) SN76489 PSG by Jose Tejada (jotego), GPL-3.0-or-later.
 - `AudioMix.vhd` by Alastair M. Robinson.
 - Game Genie `CODES` engine by Kitrinx.
+- Neo Geo Pocket core: [NGPC_MiSTer](https://github.com/MiSTer-devel/NGPC_MiSTer) by Jamie Blanks (GPL version 2 text), with TV80 by Guy Hutchison (MIT); its CPU was written for this project. See [ngp/README.md](ngp/README.md).
 - Game Boy core, save states and board design: see [CREDITS.md](../../CREDITS.md).

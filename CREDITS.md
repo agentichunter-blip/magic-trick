@@ -7,7 +7,7 @@ Magic Trick is a modification of existing work. The neutral name used for this r
 - **CursedToast** — creator of [ChroMagic](https://github.com/cursedtoast2/ChroMagic), the firmware this mod builds on. The starting point is ChroMagic 1.0.1, commit [`e611a1e`](https://github.com/cursedtoast2/ChroMagic/commit/e611a1ef36eb9aa93f706d836f5b0e46129d7137). Consult that repository for the original development history and contributor attribution.
 - **ModRetro** — original Chromatic firmware and FPGA design on which ChroMagic is based.
 - **CursedToast** — also creator of [ChroMagician](https://github.com/cursedtoast2/ChroMagician). The Magic Trick installer bundles ChroMagician 1.0.3's programmer tools on Windows and Linux, and installs the unmodified ChroMagic 1.0.1 FPGA image downloaded from the ChroMagic releases.
-- **Magic Trick (this repository)** — artwork and gameplay-preview browsing, Recent folders, last-game startup, the Game Genie selector/compiler, related navigation/loading UI, media conversion tools, the desktop installer, the project website, and associated fixes/tests described in the README. The multi-system firmware adds Game Gear, Master System, SG-1000, NES, Atari Lynx, Atari 2600, Atari 7800, Atari 5200, Arduboy and CHIP-8 browsing and launching, the installer's core picker, automatic core switching, native save-state controls, Wi-Fi file transfers, the boot animation (made for this project and released with it under GPL-3.0), and the FPGA board integration in [`fpga/cores`](fpga/cores). It is an independent modification, not an official ChroMagic or ModRetro release.
+- **Magic Trick (this repository)** — artwork and gameplay-preview browsing, Recent folders, last-game startup, the Game Genie selector/compiler, related navigation/loading UI, media conversion tools, the desktop installer, the project website, and associated fixes/tests described in the README. The multi-system firmware adds Game Gear, Master System, SG-1000, NES, Atari Lynx, Atari 2600, Atari 7800, Atari 5200, Arduboy, CHIP-8 and Neo Geo Pocket browsing and launching, the installer's core picker, automatic core switching, native save-state controls, Wi-Fi file transfers, the boot animation (made for this project and released with it under GPL-3.0), and the FPGA board integration in [`fpga/cores`](fpga/cores). It is an independent modification, not an official ChroMagic or ModRetro release.
 
 ## FPGA, emulation, and boot ROM work
 
@@ -18,6 +18,7 @@ The upstream acknowledgments in [NOTICE](NOTICE) are retained:
 - [SameBoy contributors](https://github.com/LIJI32/SameBoy/), whose boot ROM sources were adapted upstream; their MIT notices remain in the relevant source files.
 - **rayjt9**, credited upstream for boot ROM palette improvements.
 - **GOWIN Semiconductor**, acknowledged in the upstream FPGA notices.
+- **Jakub Cabal**, whose [UART](https://github.com/jakubcabal/uart-for-fpga) is in the Chromatic FPGA design (MIT, notice in [NOTICE](NOTICE)).
 
 ## Game Gear core and save states (`fpga/cores`)
 
@@ -53,6 +54,14 @@ The upstream acknowledgments in [NOTICE](NOTICE) are retained:
 - The 5200 BIOS built into the MCU firmware (`mcu/main/atari5200_bios.h`) is **AltirraOS** for the 5200 SuperSystem by **Avery Lee**, from Atari800_MiSTer's `altirra` folder, under an all-permissive license (notice in the file). No BIOS made by Atari is included.
 - The board shell, picture scaling and save-state engine are the mini and Lynx cores' (above), with the Atari-specific board in `fpga/cores/atari/atari_board_core.sv`.
 
+## Neo Geo Pocket core (`fpga/cores/ngp`)
+
+- [NGPC_MiSTer](https://github.com/MiSTer-devel/NGPC_MiSTer) by **Jamie Blanks**, revision `238299fd4c128406d506daa787e5b6abf92915ad`. Its license file is the GPL version 2 (`fpga/cores/ngp/vendor/NGPC_MiSTer/LICENSE.md`); no file states "version 2 only" or "or later". It provides the K2 chip, video, sound, cartridge flash, the CPU's bus unit and the opcode tables. The files used are included unchanged in `vendor/`; the three changed ones are in `generated/`, each with a notice at the top.
+- **TV80** Z80 CPU by **Guy Hutchison** (MIT, notice in [NOTICE](NOTICE)), based on T80 by Daniel Wallner, via NGPC_MiSTer.
+- The small TLCS-900/H CPU (`ngp-rtl/engine.sv`, `ngp-rtl/cpu.sv`, `tools/microcode.py`) was written for this project. Its microcode is generated from NGPC_MiSTer's opcode tables and it was checked against NGPC_MiSTer's CPU in simulation, so it counts as based on that project.
+- The BIOS is not included: players use their own file.
+- The board shell is the Lynx core's (above). See [fpga/cores/ngp/README.md](fpga/cores/ngp/README.md).
+
 - **GHDL** and **Yosys** generated the Verilog netlists from the VHDL sources. The tools are not included; see [fpga/cores/README.md](fpga/cores/README.md).
 
 Additional authors are identified in the source headers. Those notices are preserved; this list is not a replacement for them or an exhaustive list of contributors.
@@ -62,7 +71,7 @@ Additional authors are identified in the source headers. Those notices are prese
 - **Espressif ESP-IDF** and **LVGL** provide the firmware framework and UI library. Build dependencies retain their own licenses and notices.
 - The desktop installer bundles **[esptool](https://github.com/espressif/esptool)** (Espressif), **[openFPGALoader](https://github.com/trabucayre/openFPGALoader)** (Gwenhael Goavec-Merou and contributors), **[libusb](https://libusb.info/)**, **Python** and **PyInstaller** output. Their licenses ship in the installer's `programmer/licenses` folder; corresponding sources are linked from each release.
 - **Unscii** by viznut (public domain): the pixel font in the installer window (`installer/assets/unscii-8.ttf`).
-- The system picker names Game Boy, Game Boy Color, Game Gear, Master System, SG-1000, NES, Atari Lynx, Atari 2600, Atari 7800, Atari 5200, Arduboy and CHIP-8 in plain text; neither it nor the boot animation includes Nintendo, Sega, Atari or Arduboy logo artwork. Those trademarks remain their owners'.
+- The system picker names Game Boy, Game Boy Color, Game Gear, Master System, SG-1000, NES, Atari Lynx, Atari 2600, Atari 7800, Atari 5200, Arduboy, CHIP-8 and Neo Geo Pocket in plain text; neither it nor the boot animation includes Nintendo, Sega, Atari, Arduboy or SNK logo artwork. Those trademarks remain their owners'.
 - The installer's SD card library downloads box art on request from [chipster6502's MiSTer artwork pack](https://github.com/chipster6502/MiSTer_artwork_pack) databases (including its Atari 2600 catalogue), and pictures for Arduboy games from [Erwin's Arduboy Collection](https://github.com/eried/ArduboyCollection) by Erwin Ried and its contributors (BSD-3-Clause, notice in [NOTICE](NOTICE)); only a list matching games to pictures is bundled, no artwork. It converts gameplay clips with **FFmpeg**, bundled from imageio-ffmpeg (see [NOTICE](NOTICE)).
 - The Wi-Fi transfer page's pairing words come from the [EFF short wordlist](https://www.eff.org/files/2016/09/08/eff_short_wordlist_1.txt) (CC BY 4.0, Electronic Frontier Foundation). The Wi-Fi server uses ESP-IDF's HTTP server and cJSON (MIT).
 - **libretro-database contributors** provide the optional external cheat database used by the pack compiler. See [cheat preparation and attribution](docs/cheats.md). No database or generated cheat pack is bundled.
