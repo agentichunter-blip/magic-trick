@@ -412,8 +412,7 @@ class App:
             self.label(words, title, self.f_pixel, ACCENT if kind == 'primary' else INK).pack(anchor='w')
             self.label(words, text, self.f_body, MUTED, wrap=600).pack(anchor='w', pady=(3, 0))
             if key == 'install':
-                link = self.label(words, 'CORES: ' + self.cores_summary() + '  CHANGE ▸', self.f_pixel, ACCENT,
-                                  cursor='hand2', wrap=600)
+                link = self.label(words, self.cores_summary(600), self.f_pixel, ACCENT, cursor='hand2')
                 link.pack(anchor='w', pady=(4, 0))
                 on_click(link, lambda e: self.show_cores())
             button = PixelButton(tile, 'START ▶', (lambda k=key: self.begin(k)), self.f_pixel, kind)
@@ -440,11 +439,17 @@ class App:
         self.fit_window()
 
     # ---------- FPGA core picker ----------
-    def cores_summary(self):
+    def cores_summary(self, width):
+        """The home screen's CORES line, in lines no wider than width that never split a core's name."""
         pick = getattr(self, 'core_pick', None)
-        if pick is None:
-            return 'KEEP WHAT\'S INSTALLED (NEW INSTALL: ' + ', '.join(CORE_SHORT[k] for k in core.DEFAULT_PICK) + ')'
-        return ', '.join(CORE_SHORT[k] for k in pick)
+        lines = ['CORES:'] if pick else ['CORES: KEEP WHAT\'S INSTALLED', 'NEW INSTALL:']
+        names = [CORE_SHORT[k] for k in pick or core.DEFAULT_PICK]
+        for word in [n + ',' for n in names[:-1]] + [names[-1], ' CHANGE ▸']:
+            if self.root.tk.call('font', 'measure', self.f_pixel, lines[-1] + ' ' + word) <= width:
+                lines[-1] += ' ' + word
+            else:
+                lines.append(word.strip())
+        return '\n'.join(lines)
 
     def show_cores(self):
         """Four FPGA slots, six cores: pick four. Game Boy / Game Boy Color is always installed."""
@@ -461,8 +466,12 @@ class App:
                    'only rewrites the slots that change.', self.f_body_big, INK, wrap=840).pack(anchor='w')
         self.core_choice = list(getattr(self, 'core_pick', None) or [])
         self.keep_row = self.label(self.screen, '', self.f_pixel, INK, cursor='hand2')
-        self.keep_row.pack(anchor='w', pady=(14, 6))
-        on_click(self.keep_row, lambda e: self.toggle_core(None))
+        self.keep_row.pack(anchor='w', pady=(14, 0))
+        hint = self.label(self.screen, 'A new install gets ' + ', '.join(core.CORE_LABEL[k] for k in core.DEFAULT_PICK) + '.',
+                          self.f_body, MUTED, wrap=780, cursor='hand2')
+        hint.pack(anchor='w', padx=(64, 0), pady=(2, 8))
+        for w in (self.keep_row, hint):
+            on_click(w, lambda e: self.toggle_core(None))
         self.core_rows = {}
         for key, _, label, _ in core.PICKABLE:
             row = self.label(self.screen, '', self.f_pixel, INK, cursor='hand2')
@@ -486,8 +495,8 @@ class App:
 
     def draw_cores(self):
         keep = not self.core_choice
-        self.keep_row.configure(text=('(•) ' if keep else '( ) ') + 'KEEP THE CORES INSTALLED NOW (A NEW INSTALL GETS '
-                                + ', '.join(CORE_SHORT[k] for k in core.DEFAULT_PICK) + ')', fg=GREEN if keep else INK)
+        self.keep_row.configure(text=('(•) ' if keep else '( ) ') + 'KEEP THE CORES INSTALLED NOW',
+                                fg=GREEN if keep else INK)
         for key, (row, label) in self.core_rows.items():
             on = key in self.core_choice
             row.configure(text=('[X] ' if on else '[ ] ') + label.upper(), fg=GREEN if on else INK)
