@@ -452,7 +452,7 @@ class App:
         return '\n'.join(lines)
 
     def show_cores(self):
-        """Four FPGA slots, six cores: pick four. Game Boy / Game Boy Color is always installed."""
+        """Four FPGA slots, six cores to choose from: pick four. Game Boy / Game Boy Color is always installed."""
         if self.busy:
             return
         self.clear(); self.mode = 'cores'

@@ -8,6 +8,7 @@
 #include "sd_card.h"
 #include "recent_games.h"
 #include "last_game.h"
+#include "nvs.h"
 #include "core_switch.h"
 
 static RomBrowserDataSource_t Source;
