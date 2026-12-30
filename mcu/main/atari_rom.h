@@ -18,7 +18,8 @@
  *   0x800 5200: the BIOS, 2 KB (AltirraOS 5200, atari5200_bios.h)
  *
  * A 7800 game without an A78 header runs by its size (up to 48 KB plain,
- * bigger as SuperGame); a header tells the board, POKEY and PAL. A 16 KB 5200
+ * bigger as SuperGame); a header tells the board, POKEY and PAL. Headerless
+ * Activision games are found by their reset vectors and the POKEY ones by CRC. A 16 KB 5200
  * game is one chip or two: its start and code tell (AtariRom_A52Two16), and a name tag
  * "(one chip)" or "(two chip)" overrides that. A 7800 game without a header
  * is PAL when its name has a PAL region tag (as NES games). */
@@ -47,6 +48,7 @@ enum {
     kAtari7800CartActivision = 0x0100,   /* A78 header byte 53 bit 0 */
     kAtari7800ActivisionBytes = 0x20000,
     kAtari7800ActivisionReset = 0x1DFFC,
+    kAtari7800CartPokey4000 = 0x0001,    /* A78 header byte 54 bit 0 */
     kAtari7800FlagPal = 0x01,
     kAtari5200FlagBountyType1 = 0x01,
     kAtari5200Type32K = 0x04,
@@ -217,6 +219,40 @@ static inline bool AtariRom_7800Activision(unsigned Activision, unsigned SuperGa
     return (SuperGame < 0x4000 || SuperGame == 0xFFFF) && Activision >= 0x4000 && Activision != 0xFFFF;
 }
 
+/* CRC-32 (zlib's) of Size bytes from the file's current position. */
+static inline esp_err_t AtariRom_Crc32(FILE *pRom, uint32_t Size, uint32_t *pCrc)
+{
+    uint8_t Buffer[512];
+    uint32_t Crc = 0xFFFFFFFFu;
+    while (Size) {
+        const size_t Want = Size < sizeof(Buffer) ? Size : sizeof(Buffer);
+        if (fread(Buffer, 1, Want, pRom) != Want) return ESP_FAIL;
+        for (size_t i = 0; i < Want; ++i) {
+            Crc ^= Buffer[i];
+            for (int b = 0; b < 8; ++b) Crc = (Crc >> 1) ^ (0xEDB88320u & (0u - (Crc & 1)));
+        }
+        Size -= (uint32_t)Want;
+    }
+    *pCrc = ~Crc;
+    return ESP_OK;
+}
+
+/* Headerless 7800 games with a POKEY sound chip at $4000 on the cartridge,
+ * by file CRC-32 (No-Intro). Without a header nothing else tells; the core
+ * leaves POKEY off and these games lose their music and most sound effects. */
+static inline bool AtariRom_7800Pokey(uint32_t Size, uint32_t Crc)
+{
+    static const struct { uint32_t Size, Crc; } kGames[] = {
+        {0x08000, 0xA4C4808Bu}, /* Ballblazer (USA) */
+        {0x08000, 0xAFF85565u}, /* Ballblazer (Europe) */
+        {0x20000, 0xCD1A98C5u}, /* Commando (USA) */
+        {0x20000, 0x7C211612u}, /* Commando (Europe) */
+    };
+    for (size_t i = 0; i < sizeof(kGames) / sizeof(kGames[0]); ++i)
+        if (kGames[i].Size == Size && kGames[i].Crc == Crc) return true;
+    return false;
+}
+
 /* ESP_ERR_INVALID_SIZE: empty, too big, or (5200) a size no cartridge has. */
 static inline esp_err_t AtariRom_Inspect(FILE *pRom, const char *pPath, AtariRomInfo_t *pInfo)
 {
@@ -245,6 +281,11 @@ static inline esp_err_t AtariRom_Inspect(FILE *pRom, const char *pPath, AtariRom
                     return ESP_FAIL;
                 if (AtariRom_7800Activision(Activision[0] | Activision[1] << 8, SuperGame[0] | SuperGame[1] << 8))
                     pInfo->CartType = kAtari7800CartActivision;
+            }
+            if (pInfo->Size == 0x08000 || pInfo->Size == 0x20000) {
+                uint32_t Crc;
+                if (fseek(pRom, 0, SEEK_SET) || AtariRom_Crc32(pRom, pInfo->Size, &Crc) != ESP_OK) return ESP_FAIL;
+                if (AtariRom_7800Pokey(pInfo->Size, Crc)) pInfo->CartType |= kAtari7800CartPokey4000;
             }
         }
         return ESP_OK;

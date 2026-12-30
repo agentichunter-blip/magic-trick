@@ -68,6 +68,18 @@ int main(void)
         fclose(f);
         free(pBig);
     }
+    /* POKEY at $4000 for headerless Ballblazer and Commando, by CRC-32 */
+    {
+        f = Make((const uint8_t *)"123456789", 9);
+        uint32_t Crc = 0;
+        assert(!fseek(f, 0, SEEK_SET) && AtariRom_Crc32(f, 9, &Crc) == ESP_OK && Crc == 0xCBF43926u);
+        assert(AtariRom_Crc32(f, 1, &Crc) == ESP_FAIL);   /* past the end */
+        fclose(f);
+        assert(AtariRom_7800Pokey(0x8000, 0xA4C4808Bu) && AtariRom_7800Pokey(0x8000, 0xAFF85565u) &&
+               AtariRom_7800Pokey(0x20000, 0xCD1A98C5u) && AtariRom_7800Pokey(0x20000, 0x7C211612u));
+        assert(!AtariRom_7800Pokey(0x20000, 0xA4C4808Bu) && !AtariRom_7800Pokey(0x8000, 0x12345678u));
+        /* every other 32 KB / 128 KB file stays without POKEY (above) */
+    }
     f = Make(Rom, 0);
     assert(AtariRom_Inspect(f, "/A78/Empty.a78", &Info) == ESP_ERR_INVALID_SIZE);
     fclose(f);
