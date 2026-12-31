@@ -1,6 +1,6 @@
 #pragma once
 
-/* Magic Trick carts: Game Gear, Lynx, NES, Atari, Neo Geo Pocket and other games stored on a reflashable Game
+/* Magic Trick carts: Game Gear, Lynx, NES, Atari, Neo Geo Pocket, PICO-8 and other games stored on a reflashable Game
  * Boy cartridge (ModRetro carts and other AMD-flash MBC5 carts), loaded into
  * PSRAM like an SD game.
  *
@@ -53,6 +53,8 @@
  * put there by the installer under this name. Files named "[BIOS]..." are
  * never listed or counted as games. */
 #define CART_STORE_NGP_BIOS CART_STORE_ROOT "/[BIOS] Neo Geo Pocket Color.ngc"
+/* pico8.rom, once for all of a cartridge's PICO-8 games. */
+#define CART_STORE_PICO8_BIOS CART_STORE_ROOT "/[BIOS] PICO-8.p8c"
 static inline bool CartStore_IsOwnGamePath(const char *pPath)
 {
     return pPath && strncmp(pPath, CART_STORE_OWN_ROOT "/", sizeof(CART_STORE_OWN_ROOT)) == 0;
@@ -66,7 +68,7 @@ enum {
 
 typedef struct {
     char Name[kCartStoreNameSize];
-    uint8_t System; /* 0 = GB, 1 = GG, 2 = Lynx, 3 = NES, 4 = mini core, 5 = Atari core, 6 = Neo Geo Pocket (informational; the extension decides) */
+    uint8_t System; /* 0 = GB, 1 = GG, 2 = Lynx, 3 = NES, 4 = mini core, 5 = Atari core, 6 = Neo Geo Pocket, 7 = PICO-8 (informational; the extension decides) */
     uint32_t Offset;
     uint32_t Size;
     uint32_t Crc;

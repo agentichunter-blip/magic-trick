@@ -6,7 +6,7 @@ try:
 except ImportError:   # command-line mode does not need a window
     tk = None
 import core, fpga, library, cartridge, cart_backups
-import cart_game_saves, cart_replacement, cheat_packs
+import cart_game_saves, cart_replacement, cheat_packs, pico8_convert
 
 DOCS = 'https://github.com/agentichunter-blip/magic-trick/blob/main/docs/recovery.md'
 SOURCE = 'https://github.com/agentichunter-blip/magic-trick'
@@ -1771,6 +1771,10 @@ class App:
                     'This write programs %d KB. %s' % (moved // 1024, 'With one game, the Chromatic starts '
                                                                'straight into it.' if dedicated and
                                                                len(cartridge.playable(state['games'])) == 1 else ''))
+            if any(g.system == 7 for g in state['games']):
+                note += ' PICO-8 games keep their own saves without an SD card; save states need one.'
+            if cartridge.needs_pico8_bios(state['games']):
+                note += ' The PICO-8 games need BIOS/pico8.rom on an SD card: it isn\'t on this cart.'
             if cartridge.needs_ngp_bios(state['games']):
                 note += (' The Neo Geo Pocket games need your BIOS in CHROMAGIC/BIOS on an SD card: it isn\'t on '
                          'this cart.')
@@ -1789,14 +1793,58 @@ class App:
         offset = getattr(self, 'cart_list_offset', 0)
         return [self.cart['games'][i - offset] for i in self.cart_list.curselection() if i >= offset]
 
+    cart_adding = False   # PICO-8 games are being converted
+
     def cart_add_games(self):
+        if self.cart_adding:
+            return
         paths = list(ask_open_filenames(title='Choose games for the cart', filetypes=[
-            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.arduboy *.ch8 *.a78 *.a52 *.ngp *.ngc *.zip'), ('All files', '*')]))
+            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.arduboy *.ch8 *.a78 *.a52 *.ngp *.ngc *.p8 *.png *.p8c *.zip'), ('All files', '*')]))
         if not paths:
             return
+        games = library.collect_games(paths)
+        if any(cartridge.SYSTEMS.get(Path(name).suffix.lower()) == 7 for name, _, _ in games):
+            self.cart_prepare_pico8(games)
+        else:
+            self.cart_take_games(games)
+
+    def cart_prepare_pico8(self, games):
+        """Convert the PICO-8 games among these in the background (seconds each), then add them all."""
+        state, ready, problems = self.cart, [], []
+        self.cart_adding = True
+        self.cart_note.configure(text='Preparing PICO-8 games… (the first time, the converter is downloaded)', fg=ACCENT)
+
+        def work():
+            no_converter = None
+            try:
+                pico8_convert.prepare(library.fetch, print)
+            except pico8_convert.ConvertError as exc:
+                no_converter = str(exc)
+            for name, load, size in games:
+                if isinstance(load, pico8_convert.Cart):
+                    try:
+                        if no_converter:
+                            raise pico8_convert.ConvertError(no_converter)
+                        data = load()
+                    except (ValueError, OSError) as exc:
+                        problems.append('%s: %s' % (name, exc))
+                        continue
+                    ready.append((name, lambda data=data: data, len(data)))
+                else:
+                    ready.append((name, load, size))
+            self.events.put(('cart_art', None))
+
+        def done():
+            self.cart_adding = False
+            if self.cart is state:   # still the same cart on screen
+                self.cart_take_games(ready, problems)
+        self.cart_art_done = done
+        threading.Thread(target=work, daemon=True).start()
+
+    def cart_take_games(self, games, problems=()):
         have = {g.name.lower() for g in self.cart['games']}
-        added, skipped, first, refused, bios = 0, [], [], [], None
-        for name, load, _ in library.collect_games(paths):
+        added, skipped, first, refused, bios = 0, [], [], list(problems), None
+        for name, load, _ in games:
             if cartridge.is_bios(name):   # a BIOS picked along with the games
                 data = load()
                 bios = data if cartridge.ngp_bios_problem(data) is None else bios
@@ -1821,6 +1869,8 @@ class App:
                 bios = self.ask_ngp_bios()
             if bios:
                 self.cart['games'].append(cartridge.Game(cartridge.NGP_BIOS_NAME, bios))
+        if cartridge.needs_pico8_bios(self.cart['games']) and pico8_convert.available():
+            self.cart['games'].append(cartridge.Game(cartridge.PICO8_BIOS_NAME, pico8_convert.bios()))
         self.draw_cart()
         if refused:
             messagebox.showinfo('Not added', 'The Chromatic can\'t run these games:\n\n' + '\n'.join(refused[:10]))
@@ -1863,7 +1913,7 @@ class App:
             messagebox.showinfo('Replace ROM', 'Select one game on the cart first.')
             return
         path = ask_open_filename(title='Choose the replacement ROM', filetypes=[
-            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.ch8 *.a78 *.a52 *.ngp *.ngc'), ('All files', '*')])
+            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.ch8 *.a78 *.a52 *.ngp *.ngc *.p8c'), ('All files', '*')])
         if not path:
             return
         path = Path(path)
@@ -2013,7 +2063,7 @@ class App:
             messagebox.showinfo('Remove games', 'Click a game in the list first (Shift or Ctrl/Cmd for several).')
             return
         first = min(self.cart_list.curselection())
-        self.cart['games'] = [g for g in self.cart['games'] if g not in chosen]
+        self.cart['games'] = cartridge.drop_unused_bios([g for g in self.cart['games'] if g not in chosen])
         resets = self.cart.get('game_save_resets', {})
         for game in chosen:
             resets.pop(game.name, None)
@@ -2054,6 +2104,8 @@ class App:
         self.draw_cart()
 
     def cart_find_art(self):
+        if self.cart_adding:   # (both report back through the same event)
+            return
         chosen = self.cart_selected()
         own_picked = self.cart_own_selected()
         todo = [g for g in (chosen or ([] if own_picked else self.cart['games'])) if not g.art and not g.is_bios]
@@ -2091,7 +2143,7 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def begin_cart_write(self):
-        if self.busy:
+        if self.busy or self.cart_adding:
             return
         target, problem = self.cart_target()
         if target is None:

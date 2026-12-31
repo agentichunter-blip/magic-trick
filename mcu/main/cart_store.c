@@ -140,7 +140,7 @@ static void Write32(uint8_t *p, uint32_t v)
     p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
 }
 
-/* A file a system needs rather than a game (CART_STORE_NGP_BIOS). */
+/* A file a system needs rather than a game (CART_STORE_NGP_BIOS, CART_STORE_PICO8_BIOS). */
 static bool SupportFile(const char *pName) { return !strncasecmp(pName, "[BIOS]", 6); }
 
 static bool SlotEmpty(const uint8_t *pSlot)
@@ -701,9 +701,10 @@ esp_err_t CartStore_StageBegin(const char *pPath)
     esp_err_t Result = ReadCart(Entry.Offset, Record->Head, 1);
     /* The SD copy (the caller has the SD mounted). With no card (the internal
      * store) only the CRC is checked here; StageMirror keeps what's needed. */
-    /* (A Neo Geo Pocket game leaves what its core needs in a file of its
-     * own, UploadNgp.) */
-    const bool KeepCopy = !SDCard_IsVirtual() && CoreSwitch_SystemForPath(Entry.Name) != kCoreSystem_NGP;
+    /* (Neo Geo Pocket and PICO-8 games leave what their core needs in a file
+     * of its own, UploadNgp and UploadPico8.) */
+    const CoreSystem_t System = CoreSwitch_SystemForPath(Entry.Name);
+    const bool KeepCopy = !SDCard_IsVirtual() && System != kCoreSystem_NGP && System != kCoreSystem_Pico8;
     if (KeepCopy) (void)unlink(kStagedMirror);
     else (void)unlink(kStagedCopy);
     /* With no card nothing needs the whole game here: the upload that follows
@@ -846,11 +847,12 @@ esp_err_t CartStore_StageCommit(uint32_t RomCrc)
     if (Result == ESP_OK && RomCrc != Record->EntryCrc)
     {
         printf("CARTSTORE crc_mismatch upload=%08lx entry=%08lx\n", (unsigned long)RomCrc, (unsigned long)Record->EntryCrc);
-        /* The mini, Atari and Neo Geo Pocket cores' games are uploaded whole, from their first byte, too. */
+        /* The mini, Atari, Neo Geo Pocket and PICO-8 cores' games are uploaded whole, from their first byte, too. */
         if (pExtension && (!strcasecmp(pExtension, ".gg") || !strcasecmp(pExtension, ".sms") || !strcasecmp(pExtension, ".sg") ||
                            !strcasecmp(pExtension, ".a26") || !strcasecmp(pExtension, ".hex") || !strcasecmp(pExtension, ".ch8") ||
                            !strcasecmp(pExtension, ".a78") || !strcasecmp(pExtension, ".a52") ||
-                           !strcasecmp(pExtension, ".ngp") || !strcasecmp(pExtension, ".ngc")))
+                           !strcasecmp(pExtension, ".ngp") || !strcasecmp(pExtension, ".ngc") ||
+                           !strcasecmp(pExtension, ".p8c")))
             Result = ESP_ERR_INVALID_CRC;
     }
     Record->RomCrc = RomCrc;
@@ -1534,7 +1536,7 @@ static bool GameName(const char *pName)
 {
     const char *pDot = strrchr(pName, '.');
     static const char *const Extensions[] = {".gg", ".sms", ".sg", ".nes", ".lnx", ".lyx", ".o", ".gb", ".gbc",
-                                             ".a26", ".hex", ".ch8", ".a78", ".a52", ".ngp", ".ngc"};
+                                             ".a26", ".hex", ".ch8", ".a78", ".a52", ".ngp", ".ngc", ".p8c"};
     for (size_t i = 0; pDot && i < sizeof(Extensions) / sizeof(Extensions[0]); ++i)
         if (!strcasecmp(pDot, Extensions[i])) return true;
     return false;
@@ -1544,7 +1546,8 @@ static uint8_t SystemFor(const char *pName)
 {
     const CoreSystem_t System = CoreSwitch_SystemForPath(pName);
     return System == kCoreSystem_GG ? 1 : System == kCoreSystem_Lynx ? 2 : System == kCoreSystem_NES ? 3 :
-        System == kCoreSystem_Mini ? 4 : System == kCoreSystem_Atari ? 5 : System == kCoreSystem_NGP ? 6 : 0;
+        System == kCoreSystem_Mini ? 4 : System == kCoreSystem_Atari ? 5 : System == kCoreSystem_NGP ? 6 :
+        System == kCoreSystem_Pico8 ? 7 : 0;
 }
 
 static esp_err_t AddFn(void *pContext)

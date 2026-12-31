@@ -1,5 +1,5 @@
 """Magic Trick carts: Game Gear, Master System, SG-1000, NES, Lynx, Atari 2600, 5200 and 7800, Arduboy, CHIP-8,
-Neo Geo Pocket and Game Boy games on a reflashable Game Boy cart (ModRetro carts), for the installer's Cartridge tab and mcu/tools/mtcart.py.
+Neo Geo Pocket, PICO-8 and Game Boy games on a reflashable Game Boy cart (ModRetro carts), for the installer's Cartridge tab and mcu/tools/mtcart.py.
 
 A cart either keeps its own Game Boy game (games go in the flash after it) or
 is a dedicated Magic Trick cart (a small Game Boy program showing a title
@@ -33,14 +33,17 @@ DIR2_MAGIC, ENTRY2_MAGIC = b'MAGICTRICKCART02', b'MTE2'
 SLOTS1, SLOT1_BASE, SLOT1_SIZE = 10, 64, 96
 DIR2_HEADER, ENTRY2_SIZE = 64, 128
 SYSTEMS = {'.gg': 1, '.sms': 1, '.sg': 1, '.nes': 3, '.lnx': 2, '.lyx': 2, '.o': 2, '.gb': 0, '.gbc': 0,
-           '.a26': 4, '.hex': 4, '.ch8': 4, '.a78': 5, '.a52': 5, '.ngp': 6, '.ngc': 6}
+           '.a26': 4, '.hex': 4, '.ch8': 4, '.a78': 5, '.a52': 5, '.ngp': 6, '.ngc': 6,
+           '.p8c': 7}
 # System 4: the mini core (Atari 2600, Arduboy and CHIP-8 on one FPGA image; mcu/main/mini_rom.h).
 SYSTEM_NAMES = {0: 'Game Boy', 1: 'Game Gear', 2: 'Atari Lynx', 3: 'NES', 4: 'Mini core', 5: 'Atari core',
-                6: 'Neo Geo Pocket'}
+                6: 'Neo Geo Pocket', 7: 'PICO-8'}
 ATARI_NAMES = {'.a78': 'Atari 7800', '.a52': 'Atari 5200'}
 # The player's own Neo Geo Pocket Color BIOS, on a cart with those games so that they start without an SD card
 # (mcu/main/cart_store.h CART_STORE_NGP_BIOS). The Chromatic never lists "[BIOS]..." files as games.
 NGP_BIOS_NAME = '[BIOS] Neo Geo Pocket Color.ngc'
+# pico8.rom, once for all of a cart's PICO-8 games (CART_STORE_PICO8_BIOS).
+PICO8_BIOS_NAME = '[BIOS] PICO-8.p8c'
 MINI_NAMES = {'.a26': 'Atari 2600', '.hex': 'Arduboy', '.ch8': 'CHIP-8'}
 ART_SIZE = 16 + 128 * 92 * 2         # the menu's .cma box art (library.COVER_BYTES)
 ASSETS = Path(__file__).resolve().parent / 'assets'
@@ -54,6 +57,7 @@ STATE_HEADER = 64
 GB_STATE_CORE = 8 + 128 * 8 + 32768 + 16384 + 160 + 128
 GG_STATE, LYNX_STATE, NES_STATE, MINI_STATE, ATARI_STATE = 57 * 1024, 65 * 1024, 21 * 1024, 17 * 1024, 31 * 1024
 NGP_SAVE = 64 * 1024      # a save rewrites the cart's flash in blocks of up to 64 KB; most games use one
+PICO8_WORK = 16 * 1024    # .staged.p8: up to 14 KB of the game and its BIOS
 NGP_WORK = 32 * 1024      # .staged.ngp (virtual_cart.c): checksums of the game and up to 14 KB of it
 NES_SAVE_MAX = 8 * 1024   # battery PRG RAM ($6000-$7FFF)
 GG_SAVE_MAX, GG_MIRROR = 32 * 1024, 57 * 1024
@@ -109,7 +113,7 @@ class Game:
         """Master System and SG-1000 games share the Game Gear core (system 1), and Atari 2600, Arduboy and
         CHIP-8 games the mini core (system 4), but each keeps its own name."""
         if self.is_bios:
-            return 'NGP BIOS'
+            return 'NGP BIOS' if self.system == 6 else 'PICO-8 BIOS'
         return {'.sms': 'Master System', '.sg': 'SG-1000', **MINI_NAMES, **ATARI_NAMES}.get(Path(self.name).suffix.lower(),
                                                                              SYSTEM_NAMES[self.system])
 
@@ -142,6 +146,18 @@ def needs_ngp_bios(games):
     return bool(ngp) and not any(g.is_bios for g in ngp)
 
 
+def needs_pico8_bios(games):
+    """PICO-8 games are on the cart and the BIOS they run on isn't."""
+    pico8 = [g for g in games if g.system == 7]
+    return bool(pico8) and not any(g.is_bios for g in pico8)
+
+
+def drop_unused_bios(games):
+    """Without a BIOS whose last game was taken off (PICO-8's is 1.7 MB)."""
+    used = {g.system for g in playable(games)}
+    return [g for g in games if not g.is_bios or g.system in used]
+
+
 def crc32(data):
     return zlib.crc32(data) & 0xffffffff
 
@@ -151,8 +167,8 @@ def check_name(name):
     if not 0 < len(raw) < NAME_SIZE or '/' in name or '\\' in name or name.startswith('.'):
         raise CartError('Game names must be 1 to %d characters: %r' % (NAME_SIZE - 1, name))
     if Path(name).suffix.lower() not in SYSTEMS:
-        raise CartError('Not a Game Boy, Game Gear, Master System, SG-1000, NES, Lynx, Atari, Arduboy, CHIP-8 or '
-                        'Neo Geo Pocket game: %s' % name)
+        raise CartError('Not a Game Boy, Game Gear, Master System, SG-1000, NES, Lynx, Atari, Arduboy, CHIP-8, '
+                        'Neo Geo Pocket or PICO-8 (.p8c) game: %s' % name)
     return raw
 
 
@@ -281,6 +297,7 @@ def mini_problem(name, data):
 # mcu/main/atari_rom.h, ngp_rom.h
 A78_HEADER, A78_MAX = 128, 0x100000
 A52_SIZES = {0x1000, 0x2000, 0x4000, 0x8000, 40960, 0x10000, 0x20000, 0x40000, 0x80000}
+PICO8_MAX, PICO8_VERSION = 4 << 20, b'P8V11.3.0 e8c2d88 2026-12-15'
 NGP_MAX, NGP_BIOS_BYTES, NGP_MONO_BIOS_CRC = 4 << 20, 64 * 1024, 0x6232df8d
 
 
@@ -300,6 +317,18 @@ def ngp_problem(data):
     if data[:28] not in (b'COPYRIGHT BY SNK CORPORATION', b' LICENSED BY SNK CORPORATION') or \
             not 0x200000 <= start < 0xa00000:
         return 'not a Neo Geo Pocket game'
+    return None
+
+
+def pico8_problem(data):
+    """mcu/main/pico8_rom.h: a prepared game, for the BIOS this installer puts on the cart."""
+    if len(data) <= 48 or data[4:8] != b'P8X1' or data[16:20] != b'P8V1' or \
+            int.from_bytes(data[8:12], 'little') + int.from_bytes(data[12:16], 'little') != len(data):
+        return 'not a PICO-8 game prepared for the Chromatic'
+    if len(data) > PICO8_MAX:
+        return 'it is too big for the Chromatic'
+    if data[16:48].rstrip(b'\0') != PICO8_VERSION:
+        return 'it was prepared for another version: add the .p8 or .p8.png file instead'
     return None
 
 
@@ -325,6 +354,8 @@ def game_problem(name, data):
         return atari_problem(name, data)
     if ext in ('.ngp', '.ngc'):
         return ngp_problem(data)
+    if ext == '.p8c':
+        return pico8_problem(data)
     if ext in ('.gb', '.gbc'):
         return gb_problem(data)
     return None
@@ -643,6 +674,8 @@ def save_bytes(game):
         return STATE_SLOTS * _cluster(STATE_HEADER + ATARI_STATE)
     if game.system == 6:   # no save states
         return 0 if game.is_bios else _cluster(NGP_SAVE)
+    if game.system == 7:   # save states only on an SD card (up to several MB each)
+        return 0 if game.is_bios else _cluster(512)
     ram = 0
     if len(game.data) > 0x149:
         ram = {0: 0, 1: 2048, 2: 8192, 3: 32768, 4: 131072, 5: 65536}.get(game.data[0x149], 0)
@@ -657,6 +690,8 @@ def store_usage(games):
     parts = [(g.name, save_bytes(g)) for g in playable(games)]
     if any(g.system == 6 for g in playable(games)):
         parts.append(('Neo Geo Pocket working copy', NGP_WORK))
+    if any(g.system == 7 for g in playable(games)):
+        parts.append(('PICO-8 working copy', PICO8_WORK))
     if any(g.system == 1 for g in games):
         parts.append(('Game Gear working copy', _cluster(GG_MIRROR + 20)))
     return parts, sum(p[1] for p in parts)

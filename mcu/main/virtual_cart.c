@@ -1204,52 +1204,134 @@ static esp_err_t ReadPico8Save(const char *pPath, char SavePath[kPathSize], uint
     return ESP_OK;
 }
 
-/* PICO-8: the core's BIOS from the card, the game, then the info that lets the core start. The BIOS is written for every
- * launch (its variables lie in the same memory) and checked, so a damaged copy never runs. */
-static esp_err_t UploadPico8(FILE *pRom, const VirtualCartInfo_t *pInfo, const char *pPath, char SavePath[kPathSize])
+/* Checks the game and opens the BIOS it runs on: the SD card's, or for a game on a cartridge the cartridge's own copy
+ * when the card has none that fits. Without ppBios only the check. */
+static esp_err_t OpenPico8Bios(FILE *pRom, bool FromCart, Pico8RomInfo_t *pInfo, FILE **ppBios)
+{
+    static const char *const Paths[] = {PICO8_BIOS_PATH, CART_STORE_PICO8_BIOS};
+    esp_err_t Result = ESP_ERR_NOT_FOUND;
+    for (unsigned i = 0; i < (FromCart ? 2u : 1u) && Result != ESP_OK; ++i)
+    {
+        FILE *pBios = fopen(Paths[i], "rb");
+        const esp_err_t Found = Pico8Rom_Inspect(pRom, pBios, pInfo);
+        if (i == 0 || Found != ESP_ERR_NOT_FOUND) Result = Found;
+        if (Result == ESP_OK && ppBios && fseek(pBios, 0, SEEK_SET)) Result = ESP_FAIL;
+        if (Result == ESP_OK && ppBios) *ppBios = pBios;
+        else if (pBios) (void)fclose(pBios);
+    }
+    return Result;
+}
+
+/* A PICO-8 game from a cartridge: the blocks the next core's PSRAM self-test overwrites, kept by the GB core when it puts
+ * the BIOS and the game in PSRAM, then a trailer like the Neo Geo Pocket's. The core is held in reset until the game is
+ * started, so the rest is still as it was written. */
+static const char kPico8StagePath[] = CART_STORE_SIDECAR_ROOT "/.staged.p8";
+enum { kPico8StageMagic = 0x31533850 /* "P8S1" */ };
+
+static esp_err_t WritePico8Block(uint32_t Offset, FILE *pStage, NgpStageTrailer_t *pTrailer)
+{
+    if (pStage && CartStore_PsramHazard(kRomBase + Offset))
+    {
+        if (fwrite(TransferBuffer, 1, sizeof(TransferBuffer), pStage) != sizeof(TransferBuffer)) return ESP_FAIL;
+        ++pTrailer->Kept;
+    }
+    return CartBulk_WritePSRAMBlock(kRomBase + Offset, TransferBuffer);
+}
+
+/* Replay, in the PICO-8 core: put the kept blocks back. */
+static esp_err_t ReplayPico8(uint32_t Size, uint32_t Crc)
+{
+    FILE *pStage = fopen(kPico8StagePath, "rb");
+    if (pStage == NULL) return ESP_ERR_NOT_FOUND;
+    NgpStageTrailer_t Trailer;
+    esp_err_t Result = !fseek(pStage, -(long)sizeof(Trailer), SEEK_END) && fread(&Trailer, 1, sizeof(Trailer), pStage) == sizeof(Trailer) &&
+        Trailer.Magic == kPico8StageMagic && Trailer.Crc == Crc && Trailer.Size == Size &&
+        ftell(pStage) == (long)(Trailer.Kept * sizeof(TransferBuffer) + sizeof(Trailer)) && !fseek(pStage, 0, SEEK_SET) ? ESP_OK : ESP_ERR_NOT_FOUND;
+    uint32_t Done = 0;
+    for (uint32_t Offset = 0; Result == ESP_OK && Offset < kPico8FileAddress + Size; Offset += sizeof(TransferBuffer))
+    {
+        if ((Offset >= kPico8BiosBytes && Offset < kPico8FileAddress) || !CartStore_PsramHazard(kRomBase + Offset)) continue;
+        if (++Done > Trailer.Kept || fread(TransferBuffer, 1, sizeof(TransferBuffer), pStage) != sizeof(TransferBuffer)) Result = ESP_FAIL;
+        else Result = CartBulk_WritePSRAMBlock(kRomBase + Offset, TransferBuffer);
+    }
+    (void)fclose(pStage);
+    if (Result == ESP_OK && Done != Trailer.Kept) Result = ESP_FAIL;
+    if (Result == ESP_OK) GGRomCrc = Crc;
+    printf("PICO8_REPLAY blocks=%lu result=%s\n", (unsigned long)Done, esp_err_to_name(Result));
+    return Result;
+}
+
+/* PICO-8: the core's BIOS, the game, then the info that lets the core start. The BIOS is written for every launch (its
+ * variables lie in the same memory) and checked, so a damaged copy never runs. A game on a cartridge is put there by the
+ * GB core (Capture); the PICO-8 core adds the save and the info (Replay). */
+static esp_err_t UploadPico8(FILE *pRom, const VirtualCartInfo_t *pInfo, const char *pPath, char SavePath[kPathSize],
+                             UploadMode_t Mode, uint32_t ReplayCrc)
 {
     /* First of all: with a save that can't be read the game does not start, so that it is never replaced by an empty one. */
     uint8_t Save[kPico8SaveBytes];
     bool HaveSave = false;
     ESP_RETURN_ON_ERROR(ReadPico8Save(pPath, SavePath, Save, &HaveSave), TAG, "PICO-8 save");
-    const uint32_t Total = kPico8BiosBytes + pInfo->Pico8Rom.Size;
+    const uint32_t Size = pInfo->Pico8Rom.Size, Total = kPico8BiosBytes + Size;
     const TickType_t Started = xTaskGetTickCount();
-    FILE *pBios = fopen(PICO8_BIOS_PATH, "rb");
-    if (pBios == NULL) return ESP_ERR_NOT_FOUND;
     esp_err_t Result = ESP_OK;
-    uint32_t Crc = 0;
-    for (uint32_t Offset = 0; Result == ESP_OK && Offset < kPico8BiosBytes; Offset += sizeof(TransferBuffer))
+    if (Mode == kUploadReplay) ESP_RETURN_ON_ERROR(ReplayPico8(Size, ReplayCrc), TAG, "PICO-8 staged game");
+    else
     {
-        const size_t Count = kPico8BiosBytes - Offset < sizeof(TransferBuffer) ? kPico8BiosBytes - Offset : sizeof(TransferBuffer);
-        memset(TransferBuffer, 0, sizeof(TransferBuffer));
-        if (fread(TransferBuffer, 1, Count, pBios) != Count) { Result = ESP_FAIL; break; }
-        Crc = StateFile_Crc32(Crc, TransferBuffer, Count);
-        Result = CartBulk_WritePSRAMBlock(kRomBase + Offset, TransferBuffer);
-        RomBrowserUI_SetProgress(Offset + Count, Total);
+        FILE *pBios = NULL, *pStage = NULL;
+        NgpStageTrailer_t Trailer = {kPico8StageMagic, 0, Size, 0};
+        Pico8RomInfo_t Checked;
+        Result = OpenPico8Bios(pRom, CartStore_IsCartPath(pPath), &Checked, &pBios);
+        if (Result == ESP_OK && Mode == kUploadCapture)
+        {
+            (void)unlink(kPico8StagePath);
+            pStage = fopen(kPico8StagePath, "wb");
+            if (pStage) SDCard_TuneWrite(pStage);
+            else Result = ESP_FAIL;
+        }
+        uint32_t Crc = 0;
+        for (uint32_t Offset = 0; Result == ESP_OK && Offset < kPico8BiosBytes; Offset += sizeof(TransferBuffer))
+        {
+            const size_t Count = kPico8BiosBytes - Offset < sizeof(TransferBuffer) ? kPico8BiosBytes - Offset : sizeof(TransferBuffer);
+            memset(TransferBuffer, 0, sizeof(TransferBuffer));
+            if (fread(TransferBuffer, 1, Count, pBios) != Count) { Result = ESP_FAIL; break; }
+            Crc = StateFile_Crc32(Crc, TransferBuffer, Count);
+            Result = WritePico8Block(Offset, pStage, &Trailer);
+            RomBrowserUI_SetProgress(Offset + Count, Total);
+        }
+        if (pBios) (void)fclose(pBios);
+        if (Result == ESP_OK && Crc != PICO8_BIOS_CRC)
+        {
+            (void)snprintf(LoadFailDetail, sizeof(LoadFailDetail), "PICO8.ROM IS\nDAMAGED, COPY AGAIN");
+            Result = ESP_ERR_INVALID_CRC;
+        }
+        GGRomCrc = 0;
+        if (Result == ESP_OK && fseek(pRom, 0, SEEK_SET)) Result = ESP_FAIL;
+        for (uint32_t Offset = 0; Result == ESP_OK && Offset < Size; Offset += sizeof(TransferBuffer))
+        {
+            const size_t Count = Size - Offset < sizeof(TransferBuffer) ? Size - Offset : sizeof(TransferBuffer);
+            memset(TransferBuffer, 0, sizeof(TransferBuffer));
+            if (fread(TransferBuffer, 1, Count, pRom) != Count) { Result = ESP_FAIL; break; }
+            GGRomCrc = StateFile_Crc32(GGRomCrc, TransferBuffer, Count);
+            Result = WritePico8Block(kPico8FileAddress + Offset, pStage, &Trailer);
+            RomBrowserUI_SetProgress(kPico8BiosBytes + Offset + Count, Total);
+        }
+        Trailer.Crc = GGRomCrc;
+        if (Result == ESP_OK && pStage && fwrite(&Trailer, 1, sizeof(Trailer), pStage) != sizeof(Trailer)) Result = ESP_FAIL;
+        if (pStage && fclose(pStage) != 0 && Result == ESP_OK) Result = ESP_FAIL;
+        if (Mode == kUploadCapture && Result != ESP_OK) (void)unlink(kPico8StagePath);
+        ESP_RETURN_ON_ERROR(Result, TAG, "PICO-8 upload");
     }
-    (void)fclose(pBios);
-    ESP_RETURN_ON_ERROR(Result, TAG, "PICO-8 BIOS");
-    if (Crc != PICO8_BIOS_CRC)
+    if (Mode != kUploadCapture)
     {
-        (void)snprintf(LoadFailDetail, sizeof(LoadFailDetail), "PICO8.ROM IS\nDAMAGED, COPY AGAIN");
-        return ESP_ERR_INVALID_CRC;
+        Pico8Rom_InfoBlock(Size, HaveSave ? Save : NULL, TransferBuffer);
+        Pico8SavedCrc = HaveSave ? StateFile_Crc32(0, Save, sizeof(Save)) : 0;
+        ESP_RETURN_ON_ERROR(CartBulk_WritePSRAMBlock(kPico8InfoBlock, TransferBuffer), TAG, "PICO-8 info");
     }
-    GGRomCrc = 0;
-    if (fseek(pRom, 0, SEEK_SET)) return ESP_FAIL;
-    for (uint32_t Offset = 0; Offset < pInfo->Pico8Rom.Size; Offset += sizeof(TransferBuffer))
-    {
-        const size_t Count = pInfo->Pico8Rom.Size - Offset < sizeof(TransferBuffer) ? pInfo->Pico8Rom.Size - Offset : sizeof(TransferBuffer);
-        memset(TransferBuffer, 0, sizeof(TransferBuffer));
-        if (fread(TransferBuffer, 1, Count, pRom) != Count) return ESP_FAIL;
-        GGRomCrc = StateFile_Crc32(GGRomCrc, TransferBuffer, Count);
-        ESP_RETURN_ON_ERROR(CartBulk_WritePSRAMBlock(kRomBase + kPico8FileAddress + Offset, TransferBuffer), TAG, "PICO-8 game");
-        RomBrowserUI_SetProgress(kPico8BiosBytes + Offset + Count, Total);
-    }
-    Pico8Rom_InfoBlock(pInfo->Pico8Rom.Size, HaveSave ? Save : NULL, TransferBuffer);
-    Pico8SavedCrc = HaveSave ? StateFile_Crc32(0, Save, sizeof(Save)) : 0;
-    ESP_RETURN_ON_ERROR(CartBulk_WritePSRAMBlock(kPico8InfoBlock, TransferBuffer), TAG, "PICO-8 info");
-    printf("PICO8_ROM size=%lu save=%u upload_ms=%lu\n", (unsigned long)pInfo->Pico8Rom.Size, (unsigned)HaveSave,
+    printf("PICO8_ROM size=%lu save=%u mode=%d upload_ms=%lu\n", (unsigned long)Size, (unsigned)HaveSave, (int)Mode,
            (unsigned long)pdTICKS_TO_MS(xTaskGetTickCount() - Started));
+#ifdef ESP_PLATFORM
+    if (Mode == kUploadCapture) DiagLog_Append("pico8 staged ms=%lu", (unsigned long)pdTICKS_TO_MS(xTaskGetTickCount() - Started));
+#endif
     return ESP_OK;
 }
 
@@ -3156,13 +3238,13 @@ static esp_err_t RunLoad(const char *pPath)
         Info.MappedRomSize=Info.NgpRom.FlashBytes;
         snprintf(Info.Title,sizeof(Info.Title),"%s",Info.NgpRom.Title);
     } else if (Info.Pico8) {
-        /* Not from a cartridge: its games need the BIOS file on the card. */
-        FILE *pBios=FromCart ? NULL : fopen(PICO8_BIOS_PATH,"rb");
-        Result=FromCart ? ESP_ERR_NOT_SUPPORTED : Pico8Rom_Inspect(pRom,pBios,&Info.Pico8Rom);
-        if (pBios) (void)fclose(pBios);
-        if (Result!=ESP_OK && Result!=ESP_FAIL && !FromCart)
+        Result=OpenPico8Bios(pRom,FromCart && !Replay,&Info.Pico8Rom,NULL);
+        /* (A staged game was checked with its BIOS; this core reaches neither. The size is read before that.) */
+        if (Replay && Info.Pico8Rom.Size && Result!=ESP_ERR_INVALID_RESPONSE && Result!=ESP_ERR_INVALID_SIZE && Result!=ESP_FAIL)
+            Result=ESP_OK;
+        if (Result!=ESP_OK && Result!=ESP_FAIL)
             (void)snprintf(LoadFailDetail,sizeof(LoadFailDetail),"%s",
-                           Result==ESP_ERR_NOT_FOUND ? "PUT PICO8.ROM IN\nCHROMAGIC/BIOS" :
+                           Result==ESP_ERR_NOT_FOUND ? (FromCart ? "NO PICO8.ROM ON\nCART OR SD CARD" : "PUT PICO8.ROM IN\nCHROMAGIC/BIOS") :
                            Result==ESP_ERR_NOT_SUPPORTED ? "WRONG PICO8.ROM IN\nCHROMAGIC/BIOS" :
                            Result==ESP_ERR_INVALID_VERSION ? "GAME WAS PREPARED\nFOR ANOTHER VERSION" :
                            Result==ESP_ERR_INVALID_SIZE ? "GAME IS TOO BIG" : "NOT A PREPARED\nPICO-8 GAME");
@@ -3234,6 +3316,7 @@ static esp_err_t RunLoad(const char *pPath)
                        : Info.Mini ? UploadMini(pRom, &Info, kUploadCapture, 0)
                        : Info.Atari ? UploadAtari(pRom, &Info, kUploadCapture, 0)
                        : Info.Ngp ? UploadNgp(pRom, &Info, pPath, SelectedSavePath, kUploadCapture, 0)
+                       : Info.Pico8 ? UploadPico8(pRom, &Info, pPath, SelectedSavePath, kUploadCapture, 0)
                                   : UploadGGOnce(pRom, &Info, kUploadCapture, 0);
             if (Result == ESP_OK) Result = CartStore_StageCommit(GGRomCrc);
             if (Result != ESP_OK) goto Cleanup;
@@ -3269,7 +3352,7 @@ static esp_err_t RunLoad(const char *pPath)
     else if (Info.Ngp)
         Result = UploadNgp(pRom, &Info, pPath, SelectedSavePath, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
     else if (Info.Pico8)
-        Result = UploadPico8(pRom, &Info, pPath, SelectedSavePath);
+        Result = UploadPico8(pRom, &Info, pPath, SelectedSavePath, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
     else if (Info.GameGear && FromCart)
         Result = UploadGGOnce(pRom, &Info, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
     else

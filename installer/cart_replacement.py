@@ -9,10 +9,12 @@ import cartridge
 # keeps its name (and so its extension), so a .gg row takes only .gg files, a .sms row only .sms files and a .sg row only .sg files.
 # The mini core's three systems each keep their own extension too.
 SAME_KIND = [{'.gb', '.gbc'}, {'.gg'}, {'.sms'}, {'.sg'}, {'.nes'}, {'.lnx', '.lyx', '.o'}, {'.a26'}, {'.hex'}, {'.ch8'},
-             {'.a78'}, {'.a52'}, {'.ngp', '.ngc'}]
+             {'.a78'}, {'.a52'}, {'.ngp', '.ngc'}, {'.p8c'}]
 
 
 def replace_game(game, filename, data):
+    if game.is_bios and game.system == 7:
+        raise cartridge.CartError('This is the BIOS the PICO-8 games run on. The installer looks after it.')
     new, old = Path(filename).suffix.lower(), Path(game.name).suffix.lower()
     if not any(new in kind and old in kind for kind in SAME_KIND):
         raise cartridge.CartError('Choose a %s ROM, the same system as the selected game.' % game.system_name)
@@ -30,7 +32,7 @@ def replace_game(game, filename, data):
         problem = cartridge.ngp_bios_problem(data)
         if problem:
             raise cartridge.CartError(problem)
-    elif new in ('.a78', '.a52', '.ngp', '.ngc'):
+    elif new in ('.a78', '.a52', '.ngp', '.ngc', '.p8c'):
         problem = cartridge.game_problem(filename, data)
         if problem:
             raise cartridge.CartError('The Chromatic can\'t run this %s game: %s.' % (game.system_name, problem))

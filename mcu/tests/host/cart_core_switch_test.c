@@ -1,4 +1,4 @@
-/* Neo Geo Pocket and Atari games on a cartridge, in the real loader and save code, across the
+/* Neo Geo Pocket, PICO-8 and Atari games on a cartridge, in the real loader and save code, across the
  * core switch: the GB core reads the cartridge and stages the game in PSRAM, the FPGA reloads
  * (its PSRAM self-test overwrites a few blocks), and the game's core carries on without the
  * cartridge. The storage is the internal store or an SD card: two open files at most. */
@@ -12,6 +12,8 @@
 #include <unistd.h>
 #include "esp_err.h"
 #define CART_STORE_TEST_STAGE
+static unsigned Pico8BiosCrc;
+#define PICO8_BIOS_CRC Pico8BiosCrc
 static char Card[64], CartDir[80];   /* stand in for /sdcard and /cart */
 static const char *Real(const char *p, char Out[512]) {
     if (!strncmp(p, "/sdcard", 7)) snprintf(Out, 512, "%s%s", Card, p + 7);
@@ -79,6 +81,8 @@ static char Pending[256], Staged[256], ErrorText[64];
 static uint32_t StagedCrc, WantCrc;
 static struct { uint32_t Address; uint8_t Data[1024]; } Kept[16];
 static unsigned KeptCount, Errors;
+static uint8_t Pico8Save[512];
+static bool Pico8Dirty;
 static TickType_t Ticks;
 
 static bool Hazard(uint32_t A) { return CartStore_PsramHazard(A); }
@@ -111,7 +115,7 @@ bool CoreSwitch_IsSupported(void) { return true; }
 bool CoreSwitch_IsTarget(bool GG) { (void)GG; return false; }
 bool CoreSwitch_IsCore(CoreSystem_t S) { return S == Core; }
 CoreSystem_t CoreSwitch_SystemForPath(const char *P) {
-    return NgpRom_IsPath(P) ? kCoreSystem_NGP : AtariRom_SystemForPath(P) ? kCoreSystem_Atari : kCoreSystem_GB;
+    return strstr(P, ".p8c") ? kCoreSystem_Pico8 : NgpRom_IsPath(P) ? kCoreSystem_NGP : AtariRom_SystemForPath(P) ? kCoreSystem_Atari : kCoreSystem_GB;
 }
 static esp_err_t Reload(const char *P, CoreSystem_t To) {
     assert(!Mounted && !Bulk && !Active && !Started && !Held && !OpenFiles);
@@ -147,16 +151,18 @@ esp_err_t CartLink_VirtualCommand(uint8_t C, uint16_t Config, uint8_t High, Cart
     memset(Out, 0, sizeof(*Out)); Out->Count = 4;
     uint32_t r = 0;
     if (C == kVirtualCommandPrepare || C == kVirtualCommandStop) { Started = Quiesced = false; Dirty = 0; }
-    if (C == kVirtualCommandStart) Started = true;
+    if (C == kVirtualCommandStart) { Started = true; if (Core == kCoreSystem_Pico8) memcpy(Pico8Save, Psram + 0xfc00, 512); }
     if (C == 8) Quiesced = true;
     if (C == 9) Quiesced = false;
-    if (C == kVirtualCommandStateBlock) {
+    if (C == kVirtualCommandStateBlock && Core == kCoreSystem_Pico8) { Pico8Dirty = false; SnapSequence = Config; memset(Snap, 0, 1024); memcpy(Snap, Pico8Save, 512); }
+    else if (C == kVirtualCommandStateBlock) {
         const uint32_t Piece = (uint32_t)(Config >> 11) << 7 | High;
         if (!(Piece & 63)) Dirty &= ~(1ull << (Piece >> 6));
         memcpy(Snap, Psram + kRomBase + Piece * 1024, 1024); SnapSequence = Config;
     }
-    const uint32_t Tag = Core == kCoreSystem_NGP ? 0x50010000u : Core == kCoreSystem_Atari ? 0x41010000u : 0;
-    if (C == 12) r = 0x53530000u | (Dirty ? 0x20u : 0) | 0x40u;
+    const uint32_t Tag = Core == kCoreSystem_NGP ? 0x50010000u : Core == kCoreSystem_Atari ? 0x41010000u :
+        Core == kCoreSystem_Pico8 ? 0x38010000u : 0;
+    if (C == 12) r = 0x53530000u | (Dirty || Pico8Dirty ? 0x20u : 0) | 0x40u;
     else if (C == 18) r = (uint32_t)Dirty;
     else if (C == 19) r = (uint32_t)(Dirty >> 32);
     else r = Tag | (Started ? 0x403bu | (Quiesced ? 0x200u : 0) : 0x0018u);
@@ -237,6 +243,61 @@ static void AtariGame(const char *Name, uint32_t Size) {
     assert(VirtualCart_Stop() == ESP_OK);
 }
 
+/* PICO-8, with its BIOS on the cartridge, the card or both. */
+static uint8_t P8Bios[kPico8BiosBytes];
+static void Pico8Head(uint8_t *p, uint32_t n) {
+    memset(p, 0, 256); memcpy(p + 4, "P8X1", 4); p[9] = 1; for (int i = 0; i < 4; ++i) p[12 + i] = (uint8_t)((n - 256) >> (8 * i));
+    strcpy((char *)p + 16, "P8V11.3.0 e8c2d88 2026-12-15");
+}
+static void Pico8Check(const uint8_t *g, uint32_t n) {
+    assert(!memcmp(Psram + kRomBase, P8Bios, sizeof(P8Bios)) && !memcmp(Psram + kRomBase + kPico8FileAddress, g, n));
+    assert(!memcmp(Psram + 0xfff0, "P8M1", 4) && Pico8Rom_Le32(Psram + 0xfff4) == n);
+}
+static void Pico8Game(const char *Name, uint32_t Size) {
+    char Path[96], Save[128], b[512]; snprintf(Path, sizeof(Path), "/cart/%s.p8c", Name); snprintf(Save, sizeof(Save), "/sdcard/CHROMAGIC/CART/%s.SAV", Name);
+    static uint8_t g[0x400000]; memcpy(g, Rom + 77, Size - 77); Pico8Head(g, Size);
+    Core = kCoreSystem_GB; CartReadable = true; memset(Psram, 0x77, sizeof(Psram)); snprintf(b, sizeof(b), "%s.p8c", Name); Put(b, g, Size);
+    assert(Launch(Path) == ESP_OK && Active && Started && Core == kCoreSystem_Pico8 && !KeptCount); Pico8Check(g, Size);
+    assert(FileSize(Save) < 0 && ActiveInfo.RomSize == Size && GGRomCrc == WantCrc);
+    for (int i = 0; i < 512; ++i) assert(!Psram[0xfc00 + i]);
+    /* The game saves; it is kept without the cartridge, and there after leaving and picking it again. */
+    memcpy(Pico8Save, "P8D1\4\0\0\0test", 12); Pico8Save[256] = 42; Pico8Dirty = true;
+    for (unsigned t = 0; t < 8000; t += 250) { Ticks += pdMS_TO_TICKS(250); (void)Pico8SaveCheck(); assert(!Mounted && !Bulk); }
+    assert(!Pico8Dirty && FileSize(Save) == 512);
+    Pico8Save[256] = 43; Pico8Dirty = true; assert(VirtualCart_Stop() == ESP_OK && FileSize(Save) == 512);
+    memset(Psram, 0x77, sizeof(Psram)); memset(Pico8Save, 0, 512);
+    assert(Launch(Path) == ESP_OK && Core == kCoreSystem_Pico8 && Pico8Save[256] == 43); Pico8Check(g, Size);
+    /* From the running game: once more through the GB core. */
+    Pico8Save[256] = 44; Pico8Dirty = true; memset(Psram + kRomBase, 0x55, 0x5a0000);
+    assert(Launch(Path) == ESP_OK && Pico8Save[256] == 44); Pico8Check(g, Size);
+    /* A stage file that is lost or another game's is not used. */
+    assert(VirtualCart_Stop() == ESP_OK); Core = kCoreSystem_GB; CartReadable = true;
+    assert(RunLoad(Path) == ESP_ERR_TIMEOUT && FileSize(kPico8StagePath) > 0); assert(!CardUnlink(kPico8StagePath));
+    assert(RunLoad(Path) != ESP_OK && !Active); CardUnlink(Save);
+}
+static void Pico8Games(void) {
+    char p[160]; const char Name[] = "[BIOS] PICO-8.p8c";
+    for (size_t i = 0; i < sizeof(P8Bios); ++i) P8Bios[i] = (uint8_t)(i * 7 + (i >> 11));
+    memset(P8Bios + 16, 0, 32); strcpy((char *)P8Bios + 16, "P8V11.3.0 e8c2d88 2026-12-15"); Pico8BiosCrc = StateFile_Crc32(0, P8Bios, sizeof(P8Bios));
+    static uint8_t g[5000]; Pico8Head(g, sizeof(g)); Core = kCoreSystem_GB; CartReadable = true; Put("Alone.p8c", g, sizeof(g));
+    assert(RunLoad("/cart/Alone.p8c") == ESP_ERR_NOT_FOUND && strstr(ErrorText, "NO PICO8.ROM") && !Active);
+    Put(Name, P8Bios, sizeof(P8Bios));
+    Pico8Game("Tiny", 76317); Pico8Game("Middle", 1110684); Pico8Game("Large", 2711438); Pico8Game("Limit", 0x400000);
+    /* The card's BIOS: of another version the cartridge's is used, the right one also alone. */
+    snprintf(p, sizeof(p), "%s/CHROMAGIC/BIOS", Card); assert(!mkdir(p, 0700)); snprintf(p, sizeof(p), "%s/CHROMAGIC/BIOS/pico8.rom", Card);
+    FILE *f = fopen(p, "wb"); P8Bios[20] ^= 1; assert(f && fwrite(P8Bios, 1, sizeof(P8Bios), f) == sizeof(P8Bios) && !fclose(f)); P8Bios[20] ^= 1;
+    Pico8Game("Both", 300000);
+    f = fopen(p, "wb"); assert(f && fwrite(P8Bios, 1, sizeof(P8Bios), f) == sizeof(P8Bios) && !fclose(f)); assert(!CardUnlink("/cart/[BIOS] PICO-8.p8c"));
+    Pico8Game("Card", 300000);
+    /* Damage: the BIOS, the game, a game for another version. */
+    f = fopen(p, "r+b"); assert(f && !fseek(f, 900000, SEEK_SET) && fputc(P8Bios[900000] ^ 1, f) != EOF && !fclose(f));
+    Core = kCoreSystem_GB; CartReadable = true; Put("Bad.p8c", g, sizeof(g));
+    assert(RunLoad("/cart/Bad.p8c") == ESP_ERR_INVALID_CRC && strstr(ErrorText, "DAMAGED") && Core == kCoreSystem_GB && FileSize(kPico8StagePath) < 0);
+    f = fopen(p, "wb"); assert(f && fwrite(P8Bios, 1, sizeof(P8Bios), f) == sizeof(P8Bios) && !fclose(f)); WantCrc ^= 1;
+    assert(RunLoad("/cart/Bad.p8c") == ESP_ERR_INVALID_CRC && Core == kCoreSystem_GB);
+    g[20] = '9'; Put("Old.p8c", g, sizeof(g)); assert(RunLoad("/cart/Old.p8c") == ESP_ERR_INVALID_VERSION && strstr(ErrorText, "ANOTHER VERSION") && Core == kCoreSystem_GB);
+}
+
 int main(void) {
     strcpy(Card, "/tmp/cart-switch-XXXXXX"); assert(mkdtemp(Card));
     char d[128]; snprintf(d, sizeof(d), "%s/CHROMAGIC", Card); assert(!mkdir(d, 0700));
@@ -261,6 +322,7 @@ int main(void) {
     /* A cartridge read that went wrong is caught before the switch. */
     Core = kCoreSystem_GB; CartReadable = true; Put("Bad.ngc", Rom, 0x80000); WantCrc ^= 1;
     assert(RunLoad("/cart/Bad.ngc") == ESP_ERR_INVALID_CRC && Core == kCoreSystem_GB && !Active);
+    Pico8Games();
     snprintf(d, sizeof(d), "rm -rf '%s'", Card); assert(!system(d));
-    puts("PASS: Neo Geo Pocket and Atari cartridge games across the core switch, saves without the cartridge");
+    puts("PASS: Neo Geo Pocket, PICO-8 and Atari cartridge games across the core switch, saves without the cartridge");
 }

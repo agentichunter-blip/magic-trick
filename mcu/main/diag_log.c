@@ -11,6 +11,17 @@ enum { kLogSize = 1800 };
 static SemaphoreHandle_t Lock;
 static char Buffer[kLogSize + 1];
 
+/* A blob, which NVS can split over its pages: a string needs its whole length free in one page, and lines were lost when
+ * no page had that (2026-12-31). */
+static esp_err_t ReadLog(nvs_handle_t Handle, size_t *pSize)
+{
+    const size_t Room = *pSize;
+    esp_err_t Result = nvs_get_blob(Handle, "lines", Buffer, pSize);
+    if (Result == ESP_ERR_NVS_NOT_FOUND) { *pSize = Room; Result = nvs_get_str(Handle, "log", Buffer, pSize); }
+    Buffer[kLogSize] = 0;
+    return Result;
+}
+
 void DiagLog_Append(const char *Format, ...)
 {
     char Line[200];
@@ -26,7 +37,7 @@ void DiagLog_Append(const char *Format, ...)
     nvs_handle_t Handle;
     if (nvs_open("diaglog", NVS_READWRITE, &Handle) == ESP_OK) {
         size_t Size = sizeof(Buffer);
-        if (nvs_get_str(Handle, "log", Buffer, &Size) != ESP_OK) Buffer[0] = 0;
+        if (ReadLog(Handle, &Size) != ESP_OK) Buffer[0] = 0;
         size_t Have = strlen(Buffer), Add = strlen(Line) + 1;
         if (Have + Add > kLogSize) { /* keep the newest lines */
             size_t Drop = Have + Add - kLogSize;
@@ -35,7 +46,8 @@ void DiagLog_Append(const char *Format, ...)
             memmove(Buffer, Cut ? Cut + 1 : Buffer + Have, Have + 1);
         }
         snprintf(Buffer + Have, sizeof(Buffer) - Have, "%s\n", Line);
-        (void)nvs_set_str(Handle, "log", Buffer);
+        (void)nvs_erase_key(Handle, "log");   /* the older string */
+        (void)nvs_set_blob(Handle, "lines", Buffer, strlen(Buffer) + 1);
         (void)nvs_commit(Handle);
         nvs_close(Handle);
     }
@@ -47,11 +59,11 @@ static int Command(int argc, char **argv)
     nvs_handle_t Handle;
     if (nvs_open("diaglog", NVS_READWRITE, &Handle) != ESP_OK) { printf("DIAGLOG none\n"); return 0; }
     if (argc > 1 && !strcmp(argv[1], "clear")) {
-        (void)nvs_erase_key(Handle, "log"); (void)nvs_commit(Handle);
+        (void)nvs_erase_key(Handle, "log"); (void)nvs_erase_key(Handle, "lines"); (void)nvs_commit(Handle);
         printf("DIAGLOG cleared\n");
     } else {
         size_t Size = sizeof(Buffer);
-        if (nvs_get_str(Handle, "log", Buffer, &Size) == ESP_OK) printf("%sDIAGLOG END\n", Buffer);
+        if (ReadLog(Handle, &Size) == ESP_OK) printf("%sDIAGLOG END\n", Buffer);
         else printf("DIAGLOG empty\nDIAGLOG END\n");
     }
     nvs_close(Handle);

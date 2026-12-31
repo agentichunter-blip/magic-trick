@@ -1,6 +1,7 @@
 import struct, tempfile, time, unittest
 from pathlib import Path
 import cartridge as c
+from unittest.mock import Mock, patch
 
 CAP = 2 << 20
 
@@ -174,6 +175,64 @@ class AtariNgpTest(unittest.TestCase):
         self.assertEqual([(g.name, g.data, g.system) for g in cart.games],
                          [(game.name, game.data, 6), (bios.name, bios.data, 6)])
         self.assertEqual(bios.system_name, 'NGP BIOS')
+
+
+def pico8_game(size=5000, version=b'P8V11.3.0 e8c2d88 2026-12-15'):
+    head = bytearray(256)
+    head[4:8], head[8:12], head[12:16] = b'P8X1', (256).to_bytes(4, 'little'), (size - 256).to_bytes(4, 'little')
+    head[16:16 + len(version)] = version
+    return bytes(head) + b'\3' * (size - 256)
+
+
+class Pico8Test(unittest.TestCase):
+    def editor(self, games=()):
+        import app, queue
+        e = app.App.__new__(app.App)
+        e.cart, e.events, e.cart_note, e.draw_cart = {'games': list(games)}, queue.Queue(), Mock(), Mock()
+        e.cart_is_first = lambda data: False
+        return app, e
+
+    def test_checks(self):
+        self.assertIsNone(c.game_problem('G.p8c', pico8_game()))
+        for bad in (b'', bytes(5000), pico8_game()[:-1], pico8_game(version=b'P8V11.2.0'), pico8_game((4 << 20) + 1)):
+            self.assertIsNotNone(c.game_problem('G.p8c', bad))
+        game, bios = c.Game('G.p8c', pico8_game()), c.Game(c.PICO8_BIOS_NAME, b'b' * 3000)
+        self.assertEqual((game.system, game.system_name, bios.system_name), (7, 'PICO-8', 'PICO-8 BIOS'))
+        self.assertTrue(c.needs_pico8_bios([game])); self.assertFalse(c.needs_pico8_bios([game, bios]))
+        ngp = c.Game(c.NGP_BIOS_NAME, ngp_bios())
+        self.assertEqual(c.drop_unused_bios([game, bios, ngp]), [game, bios])
+        self.assertEqual(c.game_title([game.name, bios.name]), 'G')
+        self.assertEqual(c.save_bytes(game), 4096); self.assertEqual(c.save_bytes(bios), 0)
+        cart = c.parse(c.build(CAP, [game, bios], dedicated=True))
+        self.assertEqual([(g.name, g.data, g.system) for g in cart.games], [(g.name, g.data, 7) for g in (game, bios)])
+
+    def test_adding_converts_and_brings_the_bios_once(self):
+        app, e = self.editor()
+        import library, pico8_convert as p8
+        carts = [('A.p8c', p8.Cart('A.p8'), 1), ('Bad.p8c', p8.Cart('Bad.p8'), 1), ('B.p8c', pico8_game, 1), ('S.sms', lambda: b's' * 4096, 4096)]
+        def convert(name):
+            if name == 'Bad.p8':
+                raise p8.ConvertError('no code')
+            return pico8_game(6000)
+        with patch.object(app, 'ask_open_filenames', return_value=['x']), patch.object(library, 'collect_games', return_value=carts), \
+                patch.object(p8, 'prepare') as prepare, patch.object(p8, 'convert', convert), patch.object(p8, 'available', return_value=True), \
+                patch.object(p8, 'bios', return_value=b'bios'), patch.object(app, 'messagebox') as box:
+            for _ in range(2):
+                e.cart_add_games(); self.assertTrue(e.cart_adding)
+                self.assertEqual(e.events.get(timeout=10)[0], 'cart_art'); e.cart_art_done()
+        self.assertEqual([g.name for g in e.cart['games']], ['A.p8c', 'B.p8c', 'S.sms', c.PICO8_BIOS_NAME])
+        self.assertIn('no code', box.showinfo.call_args_list[0].args[1]); self.assertFalse(e.cart_adding)
+        self.assertEqual(prepare.call_count, 2)
+
+    def test_without_the_converter_only_prepared_games_are_added(self):
+        app, e = self.editor()
+        import library, pico8_convert as p8
+        with patch.object(p8, 'prepare', side_effect=p8.ConvertError('offline')), patch.object(p8, 'available', return_value=False), \
+                patch.object(app, 'messagebox') as box:
+            e.cart_prepare_pico8([('A.p8c', p8.Cart('A.p8'), 1), ('B.p8c', pico8_game, 1)])
+            e.events.get(timeout=10); e.cart_art_done()
+        self.assertEqual([g.name for g in e.cart['games']], ['B.p8c'])
+        self.assertIn('offline', box.showinfo.call_args.args[1]); self.assertTrue(c.needs_pico8_bios(e.cart['games']))
 
 
 class OwnGameTest(unittest.TestCase):
