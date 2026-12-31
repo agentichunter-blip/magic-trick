@@ -85,6 +85,26 @@ static bool MagicTrickHeader(const uint8_t *Block)
  * ~10 s idle watchdog releases it if the MCU never does. */
 static bool HeldForIntro;
 
+/* The FPGA powers the slot up in about 60 ms and reads zeros until then, so at
+ * power-on a cartridge can look like an empty slot at first (2026-12-31: a
+ * Magic Trick cart did not start its game). Look again for a while. */
+enum { kBlankReads = 16, kBlankDelay_ms = 10, kHeaderAttempts = 3 };
+static unsigned HeaderReads;      /* of the last check, and the first byte seen, for the log */
+static uint8_t HeaderFirst;
+
+static esp_err_t ReadHeader(uint8_t *Block)
+{
+    esp_err_t Result = ESP_FAIL;
+    for (unsigned Attempt = 0; Attempt < kHeaderAttempts; ++Attempt)
+    {
+        if (Attempt) vTaskDelay(pdMS_TO_TICKS(kBlankDelay_ms));
+        Result = CartBulk_ReadBlock(0, Block);
+        ++HeaderReads;
+        if (Result == ESP_OK) break;
+    }
+    return Result;
+}
+
 static esp_err_t CheckPhysicalHeader(bool *Present, bool *pMagicTrick, bool HoldCartridge)
 {
     uint8_t *Block = malloc(kCartBulkBlockSize);
@@ -99,19 +119,26 @@ static esp_err_t CheckPhysicalHeader(bool *Present, bool *pMagicTrick, bool Hold
         Result = CartLink_Transaction(kCartLinkOp_Enter, 0, 0, &Reply);
         if (Result == ESP_OK && Reply.Status) Result = ESP_ERR_INVALID_RESPONSE;
     }
-    if (Result == ESP_OK) Result = CartBulk_ReadBlock(0, Block);
-    if (Result == ESP_OK && pMagicTrick) *pMagicTrick = MagicTrickHeader(Block);
+    HeaderReads = 0;
+    HeaderFirst = 0;
+    if (Result == ESP_OK) Result = ReadHeader(Block);
+    if (Result == ESP_OK) HeaderFirst = Block[0x100];
+    uint8_t Last = HeaderFirst;
+    bool Steady = false;
+    for (unsigned Blank = 1; Result == ESP_OK && Blank < kBlankReads && OpenBusHeader(Block); ++Blank)
+    {
+        vTaskDelay(pdMS_TO_TICKS(kBlankDelay_ms));
+        Result = ReadHeader(Block);
+        Steady = Result == ESP_OK && Block[0x100] == Last;
+        Last = Block[0x100];
+    }
     if (Result == ESP_OK && OpenBusHeader(Block))
     {
-        const uint8_t First = Block[0x100];
-        vTaskDelay(pdMS_TO_TICKS(10));
-        Result = CartBulk_ReadBlock(0, Block);
-        if (Result == ESP_OK && OpenBusHeader(Block))
-        {
-            if (Block[0x100] != First) Result = ESP_ERR_INVALID_RESPONSE;
-            else *Present = false;
-        }
+        if (Steady) *Present = false;
+        else Result = ESP_ERR_INVALID_RESPONSE;
     }
+    /* From the last read: the first one may have been too early. */
+    if (Result == ESP_OK && pMagicTrick) *pMagicTrick = MagicTrickHeader(Block);
     /* Release the physical bus even if an enter/read reply timed out. No mapper,
      * RAM, or flash writes are performed by this probe. A plain cartridge that
      * read cleanly may stay held for the intro. */
@@ -440,6 +467,9 @@ void BootResume_Run(const BootResumeCartridge_t *Cartridge)
         printf("CORE_SWITCH pending_error=%s\n", esp_err_to_name(PendingResult));
         goto Fallback;
     }
+    if (Cartridge && (Cartridge->Result != ESP_OK || (Cartridge->Present && HeaderReads > 1)))
+        CART_DIAG("BOOT_CART check=%s reads=%u first=%02x magic_trick=%d", esp_err_to_name(Cartridge->Result),
+                  HeaderReads, HeaderFirst, Cartridge->MagicTrick ? 1 : 0);
     bool Present = Cartridge ? Cartridge->Present : true;
     esp_err_t Result = Cartridge ? Cartridge->Result : ESP_ERR_INVALID_STATE;
     if (Result != ESP_OK) { printf("BOOT_RESUME skip=cartridge_unknown\n"); goto Fallback; }

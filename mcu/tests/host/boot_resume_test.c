@@ -64,6 +64,7 @@ static void CardHide(void) { ++CardHides; }
 static uint16_t Held;
 static bool Bulk, Entered, ReadFailed, ExitFailed, UnstableHeader;
 static uint8_t EmptyValue;
+static unsigned PowerAt, FailReads;   /* reads before the slot has power (zeros), failed reads first */
 /* A dedicated Magic Trick cart and its directory (games on it). */
 static bool MagicCart; static size_t CartGames; static unsigned DirectoryReads;
 esp_err_t CartStore_AutoBootPath(char *pPath, size_t Size) {
@@ -83,8 +84,9 @@ esp_err_t CartLink_Transaction(CartLinkOperation_t Op,uint16_t Address,uint8_t V
 }
 esp_err_t CartBulk_ReadBlock(uint16_t Address,uint8_t Data[kCartBulkBlockSize]) {
     assert(Bulk && Entered && Address==0); ++HeaderReads;
-    if(ReadFailed) return ESP_FAIL;
+    if(ReadFailed || HeaderReads<=FailReads) return ESP_FAIL;
     memset(Data,EmptyValue,kCartBulkBlockSize);
+    if(HeaderReads<PowerAt) { memset(Data,0,kCartBulkBlockSize); return ESP_OK; }
     if(Present || (UnstableHeader && HeaderReads%2==0)) Data[0x120]=0x42;
     if(Present && MagicCart) memcpy(Data+0x134,"MAGIC TRICK",12);
     return ESP_OK;
@@ -143,7 +145,7 @@ static void Reset(void) {
     PC=PCActive=Visible=Active=Busy=Present=UnknownCart=BadReply=false;
     NoButtons=RequestFailed=FailLoad=FailLoadOnce=FailStart=ManualMenu=ManualLoad=false;
     Starts=Pings=ButtonRequests=MenuOpens=Sequence=Clock=0; Held=0;
-    BAt=InsertAt=~0u; BReleaseAt=15; AckAt=0; PulseRejected=false; ReadFailed=ExitFailed=UnstableHeader=false; EmptyValue=0xf0; HeaderReads=Enters=Exits=0; MagicCart=false; CartGames=1; DirectoryReads=0; strcpy(Stored,Game); StartedPath[0]=0; StartUpMenu=false;
+    BAt=InsertAt=~0u; BReleaseAt=15; AckAt=0; PulseRejected=false; ReadFailed=ExitFailed=UnstableHeader=false; EmptyValue=0xf0; PowerAt=FailReads=0; HeaderReads=Enters=Exits=0; MagicCart=false; CartGames=1; DirectoryReads=0; strcpy(Stored,Game); StartedPath[0]=0; StartUpMenu=false;
     CardMode=false; CardPulses=CardHides=0;
 }
 static void Run(void) {
@@ -178,7 +180,7 @@ int main(void) {
 
     Reset(); Run(); assert(Starts==1 && Active && !MenuOpens && !strcmp(StartedPath,Game));
     assert(Clock>=1000 && Pings==2 && ButtonRequests==11 && !SleepLocks);
-    assert(HeaderReads==4 && Enters==2 && Exits==2);
+    assert(HeaderReads==32 && Enters==2 && Exits==2);
     Reset(); EmptyValue=0xff; Run(); assert(Starts==1 && Active);
     Reset(); EmptyValue=0; Run(); assert(Starts==1 && Active);
     Reset(); EmptyValue=0xaa; Skipped(); assert(!MenuOpens && HeaderReads==1);
@@ -225,6 +227,14 @@ int main(void) {
     Reset(); Present=MagicCart=true; Run();
     assert(Starts==1 && Active && !MenuOpens && !strcmp(StartedPath,"/cart/Sonic.gg"));
     assert(DirectoryReads==1 && Clock>=1000 && Pings==1 && !SleepLocks);
+    /* Its power comes up after the first look, or that read fails. */
+    for (unsigned At=2; At<=16; ++At) {
+        Reset(); Present=MagicCart=true; PowerAt=At; Run();
+        assert(Starts==1 && Active && !MenuOpens && !strcmp(StartedPath,"/cart/Sonic.gg") && HeaderReads==At);
+    }
+    Reset(); Present=MagicCart=true; FailReads=2; Run(); assert(Starts==1 && !strcmp(StartedPath,"/cart/Sonic.gg"));
+    Reset(); Present=MagicCart=true; FailReads=3; Skipped(); assert(MenuOpens==1);
+    Reset(); Present=true; PowerAt=5; Skipped(); assert(!MenuOpens && Exits==1);   /* any other cartridge just runs */
     Reset(); Present=MagicCart=true; BAt=1; Skipped(); assert(MenuOpens==1 && !DirectoryReads);
     Reset(); Present=MagicCart=true; CartGames=3; Skipped(); assert(MenuOpens==1 && DirectoryReads==1);
     Reset(); Present=MagicCart=true; CartGames=0; Skipped(); assert(MenuOpens==1);

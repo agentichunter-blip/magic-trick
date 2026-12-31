@@ -10,6 +10,7 @@
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "diag_log.h"
+#include "virtual_cart.h"
 #include "esp_console.h"
 #include "esp_rom_crc.h"
 #include "esp_vfs.h"
@@ -76,6 +77,7 @@ static StaticSemaphore_t LockStorage;
 static CartStoreEntry_t *Entries;
 static size_t EntryCount, EntryCapacity;
 static bool Scanned;
+static bool ScanBlank;   /* the slot read as empty: look again the next time the list is opened */
 static char OwnName[kCartStoreNameSize]; /* "" for none (CartStore_OwnGame) */
 /* Box art of the cart's own game: version 2 header bytes 32-47 (offset, size,
  * CRC, then a CRC-32 of those 12 bytes); size 0 for none. */
@@ -370,6 +372,13 @@ static esp_err_t ReadCart(uint32_t Offset, uint8_t *pData, uint32_t Blocks)
     return Result;
 }
 
+/* Nothing answers: an empty slot, or a cartridge that has no power yet. */
+static bool BlankHeader(const uint8_t *pBlock)
+{
+    for (unsigned I = 0x101; I < 0x150; ++I) if (pBlock[I] != pBlock[0x100]) return false;
+    return true;
+}
+
 static esp_err_t ScanFn(void *pContext)
 {
     (void)pContext;
@@ -380,6 +389,7 @@ static esp_err_t ScanFn(void *pContext)
     OwnSize = 0;
     OwnArtOffset = OwnArtSize = OwnArtCrc = 0;
     esp_err_t Result = CartBulk_ReadCart(0, pBlock, 1);
+    ScanBlank = Result == ESP_OK && BlankHeader(pBlock);
     uint32_t Candidates[2];
     const size_t CandidateCount = Result == ESP_OK ? DirectoryCandidates(pBlock, Candidates) : 0;
     char Own[kCartStoreNameSize] = "";
@@ -524,8 +534,12 @@ static void LoadDirectory(void)
 size_t CartStore_Refresh(bool Force)
 {
     xSemaphoreTake(Lock, portMAX_DELAY);
-    if (Force || !Scanned)
+    /* An empty slot gets one quick look each time the list opens, never while a game runs from memory. */
+    const bool Again = Scanned && ScanBlank && !Force && CartStore_CanReadCart() &&
+                       !VirtualCart_IsActive() && !VirtualCart_IsBusy();
+    if (Force || !Scanned || Again)
     {
+        ScanBlank = false;
         CacheValid = false;
         EntryCount = 0;
         if (!CartStore_CanReadCart())
@@ -535,7 +549,14 @@ size_t CartStore_Refresh(bool Force)
         }
         else
         {
-            const esp_err_t Result = WithCart(ScanFn, NULL);
+            esp_err_t Result = WithCart(ScanFn, NULL);
+            for (unsigned Attempt = 0; Attempt < 3 && !Again && (ScanBlank || (Result != ESP_OK && Result != ESP_ERR_NOT_FOUND)); ++Attempt)
+            {
+                vTaskDelay(pdMS_TO_TICKS(50));
+                Result = WithCart(ScanFn, NULL);
+                if (Result == ESP_OK && EntryCount) DiagLog_Append("cart list read again %u", Attempt + 1);
+            }
+            if (Again && EntryCount) DiagLog_Append("cart list found late");
             Scanned = Result == ESP_OK || Result == ESP_ERR_NOT_FOUND;
             if (Scanned) SaveDirectory();
             else printf("CARTSTORE scan_error=%s\n", esp_err_to_name(Result));
