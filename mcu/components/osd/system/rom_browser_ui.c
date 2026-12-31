@@ -29,13 +29,13 @@ LV_FONT_DECLARE(chromatic_progress);
 enum { kCoverDwellMs = 1500, kBadgeMarginX = 132, kBadgeMarginY = 119,
        kBadgeTitleX = 128, kBadgeTitleY = 25, kBadgePaddingStart = 115,
        kOverlayRows = 5, kFolderRows = 4,
-       kVisibleRows = 6, kRowHeight = 13, kListX = 92, kSystems = 14, kShownSystems = 5,
+       kVisibleRows = 6, kRowHeight = 13, kListX = 92, kSystems = 15, kShownSystems = 5,
        kListWidth = 52, kCoverWidth = BOX_ART_WIDTH, kCoverHeight = BOX_ART_HEIGHT };
 typedef enum { kIdle, kCatalog, kSelecting, kEmpty, kLoading, kError, kBlocked, kCheats, kCheatBusy } State_t;
 typedef struct {
     lv_obj_t *Rows[kVisibleRows], *Selection, *Status, *Hint, *Position, *List;
     lv_obj_t *Cover, *Image, *Placeholder, *Headline, *Title;
-    lv_obj_t *Systems, *SystemTiles[kSystems], *SystemNames[kSystems], *Arrows[kVisibleRows];
+    lv_obj_t *Systems, *SystemTiles[kShownSystems], *SystemNames[kShownSystems], *Arrows[kVisibleRows];
     lv_obj_t *Loading, *LoadingText, *Percent, *ProgressBar;
     lv_obj_t *Badge, *BadgeLamp, *HeaderLamp;
     CheatBadge_t BadgeState;
@@ -69,7 +69,7 @@ static unsigned Held(void) {
 static bool AtRoot(void) { return !C.Source.AtRoot || C.Source.AtRoot(); }
 /* Plain-text names (no third-party logos), indexed from kRomPlatformGB. */
 static const char *const kSystemNames[kSystems]={"GAME BOY","GAME BOY COLOR","GAME GEAR","MASTER SYSTEM","SG-1000","NES","ATARI LYNX",
-                                                   "ATARI 2600","ARDUBOY","CHIP-8","ATARI 7800","ATARI 5200","NEO GEO POCKET","CARTRIDGE"};
+                                                   "ATARI 2600","ARDUBOY","CHIP-8","ATARI 7800","ATARI 5200","NEO GEO POCKET","PICO-8","CARTRIDGE"};
 static bool Directory(size_t Index) { return C.Source.IsDirectory && C.Source.IsDirectory(Index); }
 /* The root shows one tile per system folder (plus the Cartridge folder) when
  * every entry is one, in a fixed order; otherwise it falls back to the list. */
@@ -196,7 +196,7 @@ static void DisplayName(size_t Index, char Output[256]) {
     const bool Folder = Directory(Index);
     /* System folders at the root read as their full names (GAME BOY, not GB),
      * also when stray files there turn the tiles into a list. */
-    static const char *const kSystemFolders[kSystems-1]={"GB","GBC","GG","SMS","SG","NES","LYNX","A26","ARDUBOY","CH8","A78","A52","NGP"};
+    static const char *const kSystemFolders[kSystems-1]={"GB","GBC","GG","SMS","SG","NES","LYNX","A26","ARDUBOY","CH8","A78","A52","NGP","PICO8"};
     if (Folder && AtRoot() && C.Source.FolderPlatform) {
         const RomPlatform_t Platform = C.Source.FolderPlatform(Index);
         if (Platform >= kRomPlatformGB && Platform < kRomPlatformCart &&
@@ -397,7 +397,7 @@ static void Create(lv_obj_t *Screen, lv_color_t Accent) {
     lv_obj_clear_flag(C.Systems,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(C.Systems,lv_color_black(),0);
     lv_obj_set_style_bg_opa(C.Systems,LV_OPA_COVER,0);
-    for (unsigned I=0;I<kSystems;++I) {
+    for (unsigned I=0;I<kShownSystems;++I) {
         C.SystemTiles[I]=lv_obj_create(C.Systems); lv_obj_remove_style_all(C.SystemTiles[I]);
         lv_obj_set_pos(C.SystemTiles[I],0,I*26); lv_obj_set_size(C.SystemTiles[I],128,24);
         lv_obj_clear_flag(C.SystemTiles[I],LV_OBJ_FLAG_SCROLLABLE);
@@ -700,16 +700,18 @@ OSD_Result_t RomBrowserUI_Draw(void *Arg) {
             for(unsigned I=0;I<C.Count && I<kSystems;++I) if (Systems[I]==C.Selected) SelectedTile=I;
             unsigned FirstTile=SelectedTile>2?SelectedTile-2:0;
             if (FirstTile+Shown>C.Count) FirstTile=(unsigned)C.Count-Shown;
-            for(unsigned I=0;I<kSystems;++I) {
-                const bool Visible=I<C.Count && I>=FirstTile && I<FirstTile+Shown;
-                lv_obj_set_pos(C.SystemTiles[I],0,Visible?(I-FirstTile)*(Height+2):0);
+            /* Only the tiles on screen exist (LVGL has 32 KB in all): they are reused as the list scrolls. */
+            for(unsigned I=0;I<kShownSystems;++I) {
+                const bool Visible=I<Shown;
+                const unsigned At=FirstTile+I;
+                lv_obj_set_pos(C.SystemTiles[I],0,Visible?I*(Height+2):0);
                 lv_obj_set_height(C.SystemTiles[I],Height);
                 lv_obj_set_y(C.SystemNames[I],(Height-8)/2-2);
                 Hide(C.SystemTiles[I],!Visible);
                 if (!Visible) continue;
-                const char *Name=kSystemNames[Platforms[I]-kRomPlatformGB];
+                const char *Name=kSystemNames[Platforms[At]-kRomPlatformGB];
                 if (lv_label_get_text(C.SystemNames[I])!=Name) lv_label_set_text_static(C.SystemNames[I],Name);
-                const bool Active=I<C.Count &&C.SystemFocus && C.Selected==Systems[I];
+                const bool Active=C.SystemFocus && C.Selected==Systems[At];
                 lv_obj_set_style_border_color(C.SystemTiles[I],Active?Draw->AccentColor:lv_color_hex(0x444444),0);
                 lv_obj_set_style_bg_color(C.SystemTiles[I],Active?Draw->AccentColor:lv_color_hex(0x202020),0);
                 lv_obj_set_style_text_color(C.SystemNames[I],Active?lv_color_black():lv_color_white(),0);
@@ -880,7 +882,7 @@ OSD_Result_t RomBrowserUI_OnTransition(void *Arg) {
     }
     C.Image = C.Placeholder = C.Title = NULL;
     C.Badge = C.BadgeLamp = C.HeaderLamp = NULL;
-    for (unsigned I=0;I<kSystems;++I) C.SystemTiles[I]=C.SystemNames[I]=NULL;
+    for (unsigned I=0;I<kShownSystems;++I) C.SystemTiles[I]=C.SystemNames[I]=NULL;
     C.LoadingText = C.Percent = C.ProgressBar = NULL;
     C.Selection = NULL;
     for (size_t I = 0; I < kVisibleRows; ++I) C.Rows[I] = C.Arrows[I] = NULL;

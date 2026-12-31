@@ -533,7 +533,7 @@ static void ProcessMessage(const RxMsg_t *const pMsg)
             /* Game Gear games are color games too: Color Temp tab, no palette. */
             Style_SetGBCMode(GBCMode || CoreSwitch_IsTarget(true) || CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_NES) ||
                              CoreSwitch_IsCore(kCoreSystem_Mini) || CoreSwitch_IsCore(kCoreSystem_Atari) ||
-                             CoreSwitch_IsCore(kCoreSystem_NGP));
+                             CoreSwitch_IsCore(kCoreSystem_NGP) || CoreSwitch_IsCore(kCoreSystem_Pico8));
             break;
         }
         case kRxCmd_Reserved:

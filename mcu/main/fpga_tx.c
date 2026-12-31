@@ -139,7 +139,7 @@ void FPGA_TxTask(void *arg)
             /* Bits 10:8 (the cores' unused timer inputs): color temperature
              * level, 0 neutral to 5 warmest (ModRetro's levels). */
             const uint16_t ColorTemp = (uint16_t)(GBCColorTemp_GetLevel() & 7u);
-            /* Bit 15: Lynx and Master System pictures fill the panel (GB/GBC and
+            /* Bit 15: Lynx and Master System pictures fill the panel, PICO-8's its height (GB/GBC and
              * Game Gear games ignore it). */
             const uint16_t LynxStretch = (uint16_t)(LynxStretch_GetState() == kLynxStretchState_On);
 

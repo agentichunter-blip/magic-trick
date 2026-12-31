@@ -115,10 +115,11 @@ int main(void) {
  CoreSwitch_ObserveVersion(50,5);assert(CoreSwitch_IsCore(kCoreSystem_Mini));
  CoreSwitch_ObserveVersion(50,6);assert(CoreSwitch_IsCore(kCoreSystem_Atari));
  CoreSwitch_ObserveVersion(50,7);assert(CoreSwitch_IsCore(kCoreSystem_NGP) && CoreSwitch_HasCartStub());
- CoreSwitch_ObserveVersion(50,8);assert(!CoreSwitch_IsSupported());
  assert(CoreSwitch_SystemForPath("/x/Game.NGP")==kCoreSystem_NGP && CoreSwitch_SystemForPath("/x/Game.ngc")==kCoreSystem_NGP);
  assert(!CoreSwitch_Installed(kCoreSystem_NGP));
  assert(CoreSwitch_SystemForPath("/x/Game.A78")==kCoreSystem_Atari && CoreSwitch_SystemForPath("/x/Game.a52")==kCoreSystem_Atari);
+ CoreSwitch_ObserveVersion(50,8);assert(CoreSwitch_IsCore(kCoreSystem_Pico8) && CoreSwitch_SystemForPath("/x/Game.P8C")==kCoreSystem_Pico8);
+ CoreSwitch_ObserveVersion(50,9);assert(!CoreSwitch_IsSupported());
  /* No record (an older install): the five classic cores, no Atari core; its games are refused, no reload. */
  assert(CoreSwitch_Installed(kCoreSystem_Lynx) && !CoreSwitch_Installed(kCoreSystem_Atari));
  Reset();assert(CoreSwitch_Request("/sdcard/CHROMAGIC/BACKUPS/A78/Game.a78")==ESP_ERR_NOT_FOUND && !Sends && !Stored[0]);

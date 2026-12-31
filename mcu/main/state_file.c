@@ -35,7 +35,8 @@ uint32_t StateFile_PayloadLength(uint32_t RamSize)
 
 static uint32_t EngineSignature(const StateFileGame_t *pGame)
 {
-    return pGame->Engine == kStateEngine_GameGear ? kStateFileGameGearSignature :
+    return pGame->Engine == kStateEngine_Pico8 ? kStateFilePico8Signature :
+        pGame->Engine == kStateEngine_GameGear ? kStateFileGameGearSignature :
         pGame->Engine == kStateEngine_Lynx ? kStateFileLynxSignature :
         pGame->Engine == kStateEngine_NES ? kStateFileNesSignature :
         pGame->Engine == kStateEngine_Mini ? kStateFileMiniSignature | pGame->CartType :
@@ -44,7 +45,8 @@ static uint32_t EngineSignature(const StateFileGame_t *pGame)
 
 uint32_t StateFile_GamePayloadLength(const StateFileGame_t *pGame)
 {
-    return pGame->Engine == kStateEngine_GameGear ? kStateFileGameGearPayload :
+    return pGame->Engine == kStateEngine_Pico8 ? 0 :
+        pGame->Engine == kStateEngine_GameGear ? kStateFileGameGearPayload :
         pGame->Engine == kStateEngine_Lynx ? kStateFileLynxPayload :
         pGame->Engine == kStateEngine_NES ? kStateFileNesPayload :
         pGame->Engine == kStateEngine_Mini ? kStateFileMiniPayload :
@@ -93,7 +95,11 @@ StateFileResult_t StateFile_DecodeHeader(const uint8_t Header[kStateFileHeaderSi
         memcmp(Header + 32, pGame->Title, sizeof(pGame->Title)) != 0)
         return kStateFile_WrongGame;
     const uint32_t Length = Get32(Header + 8);
-    if (pGame->RamSize > kStateFileMaxRamSize ||
+    if (pGame->Engine == kStateEngine_Pico8)
+    {
+        if (Length < 1024 || Length % 1024 || Length > kStateFilePico8MaxPayload) return kStateFile_BadLength;
+    }
+    else if (pGame->RamSize > kStateFileMaxRamSize ||
         Length != StateFile_GamePayloadLength(pGame) || Length > kStateFileSlotSize)
         return kStateFile_BadLength;
     *pPayloadLength = Length;
@@ -115,6 +121,7 @@ bool StateFile_GamePayloadSignatureOk(const StateFileGame_t *pGame,
      * image from before the EEPROM fixes (versions 2 and 3, other chain
      * orders) is taken for one. */
     /* Atari: this game's system and the image version. */
+    if (pGame->Engine == kStateEngine_Pico8) return Size >= 12 && !memcmp(pPayload + 8, "P8S1", 4);
     if (pGame->Engine == kStateEngine_Atari)
         return Size >= 8 && !memcmp(pPayload, "ASS1", 4) && pPayload[4] == pGame->CartType &&
             pPayload[5] == kStateFileAtariVersion;

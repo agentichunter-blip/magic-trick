@@ -238,7 +238,7 @@ static void CreateMenuDisplay(lv_obj_t *const pScreen)
 
     static TabItem_t LynxStretch = {
         .Widget = {
-            .Name = "SCREEN FIT",   /* Lynx and Master System; 11 characters fit left of the divider */
+            .Name = "SCREEN FIT",   /* Lynx, Master System and PICO-8; 11 characters fit left of the divider */
             .fnDraw = LynxStretch_Draw,
             .fnOnButton = LynxStretch_OnButton,
             .fnOnTransition = LynxStretch_OnTransition,

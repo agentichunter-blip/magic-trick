@@ -288,3 +288,13 @@ target_compile_options(ngp_load_test PRIVATE -ffunction-sections -fdata-sections
 target_link_options(ngp_load_test PRIVATE ${DEAD_STRIP})
 target_link_libraries(ngp_load_test PRIVATE lvgl_host m)
 add_test(NAME ngp_load_and_save COMMAND ngp_load_test)
+add_executable(pico8_load_test pico8_load_test.c "${FW_ROOT}/main/cart_mapper.c" "${FW_ROOT}/main/cart_rtc.c" "${FW_ROOT}/main/cheat_patch.c" "${FW_ROOT}/main/state_file.c" "${FW_ROOT}/main/lynx_hle.c")
+target_compile_options(pico8_load_test PRIVATE -ffunction-sections -fdata-sections)
+target_link_options(pico8_load_test PRIVATE ${DEAD_STRIP})
+target_link_libraries(pico8_load_test PRIVATE lvgl_host m)
+add_test(NAME pico8_load COMMAND pico8_load_test)
+
+foreach(TEST gg_load_test native_gg_state_test native_state_autosave_test native_state_game_save_test native_state_sd_test native_state_test ngp_load_test virtual_load_test virtual_transition_test)
+  target_sources(${TEST} PRIVATE pico8_state_stubs.c)
+  target_include_directories(${TEST} PRIVATE "${FW_ROOT}/main")
+endforeach()

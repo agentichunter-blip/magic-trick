@@ -44,6 +44,7 @@ CoreSystem_t CoreSwitch_SystemForPath(const char *Path)
     /* Atari 7800 and Atari 5200 share the Atari core. */
     if (Extension && (!strcasecmp(Extension, ".a78") || !strcasecmp(Extension, ".a52"))) return kCoreSystem_Atari;
     if (Extension && (!strcasecmp(Extension, ".ngp") || !strcasecmp(Extension, ".ngc"))) return kCoreSystem_NGP;
+    if (Extension && !strcasecmp(Extension, ".p8c")) return kCoreSystem_Pico8;
     return kCoreSystem_GB;
 }
 
@@ -208,7 +209,7 @@ static const char *Name(CoreSystem_t System)
 {
     return System == kCoreSystem_GG ? "GG" : System == kCoreSystem_Lynx ? "LYNX" : System == kCoreSystem_NES ? "NES" :
         System == kCoreSystem_Mini ? "MINI" : System == kCoreSystem_Atari ? "ATARI" :
-        System == kCoreSystem_NGP ? "NGP" : "GB_GBC";
+        System == kCoreSystem_NGP ? "NGP" : System == kCoreSystem_Pico8 ? "PICO8" : "GB_GBC";
 }
 static esp_err_t Reload(const char *Path, uint8_t Hops, CoreSystem_t Target)
 {

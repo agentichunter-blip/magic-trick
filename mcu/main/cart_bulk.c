@@ -191,13 +191,13 @@ static esp_err_t WaitForPSRAMWriter(bool RequireSequence,
     return ESP_ERR_TIMEOUT;
 }
 
-static esp_err_t ReadQspiResponseAt(uint32_t Address)
+static esp_err_t ReadQspiBytesAt(uint32_t Address, size_t Bytes)
 {
     spi_transaction_t Transaction = {
         .flags = SPI_TRANS_MODE_QIO,
         .cmd = kCartReadCommand,
         .addr = Address,
-        .rxlength = sizeof(QspiResponse) * 8,
+        .rxlength = Bytes * 8,
         .rx_buffer = QspiResponse,
     };
 
@@ -205,6 +205,11 @@ static esp_err_t ReadQspiResponseAt(uint32_t Address)
                                                  portMAX_DELAY),
                         TAG, "start QSPI block read");
     return spi_device_polling_end(Qspi, pdMS_TO_TICKS(kQspiTimeout_ms));
+}
+
+static esp_err_t ReadQspiResponseAt(uint32_t Address)
+{
+    return ReadQspiBytesAt(Address, sizeof(QspiResponse));
 }
 
 static esp_err_t ValidateVirtualQspiResponse(uint16_t Sequence)
@@ -494,6 +499,39 @@ esp_err_t CartBulk_ReadVirtualBlock(
     }
     (void)xSemaphoreGive(QspiGate);
     return Result;
+}
+
+/* Only the metadata of a virtual block, from a data address: the core sees
+ * the address, and takes 0x600 + a block's low 9 bits as the answer to it. */
+static esp_err_t VirtualMetadata(uint32_t Offset, bool *pReady, uint16_t *pSequence)
+{
+    if (!SessionActive) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(QspiGate, portMAX_DELAY) != pdTRUE) return ESP_ERR_TIMEOUT;
+    esp_err_t Result = DrainDisplayTransactions();
+    if (Result == ESP_OK) Result = ReadQspiBytesAt(kVirtualBlockAddress | Offset, kCartBulkMetadataSize);
+    if (Result == ESP_OK)
+    {
+        const uint16_t Sequence = (uint16_t)(QspiResponse[4] | QspiResponse[5] << 8);
+        *pReady = QspiResponse[3] == kCartBulkStatusReady;
+        *pSequence = Sequence;
+        if (QspiResponse[0] != 'C' || QspiResponse[1] != 'B' || QspiResponse[2] != kCartBulkProtocol ||
+            QspiResponse[3] > kCartBulkStatusReady || QspiResponse[6] != 0x00 || QspiResponse[7] != 0x04)
+            Result = ESP_ERR_INVALID_RESPONSE;
+    }
+    (void)xSemaphoreGive(QspiGate);
+    return Result;
+}
+
+esp_err_t CartBulk_ReadVirtualStatus(bool *pReady, uint16_t *pSequence)
+{
+    return VirtualMetadata(0, pReady, pSequence);
+}
+
+esp_err_t CartBulk_AnswerVirtualBlock(uint16_t Sequence)
+{
+    bool Ready;
+    uint16_t Now;
+    return VirtualMetadata(0x600u | (Sequence & 0x1ffu), &Ready, &Now);
 }
 
 esp_err_t CartBulk_WritePSRAMBlock(

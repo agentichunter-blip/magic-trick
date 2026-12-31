@@ -113,6 +113,8 @@ static void Step(void) {
             else {View.Phase=kStateUIError;snprintf(View.Message,sizeof(View.Message),"%s",
                 R==ESP_ERR_TIMEOUT?"Save busy - try again":
                 (R==ESP_ERR_INVALID_CRC || R==ESP_ERR_INVALID_VERSION || R==ESP_ERR_INVALID_SIZE)?"State file on SD\ncard is damaged":
+                R==ESP_ERR_NOT_SUPPORTED?"State was made by\nanother version":
+                R==ESP_ERR_NO_MEM?"SD card is full":
                 R==ESP_ERR_NOT_FOUND?"No state available":"State action failed");}
             // A successful load closes the menu so play resumes; a shortcut
             // action closes it too. The result is shown large until then.

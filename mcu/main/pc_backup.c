@@ -810,13 +810,15 @@ static bool MiniCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_Mini); }
 static bool AtariCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_Atari); }
 /* Nor the Neo Geo Pocket core. */
 static bool NgpCoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_NGP); }
-static bool NoUsbCoreLoaded(void) { return LynxCoreLoaded() || NesCoreLoaded() || MiniCoreLoaded() || AtariCoreLoaded() || NgpCoreLoaded(); }
+/* Nor the PICO-8 core. */
+static bool Pico8CoreLoaded(void) { return CoreSwitch_IsCore(kCoreSystem_Pico8); }
+static bool NoUsbCoreLoaded(void) { return LynxCoreLoaded() || NesCoreLoaded() || MiniCoreLoaded() || AtariCoreLoaded() || NgpCoreLoaded() || Pico8CoreLoaded(); }
 static const char *NoUsbText(void)
 {
     /* Say how to get it: any Game Boy game loads the core with USB. */
     return LynxCoreLoaded() ? "NO USB IN\nLYNX GAMES:\nPLAY A GAME\nBOY GAME,\nTHEN TURN ON"
          : NesCoreLoaded()  ? "NO USB IN\nNES GAMES:\nPLAY A GAME\nBOY GAME,\nTHEN TURN ON"
-         : MiniCoreLoaded() || AtariCoreLoaded() || NgpCoreLoaded() ? "NO USB IN\nTHESE GAMES:\nPLAY A GAME\nBOY GAME,\nTHEN TURN ON" : NULL;
+         : MiniCoreLoaded() || AtariCoreLoaded() || NgpCoreLoaded() || Pico8CoreLoaded() ? "NO USB IN\nTHESE GAMES:\nPLAY A GAME\nBOY GAME,\nTHEN TURN ON" : NULL;
 }
 
 esp_err_t PCBackup_Init(void)

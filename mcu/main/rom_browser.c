@@ -97,7 +97,8 @@ static bool IsRomName(const char *pName)
             strcasecmp(pDot, ".lnx") == 0 || strcasecmp(pDot, ".lyx") == 0 || strcasecmp(pDot, ".o") == 0 ||
             strcasecmp(pDot, ".a26") == 0 || strcasecmp(pDot, ".hex") == 0 || strcasecmp(pDot, ".ch8") == 0 ||
             strcasecmp(pDot, ".a78") == 0 || strcasecmp(pDot, ".a52") == 0 ||
-            strcasecmp(pDot, ".ngp") == 0 || strcasecmp(pDot, ".ngc") == 0);
+            strcasecmp(pDot, ".ngp") == 0 || strcasecmp(pDot, ".ngc") == 0 ||
+            strcasecmp(pDot, ".p8c") == 0);
 }
 
 /* The core a system folder at the library root needs (none: not a system folder). */
@@ -108,6 +109,7 @@ static CoreSystem_t FolderCore(const char *pName)
         {"SG", kCoreSystem_GG}, {"NES", kCoreSystem_NES}, {"LYNX", kCoreSystem_Lynx}, {"A26", kCoreSystem_Mini},
         {"ARDUBOY", kCoreSystem_Mini}, {"CH8", kCoreSystem_Mini}, {"A78", kCoreSystem_Atari}, {"A52", kCoreSystem_Atari},
         {"NGP", kCoreSystem_NGP},
+        {"PICO8", kCoreSystem_Pico8},
     };
     for (size_t i = 0; i < sizeof(Folders) / sizeof(Folders[0]); ++i)
         if (!strcasecmp(pName, Folders[i].Name)) return Folders[i].Core;
@@ -219,7 +221,8 @@ static RecentSystem_t CurrentSystem(void)
         !strcasecmp(Name,"LYNX") ? kRecentLynx : !strcasecmp(Name,"A26") ? kRecentA26 :
         !strcasecmp(Name,"ARDUBOY") ? kRecentAB : !strcasecmp(Name,"CH8") ? kRecentCH8 :
         !strcasecmp(Name,"A78") ? kRecentA78 : !strcasecmp(Name,"A52") ? kRecentA52 :
-        !strcasecmp(Name,"NGP") ? kRecentNGP : kRecentNone;
+        !strcasecmp(Name,"NGP") ? kRecentNGP :
+        !strcasecmp(Name,"PICO8") ? kRecentP8 : kRecentNone;
 }
 
 /* At most 20 stat calls, on the existing worker-owned SD mount. */
@@ -615,6 +618,7 @@ static RomPlatform_t FolderPlatform(size_t Index)
     if (Length == 3 && strncasecmp(Name, "A78", 3) == 0) return kRomPlatformA78;
     if (Length == 3 && strncasecmp(Name, "A52", 3) == 0) return kRomPlatformA52;
     if (Length == 3 && strncasecmp(Name, "NGP", 3) == 0) return kRomPlatformNGP;
+    if (Length == 5 && strncasecmp(Name, "PICO8", 5) == 0) return kRomPlatformP8;
     return kRomPlatformUnknown;
 }
 

@@ -16,7 +16,12 @@
  * - Atari core (Atari 7800, Atari 5200): 31 blocks of 1 KiB from the same
  *   engine; the image starts 'A','S','S','1', system (1 7800, 2 5200),
  *   version 1, then its length in 64-bit words (atari_ss_adapter.sv). The
- *   cartridge type byte of the file header holds the system. */
+ *   cartridge type byte of the file header holds the system.
+ * - PICO-8: as many blocks of 1 KiB as the game needs (1-6 MB), from byte 1024
+ *   of the file on. The core's BIOS makes the image ("P8S1" at byte 8) and
+ *   reads only its own version's, so the signature is the BIOS's CRC-32. The
+ *   payload CRC runs over block 1 to the last, then block 0, which the BIOS
+ *   finishes last. */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -54,6 +59,10 @@ enum {
     kStateFileAtariSignature = 0x41530100,
     kStateFileAtariVersion = 1,
     kStateFileAtariPayload = 31 * 1024,
+    /* PICO-8 (pico8_rom.h PICO8_BIOS_CRC). */
+    kStateFilePico8Signature = 0x71facda8,
+    kStateFilePico8Offset = 1024,
+    kStateFilePico8MaxPayload = 16 * 1024 * 1024,
 };
 
 typedef enum {
@@ -63,6 +72,7 @@ typedef enum {
     kStateEngine_NES = 3,
     kStateEngine_Mini = 4,
     kStateEngine_Atari = 5,
+    kStateEngine_Pico8 = 6,
 } StateEngine_t;
 
 typedef struct {
@@ -86,7 +96,7 @@ typedef enum {
 
 /* Bytes the Game Boy engine writes for a game with this much cartridge RAM. */
 uint32_t StateFile_PayloadLength(uint32_t RamSize);
-/* Payload bytes for this game's engine. */
+/* Payload bytes for this game's engine (0: PICO-8, it differs from state to state). */
 uint32_t StateFile_GamePayloadLength(const StateFileGame_t *pGame);
 
 void StateFile_EncodeHeader(const StateFileGame_t *pGame, uint32_t PayloadLength,

@@ -9,9 +9,11 @@
 #include "mini_rom.h"
 #include "atari_rom.h"
 #include "ngp_rom.h"
+#include "pico8_rom.h"
 #include "atari5200_bios.h"
 #include "lynx_hle.h"
 #ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
 #include "diag_log.h"
 #endif
 #include "state_save_branch.h"
@@ -50,6 +52,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 enum {
@@ -174,28 +177,30 @@ typedef struct {
     AtariRomInfo_t AtariRom;
     bool Ngp;       /* Neo Geo Pocket core: .ngp, .ngc */
     NgpRomInfo_t NgpRom;
+    bool Pico8;     /* PICO-8 core: .p8c */
+    Pico8RomInfo_t Pico8Rom;
     char Title[17];
 } VirtualCartInfo_t;
 
 /* Core identity byte in the status response (byte 3): 0 GB/GBC, 'G' Game
- * Gear, 'L' Atari Lynx, 'N' NES, 'M' mini core, 'A' Atari core, 'P' Neo Geo Pocket. */
+ * Gear, 'L' Atari Lynx, 'N' NES, 'M' mini core, 'A' Atari core, 'P' Neo Geo Pocket, '8' PICO-8. */
 static uint8_t CoreTag(const VirtualCartInfo_t *pInfo)
 {
     return pInfo->GameGear ? 0x47 : pInfo->Lynx ? 0x4c : pInfo->Nes ? 0x4e : pInfo->Mini ? 0x4d : pInfo->Atari ? 0x41 :
-        pInfo->Ngp ? 0x50 : 0;
+        pInfo->Ngp ? 0x50 : pInfo->Pico8 ? 0x38 : 0;
 }
 /* Cores whose games use the Game Gear / Lynx style engine (start, frame
  * wait, freeze-and-copy save states). */
 static bool EngineCore(const VirtualCartInfo_t *pInfo)
 {
-    return pInfo->GameGear || pInfo->Lynx || pInfo->Nes || pInfo->Mini || pInfo->Atari || pInfo->Ngp;
+    return pInfo->GameGear || pInfo->Lynx || pInfo->Nes || pInfo->Mini || pInfo->Atari || pInfo->Ngp || pInfo->Pico8;
 }
 
-/* Cores without a USB console (Lynx, mini, Atari, Neo Geo Pocket): state problems go to the diagnostic log. */
+/* Cores without a USB console (Lynx, mini, Atari, Neo Geo Pocket, PICO-8): state problems go to the diagnostic log. */
 static inline bool NoConsoleCore(void)
 {
     return CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_Mini) || CoreSwitch_IsCore(kCoreSystem_Atari) ||
-        CoreSwitch_IsCore(kCoreSystem_NGP);
+        CoreSwitch_IsCore(kCoreSystem_NGP) || CoreSwitch_IsCore(kCoreSystem_Pico8);
 }
 
 static const char *TAG = "VirtualCart";
@@ -241,6 +246,12 @@ static uint32_t GGRomCrc;
  * the game has written since the .SAV was. */
 static uint64_t NgpSavedBlocks, NgpPendingBlocks;
 static TickType_t NgpLastWrite, NgpPendingSince, NgpNextTry;
+/* PICO-8: the core has written its save since the .SAV was, and the CRC of what is in the .SAV. */
+static bool Pico8Pending;
+static uint32_t Pico8SavedCrc;
+static bool Pico8StateLoaded;   /* the .SAV is still from before the loaded state: keep a copy when it is replaced */
+static TickType_t Pico8NextTry;
+enum { kPico8Between_ms = 5000, kPico8Retry_ms = 5000 };
 enum { kNgpQuiet_ms = 750, kNgpLongest_ms = 10000, kNgpRetry_ms = 5000 };
 /* SD copy of the native state ("<rom>.state"); empty when unavailable. */
 /* Three save-state slots per game: "<rom>.state", ".state2", ".state3". The
@@ -432,7 +443,8 @@ static esp_err_t ResolvePath(const char *pInput, char Output[kPathSize])
         (strcasecmp(pDot, ".gb") != 0 && strcasecmp(pDot, ".gbc") != 0 && strcasecmp(pDot, ".gg") != 0 &&
          strcasecmp(pDot, ".sms") != 0 && strcasecmp(pDot, ".sg") != 0 && strcasecmp(pDot, ".nes") != 0 &&
          strcasecmp(pDot, ".lnx") != 0 && strcasecmp(pDot, ".lyx") != 0 && strcasecmp(pDot, ".o") != 0 &&
-         !MiniRom_SystemForPath(Output) && !AtariRom_SystemForPath(Output) && !NgpRom_IsPath(Output)))
+         !MiniRom_SystemForPath(Output) && !AtariRom_SystemForPath(Output) && !NgpRom_IsPath(Output) &&
+         strcasecmp(pDot, ".p8c") != 0))
     {
         return ESP_ERR_NOT_SUPPORTED;
     }
@@ -1068,6 +1080,84 @@ static esp_err_t UploadNgp(FILE *pRom, const VirtualCartInfo_t *pInfo, const cha
     NgpSave_Free(&Save);
     if (pBios != NULL) (void)fclose(pBios);
     return Result;
+}
+
+/* The game's .SAV. SavePath is set also when there is none yet. */
+static esp_err_t ReadPico8Save(const char *pPath, char SavePath[kPathSize], uint8_t Save[kPico8SaveBytes], bool *pFound)
+{
+    *pFound = false;
+    ESP_RETURN_ON_ERROR(MakeSavePath(pPath, false, SavePath), TAG, "PICO-8 save path");
+    ESP_RETURN_ON_ERROR(RecoverSavePublish(SavePath), TAG, "recover PICO-8 save");
+    FILE *pSave = fopen(SavePath, "rb");
+    if (pSave == NULL && errno == ENOENT)
+    {
+        char Lower[kPathSize];
+        ESP_RETURN_ON_ERROR(MakeSavePath(pPath, true, Lower), TAG, "PICO-8 save path");
+        ESP_RETURN_ON_ERROR(RecoverSavePublish(Lower), TAG, "recover PICO-8 save");
+        pSave = fopen(Lower, "rb");
+        if (pSave != NULL) memcpy(SavePath, Lower, kPathSize);
+    }
+    if (pSave == NULL) return errno == ENOENT ? ESP_OK : ESP_FAIL;
+    /* Exactly one block: a longer file (a game with several ids, from MiSTer) would lose the rest at the next save. */
+    const bool Good = fseek(pSave, 0, SEEK_END) == 0 && ftell(pSave) == kPico8SaveBytes && fseek(pSave, 0, SEEK_SET) == 0 &&
+        fread(Save, 1, kPico8SaveBytes, pSave) == kPico8SaveBytes && Pico8Rom_IsSave(Save);
+    (void)fclose(pSave);
+    if (!Good)
+    {
+        (void)snprintf(LoadFailDetail, sizeof(LoadFailDetail), "SAVE FILE (.SAV)\nCAN'T BE READ");
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    *pFound = true;
+    return ESP_OK;
+}
+
+/* PICO-8: the core's BIOS from the card, the game, then the info that lets the core start. The BIOS is written for every
+ * launch (its variables lie in the same memory) and checked, so a damaged copy never runs. */
+static esp_err_t UploadPico8(FILE *pRom, const VirtualCartInfo_t *pInfo, const char *pPath, char SavePath[kPathSize])
+{
+    /* First of all: with a save that can't be read the game does not start, so that it is never replaced by an empty one. */
+    uint8_t Save[kPico8SaveBytes];
+    bool HaveSave = false;
+    ESP_RETURN_ON_ERROR(ReadPico8Save(pPath, SavePath, Save, &HaveSave), TAG, "PICO-8 save");
+    const uint32_t Total = kPico8BiosBytes + pInfo->Pico8Rom.Size;
+    const TickType_t Started = xTaskGetTickCount();
+    FILE *pBios = fopen(PICO8_BIOS_PATH, "rb");
+    if (pBios == NULL) return ESP_ERR_NOT_FOUND;
+    esp_err_t Result = ESP_OK;
+    uint32_t Crc = 0;
+    for (uint32_t Offset = 0; Result == ESP_OK && Offset < kPico8BiosBytes; Offset += sizeof(TransferBuffer))
+    {
+        const size_t Count = kPico8BiosBytes - Offset < sizeof(TransferBuffer) ? kPico8BiosBytes - Offset : sizeof(TransferBuffer);
+        memset(TransferBuffer, 0, sizeof(TransferBuffer));
+        if (fread(TransferBuffer, 1, Count, pBios) != Count) { Result = ESP_FAIL; break; }
+        Crc = StateFile_Crc32(Crc, TransferBuffer, Count);
+        Result = CartBulk_WritePSRAMBlock(kRomBase + Offset, TransferBuffer);
+        RomBrowserUI_SetProgress(Offset + Count, Total);
+    }
+    (void)fclose(pBios);
+    ESP_RETURN_ON_ERROR(Result, TAG, "PICO-8 BIOS");
+    if (Crc != PICO8_BIOS_CRC)
+    {
+        (void)snprintf(LoadFailDetail, sizeof(LoadFailDetail), "PICO8.ROM IS\nDAMAGED, COPY AGAIN");
+        return ESP_ERR_INVALID_CRC;
+    }
+    GGRomCrc = 0;
+    if (fseek(pRom, 0, SEEK_SET)) return ESP_FAIL;
+    for (uint32_t Offset = 0; Offset < pInfo->Pico8Rom.Size; Offset += sizeof(TransferBuffer))
+    {
+        const size_t Count = pInfo->Pico8Rom.Size - Offset < sizeof(TransferBuffer) ? pInfo->Pico8Rom.Size - Offset : sizeof(TransferBuffer);
+        memset(TransferBuffer, 0, sizeof(TransferBuffer));
+        if (fread(TransferBuffer, 1, Count, pRom) != Count) return ESP_FAIL;
+        GGRomCrc = StateFile_Crc32(GGRomCrc, TransferBuffer, Count);
+        ESP_RETURN_ON_ERROR(CartBulk_WritePSRAMBlock(kRomBase + kPico8FileAddress + Offset, TransferBuffer), TAG, "PICO-8 game");
+        RomBrowserUI_SetProgress(kPico8BiosBytes + Offset + Count, Total);
+    }
+    Pico8Rom_InfoBlock(pInfo->Pico8Rom.Size, HaveSave ? Save : NULL, TransferBuffer);
+    Pico8SavedCrc = HaveSave ? StateFile_Crc32(0, Save, sizeof(Save)) : 0;
+    ESP_RETURN_ON_ERROR(CartBulk_WritePSRAMBlock(kPico8InfoBlock, TransferBuffer), TAG, "PICO-8 info");
+    printf("PICO8_ROM size=%lu save=%u upload_ms=%lu\n", (unsigned long)pInfo->Pico8Rom.Size, (unsigned)HaveSave,
+           (unsigned long)pdTICKS_TO_MS(xTaskGetTickCount() - Started));
+    return ESP_OK;
 }
 
 /* Game Gear from a cartridge: read each ROM block once and write it to
@@ -2077,8 +2167,112 @@ static void NgpSaveReport(esp_err_t Result, const char *pWhen)
 #endif
 }
 
+/* ------------------------------------------------------- PICO-8 saves
+ * The core holds the game's 512-byte save and flags it when the game has written it. Asking for the block clears the
+ * flag. The BIOS writes a few times a second at most; the .SAV at most every few seconds, and only when it differs. */
+static bool Pico8Active(void) { return Active && ActiveInfo.Pico8 && ActiveSavePath[0]; }
+
+/* SD mounted, bulk session open. */
+static esp_err_t Pico8SaveCopy(void)
+{
+    CartLinkResponse_t Response = {0};
+    if (++SaveSequence == 0) ++SaveSequence;
+    ESP_RETURN_ON_ERROR(VirtualCommandRaw(kVirtualCommandStateBlock, SaveSequence, kPico8SnapshotBlock, &Response), TAG, "PICO-8 save block");
+    ESP_RETURN_ON_ERROR(CartBulk_ReadVirtualBlock(SaveSequence, TransferBuffer), TAG, "PICO-8 save block");
+    if (!Pico8Rom_IsSave(TransferBuffer))
+    {
+        /* Never seen. The .SAV stays as it is, and the game can still be left. */
+        printf("PICO8_SAVE=SKIP not a save\n");
+        Pico8Pending = false;
+        return ESP_OK;
+    }
+    const uint32_t Crc = StateFile_Crc32(0, TransferBuffer, kPico8SaveBytes);
+    if (Crc != Pico8SavedCrc)
+    {
+        char Temp[kPathSize];
+        ESP_RETURN_ON_ERROR(MakeSidecarPath(ActiveSavePath, ".tmp", Temp), TAG, "PICO-8 save temporary path");
+        ESP_RETURN_ON_ERROR(RecoverSavePublish(ActiveSavePath), TAG, "recover PICO-8 save");
+        struct stat Saved;
+        if (Pico8StateLoaded && stat(ActiveSavePath, &Saved) == 0 && Saved.st_size == kPico8SaveBytes)
+        {
+            char Backup[kPathSize];
+            if (StateSaveBranch_Create(ActiveSavePath, ActiveSavePath, kPico8SaveBytes, Backup, sizeof(Backup))) return ESP_FAIL;
+            printf("STATE_BATTERY_BACKUP=%s\n", Backup);
+        }
+        Pico8StateLoaded = false;
+        if (unlink(Temp) != 0 && errno != ENOENT) return ESP_FAIL;
+        FILE *pSave = fopen(Temp, "wb");
+        if (pSave == NULL) return ESP_FAIL;
+        SDCard_TuneWrite(pSave);
+        esp_err_t Result = fwrite(TransferBuffer, 1, kPico8SaveBytes, pSave) == kPico8SaveBytes ? FinishSaveFile(&pSave) : ESP_FAIL;
+        if (pSave) (void)fclose(pSave);
+        if (Result == ESP_OK) Result = PublishSaveTemp(ActiveSavePath, Temp, kPico8SaveBytes);
+        if (Result != ESP_OK)
+        {
+            (void)unlink(Temp);
+            return Result;
+        }
+        Pico8SavedCrc = Crc;
+        printf("PICO8_SAVE=PASS path=%s\n", ActiveSavePath);
+    }
+    Pico8Pending = false;   /* written meanwhile: the core has flagged it again */
+    return ESP_OK;
+}
+
+static esp_err_t Pico8Collect(void)
+{
+    uint32_t Status = 0;
+    ESP_RETURN_ON_ERROR(ReadNativeStatus(&Status), TAG, "PICO-8 save status");
+    if (Status & kGGStatusCartDirty) Pico8Pending = true;
+    return ESP_OK;
+}
+
+/* Leaving the game: the caller holds the SD card and the bulk session. */
+static esp_err_t Pico8PersistHeld(void)
+{
+    ESP_RETURN_ON_ERROR(Pico8Collect(), TAG, "PICO-8 save check");
+    return Pico8Pending ? Pico8SaveCopy() : ESP_OK;
+}
+
+/* Autosave: takes the SD card only when there is something to write. */
+static esp_err_t Pico8SaveCheck(void)
+{
+    ESP_RETURN_ON_ERROR(Pico8Collect(), TAG, "PICO-8 save check");
+    if (!Pico8Pending || (int32_t)(xTaskGetTickCount() - Pico8NextTry) < 0) return ESP_OK;
+    sdmmc_card_t *pCard = NULL;
+    esp_err_t Result = SDCard_Mount(&pCard);
+    if (Result == ESP_OK)
+    {
+        Result = CartBulk_Begin();
+        if (Result == ESP_OK)
+        {
+            Result = Pico8SaveCopy();
+            CartBulk_End();
+        }
+        const esp_err_t Unmount = SDCard_Unmount(pCard);
+        if (Result == ESP_OK) Result = Unmount;
+    }
+    Pico8NextTry = xTaskGetTickCount() + pdMS_TO_TICKS(Result == ESP_OK ? kPico8Between_ms : kPico8Retry_ms);
+    return Result;
+}
+
+static void Pico8SaveReport(esp_err_t Result, const char *pWhen)
+{
+    if (Result == ESP_OK) return;
+    printf("PICO8_SAVE=FAIL when=%s error=%s\n", pWhen, esp_err_to_name(Result));
+#ifdef ESP_PLATFORM
+    DiagLog_Append("pico8 save %s %s", pWhen, esp_err_to_name(Result));
+#endif
+}
+
 static esp_err_t PersistActiveSave(void)
 {
+    if (Pico8Active())
+    {
+        const esp_err_t Result = Pico8PersistHeld();
+        Pico8SaveReport(Result, "leave");
+        return Result;
+    }
     if (NgpActive())
     {
         const esp_err_t Result = NgpPersistHeld();
@@ -2542,6 +2736,9 @@ static void ClearActiveSave(void)
     ArduboyEepKnown = false;
     NgpSavedBlocks = NgpPendingBlocks = 0;
     NgpNextTry = xTaskGetTickCount();
+    Pico8Pending = false;
+    Pico8StateLoaded = false;
+    Pico8NextTry = xTaskGetTickCount();
     GGPendingBlocks = 0;
     memset(GGHistory, 0, sizeof(GGHistory));
     GGHistoryNext = 0;
@@ -2762,6 +2959,7 @@ static esp_err_t RunLoad(const char *pPath)
     Info.Mini=CoreSwitch_SystemForPath(pPath)==kCoreSystem_Mini;
     Info.Atari=CoreSwitch_SystemForPath(pPath)==kCoreSystem_Atari;
     Info.Ngp=CoreSwitch_SystemForPath(pPath)==kCoreSystem_NGP;
+    Info.Pico8=CoreSwitch_SystemForPath(pPath)==kCoreSystem_Pico8;
 
     if (!ViaGB) pRom = fopen(pPath, "rb");
     if (!ViaGB && pRom == NULL)
@@ -2844,6 +3042,20 @@ static esp_err_t RunLoad(const char *pPath)
         Info.RomSize=Info.NgpRom.Size;
         Info.MappedRomSize=Info.NgpRom.FlashBytes;
         snprintf(Info.Title,sizeof(Info.Title),"%s",Info.NgpRom.Title);
+    } else if (Info.Pico8) {
+        /* Not from a cartridge: its games need the BIOS file on the card. */
+        FILE *pBios=FromCart ? NULL : fopen(PICO8_BIOS_PATH,"rb");
+        Result=FromCart ? ESP_ERR_NOT_SUPPORTED : Pico8Rom_Inspect(pRom,pBios,&Info.Pico8Rom);
+        if (pBios) (void)fclose(pBios);
+        if (Result!=ESP_OK && Result!=ESP_FAIL && !FromCart)
+            (void)snprintf(LoadFailDetail,sizeof(LoadFailDetail),"%s",
+                           Result==ESP_ERR_NOT_FOUND ? "PUT PICO8.ROM IN\nCHROMAGIC/BIOS" :
+                           Result==ESP_ERR_NOT_SUPPORTED ? "WRONG PICO8.ROM IN\nCHROMAGIC/BIOS" :
+                           Result==ESP_ERR_INVALID_VERSION ? "GAME WAS PREPARED\nFOR ANOTHER VERSION" :
+                           Result==ESP_ERR_INVALID_SIZE ? "GAME IS TOO BIG" : "NOT A PREPARED\nPICO-8 GAME");
+        Info.RomSize=Info.Pico8Rom.Size;
+        Info.MappedRomSize=Info.RomSize;
+        snprintf(Info.Title,sizeof(Info.Title),"PICO-8");
     } else if (Info.GameGear) {
         if (Replay) { Info.RomSize=ReplaySize; Result=ESP_OK; }
         else Result=GGRom_InspectSystem(pRom,&Info.RomSize,Info.Sms);
@@ -2942,6 +3154,8 @@ static esp_err_t RunLoad(const char *pPath)
         Result = UploadAtari(pRom, &Info, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
     else if (Info.Ngp)
         Result = UploadNgp(pRom, &Info, pPath, SelectedSavePath);
+    else if (Info.Pico8)
+        Result = UploadPico8(pRom, &Info, pPath, SelectedSavePath);
     else if (Info.GameGear && FromCart)
         Result = UploadGGOnce(pRom, &Info, Replay ? kUploadReplay : kUploadNormal, ReplayCrc);
     else
@@ -2962,7 +3176,7 @@ static esp_err_t RunLoad(const char *pPath)
         if (CoreSwitch_IsCore(Info.Nes ? kCoreSystem_NES : kCoreSystem_GG)) Result=GGCheats_Install(&Cheats);
         else if(Cheats.Count) Result=ESP_ERR_NOT_SUPPORTED;
         if(Result!=ESP_OK) goto Cleanup;
-    } else if (!Info.Lynx && !Info.Mini && !Info.Atari && !Info.Ngp) {
+    } else if (!Info.Lynx && !Info.Mini && !Info.Atari && !Info.Ngp && !Info.Pico8) {
         /* GameShark / Action Replay codes go to the Game Boy core's engine, replaced on every launch.
          * A Game Boy core without the engine (an older install) still runs games that use none. */
         const esp_err_t Codes = CoreSwitch_IsCore(kCoreSystem_GB) ? GBCheats_Install(&Cheats) : ESP_ERR_NOT_SUPPORTED;
@@ -2972,7 +3186,7 @@ static esp_err_t RunLoad(const char *pPath)
         }
     }
     LoadStep = "save";
-    if (!Info.Ngp) Result = UploadSave(pPath, &Info, SelectedSavePath);   /* its .SAV went up with the game */
+    if (!Info.Ngp && !Info.Pico8) Result = UploadSave(pPath, &Info, SelectedSavePath);   /* its .SAV went up with the game */
     if (Result != ESP_OK) goto Cleanup;
     bool GGArmed = false, GGEnabled = false;
     uint32_t GGFileSize = 0;
@@ -3080,6 +3294,7 @@ Cleanup:
         if (Info.Mini) DiagLog_Append("mini load PASS %s %s", Info.Title, pPath);
         if (Info.Atari) DiagLog_Append("atari load PASS %s %s", Info.Title, pPath);
         if (Info.Ngp) DiagLog_Append("ngp load PASS %s %s", Info.Title, pPath);
+        if (Info.Pico8) DiagLog_Append("pico8 load PASS %s", pPath);
         /* Cartridge games often land on a core whose console can't be watched (a
          * core switch, or no USB on Lynx): note the outcome for diaglog. */
         if (CartStore_IsCartPath(pPath)) DiagLog_Append("cart load PASS %s %s", Info.Title, Replay ? "replay" : "direct");
@@ -3117,6 +3332,7 @@ Cleanup:
         else if (Info.Mini || CoreSwitch_IsCore(kCoreSystem_Mini)) DiagLog_Append("mini load FAIL %s %s", esp_err_to_name(Result), pPath);
         else if (Info.Atari || CoreSwitch_IsCore(kCoreSystem_Atari)) DiagLog_Append("atari load FAIL %s step=%s bulk=%s %s", esp_err_to_name(Result), LoadStep, CartBulk_LastFail(), pPath);
         else if (Info.Ngp || CoreSwitch_IsCore(kCoreSystem_NGP)) DiagLog_Append("ngp load FAIL %s step=%s bulk=%s %s", esp_err_to_name(Result), LoadStep, CartBulk_LastFail(), pPath);
+        else if (Info.Pico8 || CoreSwitch_IsCore(kCoreSystem_Pico8)) DiagLog_Append("pico8 load FAIL %s step=%s bulk=%s %s", esp_err_to_name(Result), LoadStep, CartBulk_LastFail(), pPath);
         else if (CartStore_IsCartPath(pPath)) DiagLog_Append("cart load FAIL %s %s", esp_err_to_name(Result), pPath);
 #endif
         if (LoadFailDetail[0] != '\0') RomBrowserUI_SetErrorText(LoadFailDetail);
@@ -3175,7 +3391,7 @@ esp_err_t VirtualCart_Stop(void)
     bool Quiesced = false;
     CartLinkResponse_t Response = {0};
     const bool HasBatteryRam = (Active && ActiveInfo.RamSize != 0 &&
-        ActiveInfo.Mapper.HasBattery && ActiveSavePath[0] != '\0') || ArduboyActive() || NgpActive();
+        ActiveInfo.Mapper.HasBattery && ActiveSavePath[0] != '\0') || ArduboyActive() || NgpActive() || Pico8Active();
     const bool HasRtc = Active && ActiveInfo.Mapper.HasRtc &&
         ActiveRtcSupported &&
         ActiveRtcPath[0] != '\0';
@@ -3230,6 +3446,7 @@ static void SaveTask(void *pArg)
             continue;
         }
         if (NgpActive()) NgpSaveReport(NgpSaveCheck(), "autosave");
+        if (Pico8Active()) Pico8SaveReport(Pico8SaveCheck(), "autosave");
         if (ArduboyActive() &&
             xTaskGetTickCount() - ArduboyLastCheck >= pdMS_TO_TICKS(kArduboyCheckPeriod_ms))
         {
@@ -3365,7 +3582,8 @@ static void ActiveStateGame(StateFileGame_t *pGame)
         /* Mini and Atari cores: the system is part of the game's identity. */
         pGame->CartType = ActiveInfo.Mini ? ActiveInfo.MiniRom.System : ActiveInfo.Atari ? ActiveInfo.AtariRom.System : 0;
         pGame->Engine = ActiveInfo.Lynx ? kStateEngine_Lynx : ActiveInfo.Nes ? kStateEngine_NES :
-            ActiveInfo.Mini ? kStateEngine_Mini : ActiveInfo.Atari ? kStateEngine_Atari : kStateEngine_GameGear;
+            ActiveInfo.Mini ? kStateEngine_Mini : ActiveInfo.Atari ? kStateEngine_Atari :
+            ActiveInfo.Pico8 ? kStateEngine_Pico8 : kStateEngine_GameGear;
     }
 }
 
@@ -3548,6 +3766,8 @@ esp_err_t VirtualCart_NativeSlotInfo(bool *Supported,uint8_t *ValidMask,bool *Un
         // A core without a state engine refuses the status command.
         if(result==ESP_ERR_INVALID_RESPONSE || result==ESP_ERR_NOT_SUPPORTED) { result=ESP_OK;status=0; }
         *Supported=result==ESP_OK && (status&8)!=0;
+        /* PICO-8: the core says that it can; states are megabytes, too much for the memory of a unit without an SD card. */
+        if(ActiveInfo.Pico8 && (!(status&kGGStatusImported) || SDCard_IsVirtual())) *Supported=false;
         /* Valid in the FPGA slot, or loadable from the SD card copy. */
         if(*Supported) {
             if((status&7)==2 && FpgaStateOwner) *ValidMask|=1u<<(FpgaStateOwner-1);
@@ -3760,6 +3980,282 @@ cleanup:
     return result;
 }
 
+/* ------------------------------------------------ PICO-8 save states
+ * The BIOS saves and loads a state by itself when asked, and waits while each
+ * block of 1 KiB is on its way to or from the SD card (p8_save.sv), so the
+ * game stands still meanwhile. Nothing is staged in memory: a state can be
+ * bigger than what is free. */
+#ifdef ESP_PLATFORM
+_Static_assert(PICO8_BIOS_CRC == (unsigned)kStateFilePico8Signature, "states belong to one BIOS");
+#endif
+/* The BIOS takes a request between two pictures, and first reads through the whole game. */
+enum { kPico8StateFirst_ms = 15000, kPico8StateNext_ms = 3000 };
+
+static esp_err_t Pico8StateRequest(uint8_t Block)
+{
+    CartLinkResponse_t Response = {0};
+    if (++SaveSequence == 0) ++SaveSequence;
+    return VirtualCommandRaw(kVirtualCommandStateBlock, SaveSequence, Block, &Response);
+}
+
+/* The next block's number. One still there after its answer: the answer got lost. */
+static esp_err_t Pico8StateNext(uint16_t Last, unsigned Timeout_ms, uint16_t *pId)
+{
+    const TickType_t Started = xTaskGetTickCount();
+    for (unsigned Poll = 0;; ++Poll)
+    {
+        bool Ready = false;
+        if (CartBulk_ReadVirtualStatus(&Ready, pId) == ESP_OK && Ready && (*pId & kPico8StateReady))
+        {
+            if (*pId != Last) return ESP_OK;
+            (void)CartBulk_AnswerVirtualBlock(Last);
+        }
+        if (xTaskGetTickCount() - Started >= pdMS_TO_TICKS(Timeout_ms)) return ESP_ERR_TIMEOUT;
+        if (Poll >= 40) vTaskDelay(1);
+    }
+}
+
+static uint8_t *Pico8StateBuffer(size_t *pSize)
+{
+    for (size_t Size = 16384; Size >= kCartBulkBlockSize; Size /= 2)
+    {
+        /* Not all there is: the card and the menu need memory too. */
+#ifdef ESP_PLATFORM
+        if (heap_caps_get_free_size(MALLOC_CAP_DMA) < Size + 24576 && Size > kCartBulkBlockSize) continue;
+        uint8_t *const p = heap_caps_malloc(Size, MALLOC_CAP_DMA);
+#else
+        uint8_t *const p = malloc(Size);
+#endif
+        if (p) { *pSize = Size; return p; }
+    }
+    return NULL;
+}
+
+static esp_err_t Pico8StateWrite(FILE *pFile, const void *pData, size_t Size)
+{
+    errno = 0;
+    if (fwrite(pData, 1, Size, pFile) == Size) return ESP_OK;
+    return errno == ENOSPC ? ESP_ERR_NO_MEM : ESP_FAIL;
+}
+
+/* Straight from the card. Not fread: newlib's reads an unbuffered file byte by byte (20 us each, a minute for a state),
+ * and a buffered one in small pieces. */
+static bool Pico8StateRead(int File, void *pData, size_t Size)
+{
+    for (size_t Got = 0; Got < Size;)
+    {
+        const ssize_t Count = read(File, (uint8_t *)pData + Got, Size - Got);
+        if (Count <= 0) return false;
+        Got += (size_t)Count;
+    }
+    return true;
+}
+
+/* The state as it comes into an open file: header space, then the blocks. */
+static esp_err_t Pico8StateReceive(FILE *pFile, uint8_t *pBuffer, size_t Size, uint32_t *pLength, uint32_t *pCrc)
+{
+    StateFileGame_t Game;
+    ActiveStateGame(&Game);
+    size_t Used = 0;
+    uint32_t Blocks = 0, Crc = 0;
+    uint16_t Id = 0;
+    memset(TransferBuffer, 0, sizeof(TransferBuffer));
+    for (;;)
+    {
+        /* TransferBuffer: the header's place at first, then a block. */
+        memcpy(pBuffer + Used, TransferBuffer, sizeof(TransferBuffer));
+        Used += sizeof(TransferBuffer);
+        if (Used == Size)
+        {
+            ESP_RETURN_ON_ERROR(Pico8StateWrite(pFile, pBuffer, Used), TAG, "PICO-8 state file");
+            Used = 0;
+        }
+        ESP_RETURN_ON_ERROR(Pico8StateNext(Id, kPico8StateFirst_ms, &Id), TAG, "PICO-8 state block");
+        const uint32_t Number = Id & kPico8StateNumber;
+        const bool Head = Number == 0 && Blocks != 0;
+        if ((Id & kPico8StateWanted) || (!Head && Number != Blocks)) return ESP_ERR_INVALID_RESPONSE;
+        ESP_RETURN_ON_ERROR(CartBulk_ReadVirtualBlock(Id, TransferBuffer), TAG, "PICO-8 state block");
+        ESP_RETURN_ON_ERROR(CartBulk_AnswerVirtualBlock(Id), TAG, "PICO-8 state block");
+        if (Head) break;
+        if (Number != 0) Crc = StateFile_Crc32(Crc, TransferBuffer, sizeof(TransferBuffer));
+        if (++Blocks > kStateFilePico8MaxPayload / kCartBulkBlockSize) return ESP_ERR_INVALID_SIZE;
+    }
+    if (Used) ESP_RETURN_ON_ERROR(Pico8StateWrite(pFile, pBuffer, Used), TAG, "PICO-8 state file");
+    /* The head goes into block 0. */
+    if (fseek(pFile, kStateFilePico8Offset, SEEK_SET) != 0 || fread(pBuffer, 1, kCartBulkBlockSize, pFile) != kCartBulkBlockSize)
+        return ESP_FAIL;
+    memcpy(pBuffer, TransferBuffer, kPico8StateHeadBytes);
+    if (!StateFile_GamePayloadSignatureOk(&Game, pBuffer, kCartBulkBlockSize)) return ESP_ERR_INVALID_RESPONSE;
+    *pCrc = StateFile_Crc32(Crc, pBuffer, kCartBulkBlockSize);
+    *pLength = Blocks * kCartBulkBlockSize;
+    if (fseek(pFile, kStateFilePico8Offset, SEEK_SET) != 0) return ESP_FAIL;
+    ESP_RETURN_ON_ERROR(Pico8StateWrite(pFile, pBuffer, kCartBulkBlockSize), TAG, "PICO-8 state file");
+    memset(pBuffer, 0, kStateFilePico8Offset);
+    StateFile_EncodeHeader(&Game, *pLength, *pCrc, pBuffer);
+    if (fseek(pFile, 0, SEEK_SET) != 0) return ESP_FAIL;
+    return Pico8StateWrite(pFile, pBuffer, kStateFilePico8Offset);
+}
+
+static esp_err_t Pico8StateSave(const char *pPath, uint8_t *pBuffer, size_t Size)
+{
+    const TickType_t Started = xTaskGetTickCount();
+    char Temp[kPathSize];
+    uint32_t Length = 0, Crc = 0;
+    ESP_RETURN_ON_ERROR(MakeSidecarPath(pPath, ".tmp", Temp), TAG, "state temporary path");
+    if (unlink(Temp) != 0 && errno != ENOENT) return ESP_FAIL;
+    FILE *pFile = fopen(Temp, "w+b");
+    if (pFile == NULL) return ESP_FAIL;
+    (void)setvbuf(pFile, NULL, _IONBF, 0);
+    esp_err_t Result = Pico8StateRequest(kPico8StateEndBlock);
+    if (Result == ESP_OK) Result = Pico8StateRequest(kPico8StateSaveBlock);
+    if (Result == ESP_OK) Result = Pico8StateReceive(pFile, pBuffer, Size, &Length, &Crc);
+    /* Whatever happened: the BIOS never waits for us from here on, and the game goes on. */
+    const esp_err_t End = Pico8StateRequest(kPico8StateEndBlock);
+    if (End != ESP_OK && Result != ESP_OK) StateUncertain = true;
+    if (Result == ESP_OK) Result = FinishSaveFile(&pFile);
+    else (void)fclose(pFile);
+    if (Result == ESP_OK) Result = PublishSaveTemp(pPath, Temp, kStateFilePico8Offset + Length);
+    if (Result != ESP_OK) (void)unlink(Temp);
+    printf("STATE_FILE_SAVE=%s path=%s bytes=%lu crc=%08lx buffer=%u ms=%lu error=%s\n", Result == ESP_OK ? "PASS" : "FAIL", pPath,
+           (unsigned long)Length, (unsigned long)Crc, (unsigned)Size, (unsigned long)pdTICKS_TO_MS(xTaskGetTickCount() - Started),
+           esp_err_to_name(Result));
+    return Result;
+}
+
+/* The whole file, before the game is touched. */
+static esp_err_t Pico8StateVerify(int File, uint8_t *pBuffer, size_t Size, uint32_t *pLength)
+{
+    StateFileGame_t Game;
+    ActiveStateGame(&Game);
+    uint32_t Expected = 0, Crc = 0;
+    if (!Pico8StateRead(File, TransferBuffer, kStateFilePico8Offset)) return ESP_ERR_INVALID_SIZE;
+    const StateFileResult_t Check = StateFile_DecodeHeader(TransferBuffer, &Game, pLength, &Expected);
+    if (Check != kStateFile_Ok)
+    {
+        printf("STATE_FILE_REJECT=%s\n", StateFile_ResultName(Check));
+        return Check == kStateFile_BadEngine ? ESP_ERR_NOT_SUPPORTED : ESP_ERR_INVALID_VERSION;
+    }
+    for (uint32_t Offset = 0; Offset < *pLength;)
+    {
+        const size_t Count = *pLength - Offset < Size ? *pLength - Offset : Size;
+        if (!Pico8StateRead(File, pBuffer, Count)) return ESP_ERR_INVALID_SIZE;
+        const size_t Skip = Offset == 0 ? kCartBulkBlockSize : 0;
+        if (Skip) memcpy(TransferBuffer, pBuffer, Skip);
+        Crc = StateFile_Crc32(Crc, pBuffer + Skip, Count - Skip);
+        Offset += Count;
+    }
+    uint8_t More;
+    if (read(File, &More, 1) != 0) return ESP_ERR_INVALID_SIZE;
+    if (StateFile_Crc32(Crc, TransferBuffer, kCartBulkBlockSize) != Expected ||
+        !StateFile_GamePayloadSignatureOk(&Game, TransferBuffer, kCartBulkBlockSize)) return ESP_ERR_INVALID_CRC;
+    return ESP_OK;
+}
+
+/* *pStarted: the BIOS has begun to replace the game; an error is then the end of it. */
+static esp_err_t Pico8StateSend(int File, uint8_t *pBuffer, size_t Size, uint32_t Length, bool *pStarted)
+{
+    uint16_t Id = 0;
+    if (lseek(File, kStateFilePico8Offset, SEEK_SET) != kStateFilePico8Offset) return ESP_FAIL;
+    for (uint32_t Block = 0; Block < Length / kCartBulkBlockSize; ++Block)
+    {
+        const size_t At = Block * kCartBulkBlockSize % Size;
+        const esp_err_t Next = Pico8StateNext(Id, Block ? kPico8StateNext_ms : kPico8StateFirst_ms, &Id);
+        /* It has read the head and wants nothing more: not a state of this game and BIOS. */
+        if (Next == ESP_ERR_TIMEOUT && Block == 1) return ESP_ERR_NOT_SUPPORTED;
+        ESP_RETURN_ON_ERROR(Next, TAG, "PICO-8 state block");
+        if (Block) *pStarted = true;
+        if (!(Id & kPico8StateWanted) || (Id & kPico8StateNumber) != Block) return ESP_ERR_INVALID_RESPONSE;
+        if (At == 0)
+        {
+            const size_t Left = Length - Block * kCartBulkBlockSize, Count = Left < Size ? Left : Size;
+            if (!Pico8StateRead(File, pBuffer, Count)) return ESP_FAIL;
+        }
+        ESP_RETURN_ON_ERROR(CartBulk_WritePSRAMBlock(kPico8InfoBlock, pBuffer + At), TAG, "PICO-8 state block");
+        ESP_RETURN_ON_ERROR(CartBulk_AnswerVirtualBlock(Id), TAG, "PICO-8 state block");
+    }
+    /* The last answer has arrived when nothing is asked any more. */
+    for (unsigned Quiet = 0, Poll = 0; Quiet < 3; ++Poll)
+    {
+        bool Ready = true;
+        uint16_t Now = 0;
+        vTaskDelay(pdMS_TO_TICKS(10));
+        if (CartBulk_ReadVirtualStatus(&Ready, &Now) != ESP_OK || Ready)
+        {
+            Quiet = 0;
+            if (Now != Id || Poll >= 100) return ESP_ERR_INVALID_RESPONSE;
+            (void)CartBulk_AnswerVirtualBlock(Id);
+        }
+        else ++Quiet;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t Pico8StateLoad(const char *pPath, uint8_t *pBuffer, size_t Size)
+{
+    const TickType_t Started = xTaskGetTickCount();
+    ESP_RETURN_ON_ERROR(RecoverSavePublish(pPath), TAG, "recover state publication");
+    const int File = open(pPath, O_RDONLY);
+    if (File < 0) return errno == ENOENT ? ESP_ERR_NOT_FOUND : ESP_FAIL;
+    uint32_t Length = 0;
+    bool Replaced = false;
+    esp_err_t Result = Pico8StateVerify(File, pBuffer, Size, &Length);
+    const TickType_t Verified = xTaskGetTickCount();
+    if (Result == ESP_OK)
+    {
+        Result = Pico8StateRequest(kPico8StateEndBlock);
+        if (Result == ESP_OK) Result = Pico8StateRequest(kPico8StateLoadBlock);
+        if (Result == ESP_OK) Result = Pico8StateSend(File, pBuffer, Size, Length, &Replaced);
+        /* An end after a complete load would only cut short what the BIOS still reads of the last block. */
+        if (Result != ESP_OK && (Pico8StateRequest(kPico8StateEndBlock) != ESP_OK || Replaced)) StateUncertain = true;
+    }
+    (void)close(File);
+    printf("STATE_FILE_LOAD=%s path=%s bytes=%lu buffer=%u check_ms=%lu ms=%lu error=%s\n", Result == ESP_OK ? "PASS" : "FAIL", pPath,
+           (unsigned long)Length, (unsigned)Size, (unsigned long)pdTICKS_TO_MS(Verified - Started),
+           (unsigned long)pdTICKS_TO_MS(xTaskGetTickCount() - Started), esp_err_to_name(Result));
+    return Result;
+}
+
+/* Called with the operation held (SetRunning); releases it. */
+static esp_err_t Pico8StateCapture(bool Load, unsigned Slot)
+{
+    const TickType_t Started = xTaskGetTickCount();
+    size_t Size = 0;
+    const uint8_t Bit = 1u << (Slot - 1);
+    const char *const pPath = ActiveStatePath[Slot - 1];
+    uint32_t Status = 0;
+    esp_err_t Result = ReadNativeStatus(&Status);
+    if (Result == ESP_OK && (!(Status & kGGStatusImported) || SDCard_IsVirtual() || !pPath[0] || (Load && !(StateOnSdMask & Bit))))
+        Result = ESP_ERR_INVALID_STATE;
+    if (Result == ESP_OK)
+    {
+        sdmmc_card_t *pCard = NULL;
+        Result = SDCard_Mount(&pCard);
+        if (Result == ESP_OK)
+        {
+            uint8_t *const pBuffer = Pico8StateBuffer(&Size);
+            Result = pBuffer ? CartBulk_Begin() : ESP_FAIL;
+            if (Result == ESP_OK)
+            {
+                /* Before a load, the game's own save as it is now. */
+                if (Load && Pico8Active()) Result = Pico8PersistHeld();
+                if (Result == ESP_OK) Result = Load ? Pico8StateLoad(pPath, pBuffer, Size) : Pico8StateSave(pPath, pBuffer, Size);
+                CartBulk_End();
+            }
+            free(pBuffer);
+            const esp_err_t Unmount = SDCard_Unmount(pCard);
+            if (Result == ESP_OK) Result = Unmount;
+        }
+    }
+    if (Result == ESP_OK && Load) Pico8StateLoaded = true;
+    if (Result == ESP_OK && !Load) StateOnSdMask |= Bit;
+#ifdef ESP_PLATFORM
+    DiagLog_Append("pico8 state %s %s ms=%lu buffer=%u", Load ? "load" : "save", esp_err_to_name(Result),
+                   (unsigned long)pdTICKS_TO_MS(xTaskGetTickCount() - Started), (unsigned)Size);
+#endif
+    (void)SetRunning(false);
+    return Result;
+}
+
 esp_err_t VirtualCart_StateCaptureSlot(bool load,unsigned slot,uint32_t Session)
 {
     if(slot<1 || slot>kStateSlots) return ESP_ERR_INVALID_ARG;
@@ -3772,6 +4268,10 @@ esp_err_t VirtualCart_StateCaptureSlot(bool load,unsigned slot,uint32_t Session)
     if(Session && Session!=NativeSession) {
         (void)SetRunning(false);
         return ESP_ERR_INVALID_STATE;
+    }
+    if(Active && ActiveInfo.Pico8) {
+        LastStateSdFailed=false;
+        return Pico8StateCapture(load,slot);
     }
     if(Active && EngineCore(&ActiveInfo)) {
         LastStateSdFailed=false; // no FPGA copy: a save is on the SD card or fails

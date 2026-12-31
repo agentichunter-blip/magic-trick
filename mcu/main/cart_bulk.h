@@ -32,6 +32,10 @@ esp_err_t CartBulk_ReadBlock(uint16_t Address,
 esp_err_t CartBulk_ReadVirtualBlock(uint16_t Sequence,
                                     uint8_t Data[kCartBulkBlockSize]);
 
+/* PICO-8 save states: the block the core has ready (its number), without reading it, and "taken" / "delivered". */
+esp_err_t CartBulk_ReadVirtualStatus(bool *pReady, uint16_t *pSequence);
+esp_err_t CartBulk_AnswerVirtualBlock(uint16_t Sequence);
+
 esp_err_t CartBulk_WritePSRAMBlock(uint32_t Address,
                                    const uint8_t Data[kCartBulkBlockSize]);
 
