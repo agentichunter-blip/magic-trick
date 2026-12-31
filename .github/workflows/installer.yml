@@ -42,11 +42,24 @@ jobs:
           else
             dist/Magic-Trick-Installer/Magic-Trick-Installer --self-test
           fi
+      - name: Convert a PICO-8 game with the packaged app
+        shell: bash
+        run: |
+          mkdir card
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            dist/Magic-Trick-Installer/Magic-Trick-Installer.exe --library games card tests/fixtures/converter-check.p8
+          elif [ "${{ runner.os }}" = "macOS" ]; then
+            dist/Magic-Trick-Installer.app/Contents/MacOS/Magic-Trick-Installer --library games card tests/fixtures/converter-check.p8
+          else
+            dist/Magic-Trick-Installer/Magic-Trick-Installer --library games card tests/fixtures/converter-check.p8
+          fi
+          python tests/check_converted.py card
       - name: Package
         shell: bash
         run: |
           cp ../mcu/LICENSE dist/LICENSE.txt
           cp ../fpga/cores/ngp/vendor/NGPC_MiSTer/LICENSE.md dist/LICENSE-GPL-2.0.txt   # Lynx, Arduboy, Neo Geo Pocket
+          cp ../fpga/cores/pico8/LICENSE-MIT dist/LICENSE-P8.txt   # PICO-8
           cp ../NOTICE dist/NOTICE.txt
           cp README.md dist/README.txt
           if [ "${{ runner.os }}" = "macOS" ]; then

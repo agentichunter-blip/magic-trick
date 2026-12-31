@@ -20,14 +20,15 @@ from pathlib import Path
 import arduboy_art
 import chip8_archive
 import chip8_classics
+import pico8_convert
 
 GAMES, ART, VIDEO, CHEATS = 'CHROMAGIC/BACKUPS', 'CHROMAGIC/ART', 'CHROMAGIC/VIDEO', 'CHROMAGIC/CHEATS'
 EXTENSIONS = {'.gb': 'GB', '.gbc': 'GBC', '.gg': 'GG', '.sms': 'SMS', '.sg': 'SG', '.nes': 'NES', '.lnx': 'LYNX', '.lyx': 'LYNX',
               '.a26': 'A26', '.hex': 'ARDUBOY', '.ch8': 'CH8', '.a78': 'A78', '.a52': 'A52',
-              '.ngp': 'NGP', '.ngc': 'NGP'}
+              '.ngp': 'NGP', '.ngc': 'NGP', '.p8c': 'PICO8'}
 SYSTEM_NAMES = {'GB': 'Game Boy', 'GBC': 'Game Boy Color', 'GG': 'Game Gear', 'SMS': 'Master System', 'SG': 'SG-1000', 'NES': 'NES', 'LYNX': 'Lynx',
                 'A26': 'Atari 2600', 'ARDUBOY': 'Arduboy', 'CH8': 'CHIP-8', 'A78': 'Atari 7800', 'A52': 'Atari 5200',
-                'NGP': 'Neo Geo Pocket'}
+                'NGP': 'Neo Geo Pocket', 'PICO8': 'PICO-8'}
 VIDEO_EXTENSIONS = {'.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v'}
 
 # Which pack catalogues to try for each system folder, in order (PACK_FORMAT.md "Shared catalogues").
@@ -50,6 +51,8 @@ PACKS = {
     'A52': [('atari', 'ATARI5200')],
     # .ngp games are mostly black-and-white, .ngc color; one folder holds both.
     'NGP': [('snk', 'NeoGeoPocket-Color'), ('snk', 'NeoGeoPocket')],
+    # PICO-8 games have no box art here.
+    'PICO8': [],
 }
 ART_CREDIT = ('Box art: ScreenScraper, via the MiSTer Artwork Pack by chipster6502. ' + arduboy_art.CREDIT)
 
@@ -657,6 +660,10 @@ def collect_games(sources):
             ext = f.suffix.lower()
             if ext in EXTENSIONS:
                 found.append((f.name, f.read_bytes, f.stat().st_size))
+            elif pico8_convert.is_cart(f.name):
+                # Converted when it's copied; its size is only an estimate until then.
+                found.append((pico8_convert.card_name(f.name), pico8_convert.Cart(f),
+                              pico8_convert.TYPICAL_BYTES))
             elif ext == '.arduboy':
                 found += arduboy_package(f)
             elif ext == '.zip':
@@ -667,6 +674,10 @@ def collect_games(sources):
                             if not info.is_dir() and Path(inner).suffix.lower() in EXTENSIONS:
                                 found.append((inner, lambda f=f, n=info.filename: zipfile.ZipFile(f).read(n),
                                               info.file_size))
+                            elif not info.is_dir() and pico8_convert.is_cart(inner) and not inner.startswith('.'):
+                                read = lambda f=f, n=info.filename: zipfile.ZipFile(f).read(n)
+                                found.append((pico8_convert.card_name(inner), pico8_convert.Cart(inner, read),
+                                              pico8_convert.TYPICAL_BYTES))
                 except zipfile.BadZipFile:
                     print('Skipped %s: not a readable zip file.' % f.name)
     return found
@@ -711,14 +722,15 @@ def letter_folder(target, system_folder, name):
     return ranges[0][2] if first < ranges[0][0] else ranges[-1][2]
 
 
-def add_games(target, sources, log=print, cheats=True):
+def add_games(target, sources, log=print, cheats=True, download=None):
     """Copy game files into CHROMAGIC/BACKUPS/<system>/. Games already on the card (same name) are skipped,
     though a known CHIP-8 game there still gets its settings file if it has none. With cheats, new games that
     have cheats in the database get their cheat packs too."""
+    download = download or fetch
     emit('step', key='lib_scan')
     games = collect_games(sources)
     if not games:
-        raise ValueError('No games found there. Pick .gb, .gbc, .gg, .sms, .sg, .nes, .lnx, .lyx, .a26, .hex, .arduboy, .ch8, .a78, .a52, .ngp or .ngc files, '
+        raise ValueError('No games found there. Pick .gb, .gbc, .gg, .sms, .sg, .nes, .lnx, .lyx, .a26, .hex, .arduboy, .ch8, .a78, .a52, .ngp, .ngc, .p8, .p8.png or .p8c files, '
                          'or zip files with them inside.')
     on_card = {}
     for path, size, system in card_games(target):
@@ -742,9 +754,22 @@ def add_games(target, sources, log=print, cheats=True):
     if target.speed and todo:
         log('About %d min to copy %.1f MB over %s.' % (minutes(total, target.speed), total / 1e6, target.name))
     emit('step', key='lib_copy')
-    added, systems, new = 0, {}, []
+    added, systems, new, unconverted, no_converter = 0, {}, [], 0, None
+    if any(isinstance(loader, pico8_convert.Cart) for _, loader, _ in todo):
+        try:
+            pico8_convert.prepare(download, log)
+        except pico8_convert.ConvertError as exc:
+            no_converter = exc
     for i, (name, loader, size) in enumerate(todo):
-        data = loader()
+        try:
+            if no_converter and isinstance(loader, pico8_convert.Cart):
+                raise no_converter
+            data = loader()
+        except pico8_convert.ConvertError as exc:
+            unconverted += 1
+            log('Couldn\'t convert %s: %s' % (name[:-len('.p8c')], exc))
+            progress(i + 1, len(todo), 'games')
+            continue
         system = system_of(name, data)
         folder = '%s/%s' % (GAMES, system)
         sub = letter_folder(target, folder, name)   # keep a card that's sorted A-Z sorted
@@ -761,6 +786,8 @@ def add_games(target, sources, log=print, cheats=True):
             if system == 'CH8':
                 write_chip8_options(target, '%s/%s' % (folder, name), data, log)
         progress(i + 1, len(todo), 'games')
+    if any(system == 'PICO8' for _, system, _ in new) and add_pico8_bios(target, log, download):
+        log('Added the BIOS that PICO-8 games need (BIOS/pico8.rom).')
     import cheat_packs
     cheats = cheat_packs.cheats_for_added(target, new, log) if cheats else 0
     by = ', '.join('%d %s' % (n, SYSTEM_NAMES[s]) for s, n in sorted(systems.items()))
@@ -772,7 +799,23 @@ def add_games(target, sources, log=print, cheats=True):
                  ' %d were already on the card, so they were skipped.' % skipped)
     if settings:
         text += ' Added CHIP-8 settings (controls, speed) for %s already there.' % plural(settings, 'game')
+    if unconverted:
+        text += ' %s couldn\'t be converted%s.' % (plural(unconverted, 'PICO-8 game'),
+                                                   ': %s' % no_converter if no_converter else '; the log says why')
     return text
+
+
+def add_pico8_bios(target, log=print, download=None):
+    """PICO-8 games need the BIOS on the card. One that's already there is left alone."""
+    if target.find(pico8_convert.BIOS_PATH):
+        return False
+    try:
+        pico8_convert.prepare(download or fetch, log)
+    except pico8_convert.ConvertError as exc:   # the games are on the card; the Chromatic says what's missing
+        log('Couldn\'t add the BIOS that PICO-8 games need: %s' % exc)
+        return False
+    target.write(pico8_convert.BIOS_PATH, pico8_convert.bios())
+    return True
 
 
 def write_chip8_options(target, path, data, log=print):

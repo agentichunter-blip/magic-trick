@@ -49,6 +49,12 @@ NGPC_MiSTer, Copyright (c) 2026 Jamie Blanks: https://github.com/MiSTer-devel/NG
   LICENSE-GPL-2.0.txt in the installer packages). Three of its files are changed; the notice at the
   top of each file in fpga/cores/ngp/generated says how.
 
+PICO-8 core (fpga/cores/pico8):
+P8_MiSTer, MIT, Copyright (c) 2026 Hans Larsen: https://github.com/one-retro/P8_MiSTer
+  (full license in fpga/cores/pico8/LICENSE-MIT, and LICENSE-P8.txt in the installer packages; every
+  file in fpga/cores/pico8/p8-rtl is changed or new). The BIOS (boot.rom, Apache License 2.0) and the
+  converter (p8c) are not included: the installer downloads them from P8_MiSTer's release page.
+
 T80 Z80 CPU core, used in synthesized form in the Game Gear FPGA image:
 Copyright (c) 2001-2002 Daniel Wallner (jesus@opencores.org)
 All rights reserved

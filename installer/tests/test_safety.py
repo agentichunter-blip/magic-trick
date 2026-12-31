@@ -83,10 +83,10 @@ class Layouts(unittest.TestCase):
         # Any of the five cores may be running (an update started from a 2600 game: 50.5).
         for fpga in ('50.2', '50.3', '50.4', '50.5'):
             self.assertTrue(core.known_running(dict(core.TARGET, fpga=fpga)), fpga)
-        # ... or the Atari (50.6) or Neo Geo Pocket core (50.7), which the core picker can put in a slot.
-        for fpga in ('50.6', '50.7'):
+        # ... or the Atari (50.6), Neo Geo Pocket (50.7) or PICO-8 core (50.8), which the core picker can put in a slot.
+        for fpga in ('50.6', '50.7', '50.8'):
             self.assertTrue(core.known_running(dict(core.TARGET, fpga=fpga)))
-        for v in [{'mcu': 'v9', 'fpga': '18.38'}, {'mcu': 'v0.13.4', 'fpga': '51.1'}, dict(core.TARGET, fpga='50.8')]:
+        for v in [{'mcu': 'v9', 'fpga': '18.38'}, {'mcu': 'v0.13.4', 'fpga': '51.1'}, dict(core.TARGET, fpga='50.9')]:
             self.assertFalse(core.known_running(v), v)
 
 

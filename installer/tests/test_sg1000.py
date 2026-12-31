@@ -16,6 +16,11 @@ class Sg1000Test(unittest.TestCase):
         self.assertEqual(library.SYSTEM_NAMES['SG'], 'SG-1000')
         self.assertEqual(library.PACKS['SG'], [('sega', 'SG-1000')])
 
+    def test_pico8_folder(self):
+        self.assertEqual(library.EXTENSIONS['.p8c'], 'PICO8')
+        self.assertEqual(library.SYSTEM_NAMES['PICO8'], 'PICO-8')
+        self.assertEqual(library.PACKS['PICO8'], [])   # no box art
+
     def test_neo_geo_pocket_folder(self):
         self.assertEqual([library.EXTENSIONS[e] for e in ('.ngp', '.ngc')], ['NGP', 'NGP'])
         self.assertEqual(library.SYSTEM_NAMES['NGP'], 'Neo Geo Pocket')
