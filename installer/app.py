@@ -1666,7 +1666,7 @@ class App:
         info = state['info']
         try:
             if state['mode'] == 'magic':
-                if not state['games']:
+                if not cartridge.playable(state['games']):
                     return None, 'Add at least one game.'
                 return cartridge.build(info.capacity, state['games'], dedicated=True), ''
             if state['mode'] == 'replace':
@@ -1770,7 +1770,10 @@ class App:
             note = ('Nothing to write yet.' if not changed else
                     'This write programs %d KB. %s' % (moved // 1024, 'With one game, the Chromatic starts '
                                                                'straight into it.' if dedicated and
-                                                               len(state['games']) == 1 else ''))
+                                                               len(cartridge.playable(state['games'])) == 1 else ''))
+            if cartridge.needs_ngp_bios(state['games']):
+                note += (' The Neo Geo Pocket games need your BIOS in CHROMAGIC/BIOS on an SD card: it isn\'t on '
+                         'this cart.')
             if changed and state.get('fresh'):
                 note += (' The cart wasn\'t read, so every block of it is checked first, and only the ones that '
                          'differ are rewritten.')
@@ -1788,12 +1791,16 @@ class App:
 
     def cart_add_games(self):
         paths = list(ask_open_filenames(title='Choose games for the cart', filetypes=[
-            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.arduboy *.ch8 *.a78 *.a52 *.p8c *.zip'), ('All files', '*')]))
+            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.arduboy *.ch8 *.a78 *.a52 *.ngp *.ngc *.zip'), ('All files', '*')]))
         if not paths:
             return
         have = {g.name.lower() for g in self.cart['games']}
-        added, skipped, first, refused = 0, [], [], []
+        added, skipped, first, refused, bios = 0, [], [], [], None
         for name, load, _ in library.collect_games(paths):
+            if cartridge.is_bios(name):   # a BIOS picked along with the games
+                data = load()
+                bios = data if cartridge.ngp_bios_problem(data) is None else bios
+                continue
             name = cartridge.short_name(name)
             if name.lower() in have:
                 skipped.append(name)
@@ -1809,6 +1816,11 @@ class App:
                     continue
                 self.cart['games'].append(cartridge.Game(name, data))
                 have.add(name.lower()); added += 1
+        if cartridge.needs_ngp_bios(self.cart['games']):
+            if bios is None and added:
+                bios = self.ask_ngp_bios()
+            if bios:
+                self.cart['games'].append(cartridge.Game(cartridge.NGP_BIOS_NAME, bios))
         self.draw_cart()
         if refused:
             messagebox.showinfo('Not added', 'The Chromatic can\'t run these games:\n\n' + '\n'.join(refused[:10]))
@@ -1817,6 +1829,27 @@ class App:
         if first:
             messagebox.showinfo('Already the cart\'s own game', '%s is the game that goes first on the cart, so it '
                                 'isn\'t added again.' % ', '.join(first))
+
+    def ask_ngp_bios(self):
+        """The player's own Neo Geo Pocket Color BIOS, to go on the cart with the games, or None."""
+        if not messagebox.askyesno('Neo Geo Pocket BIOS', 'Neo Geo Pocket games need the Neo Geo Pocket Color BIOS '
+                                   '(a 64 KB file, for example ngpcbios.rom). Magic Trick doesn\'t include one.\n\n'
+                                   'Choose your BIOS file now? It goes on the cart, so the games start without an SD '
+                                   'card. With No, they only start with an SD card that has it in CHROMAGIC/BIOS.'):
+            return None
+        while True:
+            path = ask_open_filename(title='Choose your Neo Geo Pocket Color BIOS', filetypes=[('All files', '*')])
+            if not path:
+                return None
+            try:
+                data = Path(path).read_bytes()
+            except OSError as exc:
+                messagebox.showerror('Neo Geo Pocket BIOS', str(exc))
+                continue
+            problem = cartridge.ngp_bios_problem(data)
+            if not problem:
+                return data
+            messagebox.showerror('Neo Geo Pocket BIOS', problem)
 
     def cart_own_selected(self):
         return getattr(self, 'cart_list_offset', 0) == 1 and 0 in self.cart_list.curselection()
@@ -1830,7 +1863,7 @@ class App:
             messagebox.showinfo('Replace ROM', 'Select one game on the cart first.')
             return
         path = ask_open_filename(title='Choose the replacement ROM', filetypes=[
-            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.ch8'), ('All files', '*')])
+            ('Games', '*.gb *.gbc *.gg *.sms *.sg *.nes *.lnx *.lyx *.a26 *.hex *.ch8 *.a78 *.a52 *.ngp *.ngc'), ('All files', '*')])
         if not path:
             return
         path = Path(path)
@@ -2023,7 +2056,7 @@ class App:
     def cart_find_art(self):
         chosen = self.cart_selected()
         own_picked = self.cart_own_selected()
-        todo = [g for g in (chosen or ([] if own_picked else self.cart['games'])) if not g.art]
+        todo = [g for g in (chosen or ([] if own_picked else self.cart['games'])) if not g.art and not g.is_bios]
         own = self.cart_own_for_art() if (own_picked or not chosen) and not self.cart.get('own_art') else None
         if own:   # the cart's own game too, so the menu shows it with a cover
             todo.append(cartridge.Game(own[0], own[1]))
@@ -2130,7 +2163,7 @@ class App:
         save = save_path.read_bytes() if save_path.is_file() else None
         if not messagebox.askyesno('Restore this backup?', '%s\n\n%g MB, %s, %s%s.\n\nEverything on the cart is '
                                    'replaced by this backup. Continue?' % (Path(path).name, len(image) / 1048576, what,
-                                   library.plural(len(info.games), 'added game'),
+                                   library.plural(len(cartridge.playable(info.games)), 'added game'),
                                    ', and its %d KB save memory' % (len(save) // 1024) if save else ''), icon='warning'):
             return
         port = self.cart_connection()
@@ -2141,9 +2174,9 @@ class App:
     @staticmethod
     def cart_summary(info, operation, rewritten, save_written):
         """The DONE screen's sentence: what is on the cart now."""
-        games = library.plural(len(info.games), 'game')
+        games = library.plural(len(cartridge.playable(info.games)), 'game')
         if info.dedicated:
-            what = 'is a Magic Trick cart with %s%s' % (games, ', which starts at power-on' if len(info.games) == 1
+            what = 'is a Magic Trick cart with %s%s' % (games, ', which starts at power-on' if len(cartridge.playable(info.games)) == 1
                                                         else '')
         elif info.own_title:
             what = 'has ' + info.own_title + (' plus %s for the Chromatic' % games if info.games else

@@ -134,6 +134,48 @@ class CartridgeTest(unittest.TestCase):
         self.assertGreater(store, gg + c.save_bytes(games[1]))
 
 
+def ngp_game(size=0x80000):
+    head = b' LICENSED BY SNK CORPORATION' + bytes([0x40, 0, 0x20, 0]) + bytes(4) + b'TEST GAME   '
+    return head + bytes([7]) * (size - len(head))
+
+
+def ngp_bios():
+    data = bytearray(b'\x5a' * 65536)
+    data[0xff00:0xff20] = bytes([0, 0x20, 0xff, 0]) * 8
+    return bytes(data)
+
+
+class AtariNgpTest(unittest.TestCase):
+    def test_atari_games(self):
+        self.assertEqual((c.Game('A.a78', b'x').system, c.Game('A.a78', b'x').system_name), (5, 'Atari 7800'))
+        self.assertEqual(c.Game('A.A52', b'x').system_name, 'Atari 5200')
+        header = b'\3ATARI7800' + bytes(118)
+        for name, data, ok in (('A.a78', bytes(0x8000), True), ('A.a78', header + bytes(0x100000), True),
+                               ('A.a78', bytes(0x100080), False), ('A.a78', header, False), ('A.a78', b'', False),
+                               ('A.a52', bytes(40960), True), ('A.a52', bytes(0x4000), True), ('A.a52', bytes(5000), False)):
+            self.assertEqual(c.game_problem(name, data) is None, ok, (name, len(data)))
+        self.assertEqual(c.save_bytes(c.Game('A.a78', bytes(0x8000))), 3 * 32768)
+
+    def test_neo_geo_pocket_games_and_bios(self):
+        self.assertIsNone(c.game_problem('G.ngp', ngp_game()))
+        self.assertIsNotNone(c.game_problem('G.ngc', bytes(0x80000)))
+        self.assertIsNone(c.ngp_bios_problem(ngp_bios()))
+        self.assertIsNotNone(c.ngp_bios_problem(bytes(65536)))
+        self.assertIsNotNone(c.ngp_bios_problem(ngp_bios()[:-1]))
+        self.assertIsNotNone(c.ngp_bios_problem(ngp_game()))
+        game, bios = c.Game('G.ngc', ngp_game()), c.Game(c.NGP_BIOS_NAME, ngp_bios())
+        self.assertTrue(c.needs_ngp_bios([game]))
+        self.assertFalse(c.needs_ngp_bios([game, bios]))
+        self.assertFalse(c.needs_ngp_bios([c.Game('A.gg', b'x')]))
+        self.assertEqual(c.playable([game, bios]), [game])
+        self.assertEqual(c.game_title([game.name, bios.name]), 'G')   # one game: it starts at power-on
+        self.assertEqual(c.save_bytes(bios), 0)
+        cart = c.parse(c.build(CAP, [game, bios], dedicated=True))
+        self.assertEqual([(g.name, g.data, g.system) for g in cart.games],
+                         [(game.name, game.data, 6), (bios.name, bios.data, 6)])
+        self.assertEqual(bios.system_name, 'NGP BIOS')
+
+
 class OwnGameTest(unittest.TestCase):
     def test_replace_own_game(self):
         tetris, other = gb_rom(), gb_rom(0x20000, b'POCKET', 0x80)

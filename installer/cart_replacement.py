@@ -8,7 +8,8 @@ import cartridge
 # File types that run the same way. Game Gear and Master System share a core but not a mode, and the row
 # keeps its name (and so its extension), so a .gg row takes only .gg files, a .sms row only .sms files and a .sg row only .sg files.
 # The mini core's three systems each keep their own extension too.
-SAME_KIND = [{'.gb', '.gbc'}, {'.gg'}, {'.sms'}, {'.sg'}, {'.nes'}, {'.lnx', '.lyx', '.o'}, {'.a26'}, {'.hex'}, {'.ch8'}]
+SAME_KIND = [{'.gb', '.gbc'}, {'.gg'}, {'.sms'}, {'.sg'}, {'.nes'}, {'.lnx', '.lyx', '.o'}, {'.a26'}, {'.hex'}, {'.ch8'},
+             {'.a78'}, {'.a52'}, {'.ngp', '.ngc'}]
 
 
 def replace_game(game, filename, data):
@@ -23,6 +24,14 @@ def replace_game(game, filename, data):
             raise cartridge.CartError('The Chromatic can\'t run this NES game: %s.' % problem)
     if new in cartridge.MINI_LIMITS:
         problem = cartridge.mini_problem(filename, data)
+        if problem:
+            raise cartridge.CartError('The Chromatic can\'t run this %s game: %s.' % (game.system_name, problem))
+    if game.is_bios:
+        problem = cartridge.ngp_bios_problem(data)
+        if problem:
+            raise cartridge.CartError(problem)
+    elif new in ('.a78', '.a52', '.ngp', '.ngc'):
+        problem = cartridge.game_problem(filename, data)
         if problem:
             raise cartridge.CartError('The Chromatic can\'t run this %s game: %s.' % (game.system_name, problem))
     if game.system == cartridge.SYSTEMS['.gb']:

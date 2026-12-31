@@ -140,6 +140,9 @@ static void Write32(uint8_t *p, uint32_t v)
     p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
 }
 
+/* A file a system needs rather than a game (CART_STORE_NGP_BIOS). */
+static bool SupportFile(const char *pName) { return !strncasecmp(pName, "[BIOS]", 6); }
+
 static bool SlotEmpty(const uint8_t *pSlot)
 {
     for (size_t i = 0; i < kSlotSize; ++i)
@@ -597,9 +600,11 @@ esp_err_t CartStore_AutoBootPath(char *pPath, size_t Size)
         vTaskDelay(pdMS_TO_TICKS(50));
         Count = CartStore_Refresh(true); /* a failed scan, not an empty directory */
     }
-    if (Count != 1) return Count ? ESP_ERR_INVALID_SIZE : ESP_ERR_NOT_FOUND;
-    CartStoreEntry_t Entry;
-    if (!CartStore_Entry(0, &Entry)) return ESP_ERR_NOT_FOUND;
+    CartStoreEntry_t Entry = {0}, Next;
+    size_t Games = 0;
+    for (size_t i = 0; i < Count && CartStore_Entry(i, &Next); ++i)
+        if (!SupportFile(Next.Name) && Games++ == 0) Entry = Next;
+    if (Games != 1) return Games ? ESP_ERR_INVALID_SIZE : ESP_ERR_NOT_FOUND;
     const int Length = snprintf(pPath, Size, "%s/%s", CART_STORE_ROOT, Entry.Name);
     if (Length <= 0 || (size_t)Length >= Size) { pPath[0] = 0; return ESP_ERR_INVALID_SIZE; }
     return ESP_OK;
@@ -696,7 +701,9 @@ esp_err_t CartStore_StageBegin(const char *pPath)
     esp_err_t Result = ReadCart(Entry.Offset, Record->Head, 1);
     /* The SD copy (the caller has the SD mounted). With no card (the internal
      * store) only the CRC is checked here; StageMirror keeps what's needed. */
-    const bool KeepCopy = !SDCard_IsVirtual();
+    /* (A Neo Geo Pocket game leaves what its core needs in a file of its
+     * own, UploadNgp.) */
+    const bool KeepCopy = !SDCard_IsVirtual() && CoreSwitch_SystemForPath(Entry.Name) != kCoreSystem_NGP;
     if (KeepCopy) (void)unlink(kStagedMirror);
     else (void)unlink(kStagedCopy);
     /* With no card nothing needs the whole game here: the upload that follows
@@ -839,10 +846,11 @@ esp_err_t CartStore_StageCommit(uint32_t RomCrc)
     if (Result == ESP_OK && RomCrc != Record->EntryCrc)
     {
         printf("CARTSTORE crc_mismatch upload=%08lx entry=%08lx\n", (unsigned long)RomCrc, (unsigned long)Record->EntryCrc);
-        /* The mini and Atari cores' games are uploaded whole, from their first byte, too. */
+        /* The mini, Atari and Neo Geo Pocket cores' games are uploaded whole, from their first byte, too. */
         if (pExtension && (!strcasecmp(pExtension, ".gg") || !strcasecmp(pExtension, ".sms") || !strcasecmp(pExtension, ".sg") ||
                            !strcasecmp(pExtension, ".a26") || !strcasecmp(pExtension, ".hex") || !strcasecmp(pExtension, ".ch8") ||
-                           !strcasecmp(pExtension, ".a78") || !strcasecmp(pExtension, ".a52")))
+                           !strcasecmp(pExtension, ".a78") || !strcasecmp(pExtension, ".a52") ||
+                           !strcasecmp(pExtension, ".ngp") || !strcasecmp(pExtension, ".ngc")))
             Result = ESP_ERR_INVALID_CRC;
     }
     Record->RomCrc = RomCrc;
@@ -1526,7 +1534,7 @@ static bool GameName(const char *pName)
 {
     const char *pDot = strrchr(pName, '.');
     static const char *const Extensions[] = {".gg", ".sms", ".sg", ".nes", ".lnx", ".lyx", ".o", ".gb", ".gbc",
-                                             ".a26", ".hex", ".ch8", ".a78", ".a52"};
+                                             ".a26", ".hex", ".ch8", ".a78", ".a52", ".ngp", ".ngc"};
     for (size_t i = 0; pDot && i < sizeof(Extensions) / sizeof(Extensions[0]); ++i)
         if (!strcasecmp(pDot, Extensions[i])) return true;
     return false;
@@ -1536,7 +1544,7 @@ static uint8_t SystemFor(const char *pName)
 {
     const CoreSystem_t System = CoreSwitch_SystemForPath(pName);
     return System == kCoreSystem_GG ? 1 : System == kCoreSystem_Lynx ? 2 : System == kCoreSystem_NES ? 3 :
-        System == kCoreSystem_Mini ? 4 : System == kCoreSystem_Atari ? 5 : 0;
+        System == kCoreSystem_Mini ? 4 : System == kCoreSystem_Atari ? 5 : System == kCoreSystem_NGP ? 6 : 0;
 }
 
 static esp_err_t AddFn(void *pContext)

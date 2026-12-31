@@ -253,8 +253,10 @@ static inline bool AtariRom_7800Pokey(uint32_t Size, uint32_t Crc)
     return false;
 }
 
-/* ESP_ERR_INVALID_SIZE: empty, too big, or (5200) a size no cartridge has. */
-static inline esp_err_t AtariRom_Inspect(FILE *pRom, const char *pPath, AtariRomInfo_t *pInfo)
+/* ESP_ERR_INVALID_SIZE: empty, too big, or (5200) a size no cartridge has.
+ * Whole false: only the file's start can be read (a cartridge game staged by
+ * the GB core, whose info block is in memory already): just system and size. */
+static inline esp_err_t AtariRom_Inspect(FILE *pRom, const char *pPath, bool Whole, AtariRomInfo_t *pInfo)
 {
     memset(pInfo, 0, sizeof(*pInfo));
     pInfo->System = AtariRom_SystemForPath(pPath);
@@ -264,6 +266,7 @@ static inline esp_err_t AtariRom_Inspect(FILE *pRom, const char *pPath, AtariRom
     if (End <= 0) return ESP_ERR_INVALID_SIZE;
     pInfo->Size = (uint32_t)End;
     if (fseek(pRom, 0, SEEK_SET)) return ESP_FAIL;
+    if (!Whole) return ESP_OK;
     uint8_t Buffer[512];
     if (pInfo->System == kAtariSystem7800) {
         if (pInfo->Size > kAtari7800MaxBytes) return ESP_ERR_INVALID_SIZE;

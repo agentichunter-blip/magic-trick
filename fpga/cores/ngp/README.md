@@ -23,7 +23,7 @@ From this directory, with Gowin EDA V1.9.12.04: `gw_sh build.tcl`. The image is 
 
 ## BIOS, saves and limits
 
-The MCU loads the player's own color BIOS from the SD card (`CHROMAGIC/BIOS`); none is included. Games save by rewriting their cartridge flash; the MCU keeps the changed parts in `<game>.SAV`. There are no save states, no USB and no link cable, and games on a cartridge are not supported.
+The MCU loads the player's own color BIOS from the SD card (`CHROMAGIC/BIOS`), or from a game cart that carries it; none is included. Games save by rewriting their cartridge flash; the MCU keeps the changed parts in `<game>.SAV`. There are no save states, no USB and no link cable. Games on a cart are put in PSRAM by the Game Boy core, which can read the cartridge, before the switch to this one.
 
 ## License
 

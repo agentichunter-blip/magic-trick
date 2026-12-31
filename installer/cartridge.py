@@ -1,5 +1,5 @@
-"""Magic Trick carts: Game Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Arduboy, CHIP-8 and Game Boy
-games on a reflashable Game Boy cart (ModRetro carts), for the installer's Cartridge tab and mcu/tools/mtcart.py.
+"""Magic Trick carts: Game Gear, Master System, SG-1000, NES, Lynx, Atari 2600, 5200 and 7800, Arduboy, CHIP-8,
+Neo Geo Pocket and Game Boy games on a reflashable Game Boy cart (ModRetro carts), for the installer's Cartridge tab and mcu/tools/mtcart.py.
 
 A cart either keeps its own Game Boy game (games go in the flash after it) or
 is a dedicated Magic Trick cart (a small Game Boy program showing a title
@@ -33,9 +33,14 @@ DIR2_MAGIC, ENTRY2_MAGIC = b'MAGICTRICKCART02', b'MTE2'
 SLOTS1, SLOT1_BASE, SLOT1_SIZE = 10, 64, 96
 DIR2_HEADER, ENTRY2_SIZE = 64, 128
 SYSTEMS = {'.gg': 1, '.sms': 1, '.sg': 1, '.nes': 3, '.lnx': 2, '.lyx': 2, '.o': 2, '.gb': 0, '.gbc': 0,
-           '.a26': 4, '.hex': 4, '.ch8': 4}
+           '.a26': 4, '.hex': 4, '.ch8': 4, '.a78': 5, '.a52': 5, '.ngp': 6, '.ngc': 6}
 # System 4: the mini core (Atari 2600, Arduboy and CHIP-8 on one FPGA image; mcu/main/mini_rom.h).
-SYSTEM_NAMES = {0: 'Game Boy', 1: 'Game Gear', 2: 'Atari Lynx', 3: 'NES', 4: 'Mini core'}
+SYSTEM_NAMES = {0: 'Game Boy', 1: 'Game Gear', 2: 'Atari Lynx', 3: 'NES', 4: 'Mini core', 5: 'Atari core',
+                6: 'Neo Geo Pocket'}
+ATARI_NAMES = {'.a78': 'Atari 7800', '.a52': 'Atari 5200'}
+# The player's own Neo Geo Pocket Color BIOS, on a cart with those games so that they start without an SD card
+# (mcu/main/cart_store.h CART_STORE_NGP_BIOS). The Chromatic never lists "[BIOS]..." files as games.
+NGP_BIOS_NAME = '[BIOS] Neo Geo Pocket Color.ngc'
 MINI_NAMES = {'.a26': 'Atari 2600', '.hex': 'Arduboy', '.ch8': 'CHIP-8'}
 ART_SIZE = 16 + 128 * 92 * 2         # the menu's .cma box art (library.COVER_BYTES)
 ASSETS = Path(__file__).resolve().parent / 'assets'
@@ -47,7 +52,9 @@ STORE_BYTES = 1_300_000
 STATE_SLOTS = 3
 STATE_HEADER = 64
 GB_STATE_CORE = 8 + 128 * 8 + 32768 + 16384 + 160 + 128
-GG_STATE, LYNX_STATE, NES_STATE, MINI_STATE = 57 * 1024, 65 * 1024, 21 * 1024, 17 * 1024
+GG_STATE, LYNX_STATE, NES_STATE, MINI_STATE, ATARI_STATE = 57 * 1024, 65 * 1024, 21 * 1024, 17 * 1024, 31 * 1024
+NGP_SAVE = 64 * 1024      # a save rewrites the cart's flash in blocks of up to 64 KB; most games use one
+NGP_WORK = 32 * 1024      # .staged.ngp (virtual_cart.c): checksums of the game and up to 14 KB of it
 NES_SAVE_MAX = 8 * 1024   # battery PRG RAM ($6000-$7FFF)
 GG_SAVE_MAX, GG_MIRROR = 32 * 1024, 57 * 1024
 CLUSTER = 4096
@@ -94,10 +101,16 @@ class Game:
         return SYSTEMS[Path(self.name).suffix.lower()]
 
     @property
+    def is_bios(self):
+        return is_bios(self.name)
+
+    @property
     def system_name(self):
         """Master System and SG-1000 games share the Game Gear core (system 1), and Atari 2600, Arduboy and
         CHIP-8 games the mini core (system 4), but each keeps its own name."""
-        return {'.sms': 'Master System', '.sg': 'SG-1000', **MINI_NAMES}.get(Path(self.name).suffix.lower(),
+        if self.is_bios:
+            return 'NGP BIOS'
+        return {'.sms': 'Master System', '.sg': 'SG-1000', **MINI_NAMES, **ATARI_NAMES}.get(Path(self.name).suffix.lower(),
                                                                              SYSTEM_NAMES[self.system])
 
 
@@ -114,6 +127,21 @@ class Cart:
     own_art: bytes = None      # box art of the cart's own game (version 2 header), or None
 
 
+def is_bios(name):
+    return name.upper().startswith('[BIOS]')
+
+
+def playable(games):
+    """The games, without a BIOS that is there for them."""
+    return [g for g in games if not g.is_bios]
+
+
+def needs_ngp_bios(games):
+    """Neo Geo Pocket games are on the cart and their BIOS isn't."""
+    ngp = [g for g in games if g.system == 6]
+    return bool(ngp) and not any(g.is_bios for g in ngp)
+
+
 def crc32(data):
     return zlib.crc32(data) & 0xffffffff
 
@@ -123,8 +151,8 @@ def check_name(name):
     if not 0 < len(raw) < NAME_SIZE or '/' in name or '\\' in name or name.startswith('.'):
         raise CartError('Game names must be 1 to %d characters: %r' % (NAME_SIZE - 1, name))
     if Path(name).suffix.lower() not in SYSTEMS:
-        raise CartError('Not a Game Boy, Game Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Arduboy or CHIP-8 '
-                        'game: %s' % name)
+        raise CartError('Not a Game Boy, Game Gear, Master System, SG-1000, NES, Lynx, Atari, Arduboy, CHIP-8 or '
+                        'Neo Geo Pocket game: %s' % name)
     return raw
 
 
@@ -250,13 +278,53 @@ def mini_problem(name, data):
     return None
 
 
+# mcu/main/atari_rom.h, ngp_rom.h
+A78_HEADER, A78_MAX = 128, 0x100000
+A52_SIZES = {0x1000, 0x2000, 0x4000, 0x8000, 40960, 0x10000, 0x20000, 0x40000, 0x80000}
+NGP_MAX, NGP_BIOS_BYTES, NGP_MONO_BIOS_CRC = 4 << 20, 64 * 1024, 0x6232df8d
+
+
+def atari_problem(name, data):
+    if Path(name).suffix.lower() == '.a52':
+        return None if len(data) in A52_SIZES else ('no Atari 5200 cartridge is %s bytes' % format(len(data), ','))
+    size = len(data) - (A78_HEADER if data[1:10] == b'ATARI7800' and len(data) >= A78_HEADER else 0)
+    if size <= 0:
+        return 'the file is empty'
+    return None if size <= A78_MAX else 'Atari 7800 games can be at most 1 MB'
+
+
+def ngp_problem(data):
+    if not 0x30 <= len(data) <= NGP_MAX:
+        return 'Neo Geo Pocket games can be at most 4 MB'
+    start = int.from_bytes(data[0x1c:0x1f], 'little')
+    if data[:28] not in (b'COPYRIGHT BY SNK CORPORATION', b' LICENSED BY SNK CORPORATION') or \
+            not 0x200000 <= start < 0xa00000:
+        return 'not a Neo Geo Pocket game'
+    return None
+
+
+def ngp_bios_problem(data):
+    """Why this isn't the Neo Geo Pocket Color's BIOS, or None (the firmware's checks)."""
+    vectors = data[0xff00:0xff20]
+    if len(data) != NGP_BIOS_BYTES or any(vectors[i + 2] != 0xff or vectors[i + 3] not in (0, 0xff)
+                                          for i in range(0, 32, 4)):
+        return 'That file isn\'t a Neo Geo Pocket Color BIOS (it should be 64 KB).'
+    if crc32(data) == NGP_MONO_BIOS_CRC:
+        return 'That is the black-and-white Neo Geo Pocket\'s BIOS. Magic Trick needs the Color one.'
+    return None
+
+
 def game_problem(name, data):
-    """Why the Chromatic can't run this game file, or None (NES, Game Boy and mini core checks)."""
+    """Why the Chromatic can't run this game file, or None (the firmware's checks)."""
     ext = Path(name).suffix.lower()
     if ext == '.nes':
         return nes_problem(data)
     if ext in MINI_LIMITS:
         return mini_problem(name, data)
+    if ext in ATARI_NAMES:
+        return atari_problem(name, data)
+    if ext in ('.ngp', '.ngc'):
+        return ngp_problem(data)
     if ext in ('.gb', '.gbc'):
         return gb_problem(data)
     return None
@@ -571,6 +639,10 @@ def save_bytes(game):
         return _cluster(NES_SAVE_MAX) + STATE_SLOTS * _cluster(STATE_HEADER + NES_STATE)
     if game.system == 4:   # no battery saves
         return STATE_SLOTS * _cluster(STATE_HEADER + MINI_STATE)
+    if game.system == 5:   # no battery saves
+        return STATE_SLOTS * _cluster(STATE_HEADER + ATARI_STATE)
+    if game.system == 6:   # no save states
+        return 0 if game.is_bios else _cluster(NGP_SAVE)
     ram = 0
     if len(game.data) > 0x149:
         ram = {0: 0, 1: 2048, 2: 8192, 3: 32768, 4: 131072, 5: 65536}.get(game.data[0x149], 0)
@@ -582,7 +654,9 @@ def save_bytes(game):
 
 def store_usage(games):
     """[(name, bytes)] for the internal store, plus the Game Gear working copy."""
-    parts = [(g.name, save_bytes(g)) for g in games]
+    parts = [(g.name, save_bytes(g)) for g in playable(games)]
+    if any(g.system == 6 for g in playable(games)):
+        parts.append(('Neo Geo Pocket working copy', NGP_WORK))
     if any(g.system == 1 for g in games):
         parts.append(('Game Gear working copy', _cluster(GG_MIRROR + 20)))
     return parts, sum(p[1] for p in parts)
@@ -650,6 +724,7 @@ def centered(pixels, font, text, y, scale, color):
 
 
 def game_title(names):
+    names = [n for n in names if not is_bios(n)]
     if len(names) != 1:
         return '%d GAMES' % len(names)
     # "Ninja Gaiden III - The Ancient Ship of Doom (USA, Europe)" -> "NINJA GAIDEN III".

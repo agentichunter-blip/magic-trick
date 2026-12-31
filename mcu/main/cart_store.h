@@ -1,6 +1,6 @@
 #pragma once
 
-/* Magic Trick carts: Game Gear and Lynx games stored on a reflashable Game
+/* Magic Trick carts: Game Gear, Lynx, NES, Atari, Neo Geo Pocket and other games stored on a reflashable Game
  * Boy cartridge (ModRetro carts and other AMD-flash MBC5 carts), loaded into
  * PSRAM like an SD game.
  *
@@ -49,6 +49,10 @@
 /* Box art of cartridge games, copied off the cartridge by the GB core so the
  * menu can show it in any core: <root>/<game file name>.cma */
 #define CART_STORE_ART_ROOT CART_STORE_SIDECAR_ROOT "/ART"
+/* The user's own Neo Geo Pocket Color BIOS on a cartridge with those games,
+ * put there by the installer under this name. Files named "[BIOS]..." are
+ * never listed or counted as games. */
+#define CART_STORE_NGP_BIOS CART_STORE_ROOT "/[BIOS] Neo Geo Pocket Color.ngc"
 static inline bool CartStore_IsOwnGamePath(const char *pPath)
 {
     return pPath && strncmp(pPath, CART_STORE_OWN_ROOT "/", sizeof(CART_STORE_OWN_ROOT)) == 0;
@@ -62,7 +66,7 @@ enum {
 
 typedef struct {
     char Name[kCartStoreNameSize];
-    uint8_t System; /* 0 = GB, 1 = GG, 2 = Lynx, 3 = NES, 4 = mini core, 5 = Atari core (informational; the extension decides) */
+    uint8_t System; /* 0 = GB, 1 = GG, 2 = Lynx, 3 = NES, 4 = mini core, 5 = Atari core, 6 = Neo Geo Pocket (informational; the extension decides) */
     uint32_t Offset;
     uint32_t Size;
     uint32_t Crc;
@@ -221,11 +225,31 @@ static inline void CartStore_SyncArt(void) {}
 #ifndef CART_STORE_TEST_HAS_GAMES
 static inline bool CartStore_HasGames(void) { return false; }
 #endif
+#ifndef CART_STORE_TEST_STAGE
+static inline bool CartStore_PsramHazard(uint32_t Address) { (void)Address; return false; }
 static inline esp_err_t CartStore_StageMirror(uint32_t Start, uint32_t Length) { (void)Start; (void)Length; return ESP_ERR_NOT_SUPPORTED; }
 static inline void CartStore_StageSetRotation(uint8_t Rotation) { (void)Rotation; }
 static inline uint8_t CartStore_ReplayRotation(void) { return 0; }
 static inline FILE *CartStore_OpenMirror(uint32_t Start, uint32_t *pLength) { (void)Start; (void)pLength; return NULL; }
+#else
+bool CartStore_PsramHazard(uint32_t Address);
+esp_err_t CartStore_StageMirror(uint32_t Start, uint32_t Length);
+void CartStore_StageSetRotation(uint8_t Rotation);
+uint8_t CartStore_ReplayRotation(void);
+FILE *CartStore_OpenMirror(uint32_t Start, uint32_t *pLength);
+bool CartStore_CanReadCart(void);
+esp_err_t CartStore_HoldCart(void);
+void CartStore_ReleaseCart(bool Exit);
+esp_err_t CartStore_StageBegin(const char *pPath);
+void CartStore_StageBlock(uint32_t Address, const uint8_t *pData);
+esp_err_t CartStore_StageCommit(uint32_t RomCrc);
+bool CartStore_ReplayReady(const char *pPath, uint32_t *pRomCrc, uint32_t *pSize);
+size_t CartStore_ReplayCount(void);
+bool CartStore_ReplayBlock(size_t Index, uint32_t *pAddress, const uint8_t **ppData);
+void CartStore_ReplayDone(void);
+#endif
 static inline bool CartStore_Entry(size_t Index, CartStoreEntry_t *pEntry) { (void)Index; (void)pEntry; return false; }
+#ifndef CART_STORE_TEST_STAGE
 static inline bool CartStore_CanReadCart(void) { return true; }
 static inline esp_err_t CartStore_HoldCart(void) { return ESP_ERR_NOT_SUPPORTED; }
 static inline void CartStore_ReleaseCart(bool Exit) { (void)Exit; }
@@ -238,4 +262,5 @@ static inline size_t CartStore_ReplayCount(void) { return 0; }
 static inline bool CartStore_ReplayBlock(size_t Index, uint32_t *pAddress, const uint8_t **ppData)
 { (void)Index; (void)pAddress; (void)ppData; return false; }
 static inline void CartStore_ReplayDone(void) {}
+#endif
 #endif
