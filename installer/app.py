@@ -2375,7 +2375,7 @@ class App:
                 self.cart.pop('fresh', None)   # the cart now holds exactly this image
                 if write_save:
                     self.cart['save'] = saved_bytes
-            print('The Chromatic reads %s games on the cart.' % games)
+            print('The Chromatic reads %s files on the cart (games and any system files they need).' % games)
             if game_resets:
                 library.emit('step', key='cart_clear_sd')
                 try:
