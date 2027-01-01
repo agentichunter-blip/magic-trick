@@ -49,7 +49,7 @@ This is an independent community project with no guaranteed support or release s
 - **Cheats** for SD games: Game Genie for Game Boy, Game Boy Color, Game Gear and NES; GameShark / Action Replay for Game Boy and Game Boy Color (up to 8 codes at once); Action Replay for Game Gear. See [cheats](docs/cheats.md).
 - **Recent games** and **last-game startup** (hold B at power-on to skip, or set System → **START-UP** to GAMES MENU). A physical cartridge boots once, after the boot animation.
 - **Wi-Fi file transfers** to and from the SD card in a web browser. Files already on the card are skipped, so you can drop a whole folder again after an interruption.
-- **SD card library** in the installer: puts each game in the folder for its system, downloads box art for them, converts your gameplay clips into previews and removes games you no longer want, over a card reader, Wi-Fi or USB.
+- **SD card library** in the installer: puts each game in the folder for its system, keeps the subfolders you sorted your games into, downloads box art for them, converts your gameplay clips into previews and removes games you no longer want, over a card reader, Wi-Fi or USB.
 - **USB file transfers** with [ChroMagician](https://github.com/cursedtoast2/ChroMagician) (Windows and Linux): turn on **USB TRANSFERS** in the menu, with Wi-Fi off. It's the same switch ChroMagician calls **C. MAGICIAN**. With the Magic Trick installer, USB copies about 50 KB/s, as fast as Wi-Fi; a card reader is fastest for a big library.
 - **Boot animation** with the Magic Trick logo.
 - Files beginning with `[BIOS]` are hidden without being deleted. Demo and Kiosk ROMs are filtered out.
@@ -133,7 +133,7 @@ save state. Existing save behavior is unchanged. The FPGA/core is unchanged.
 
 ## Controls
 
-At the system picker, the systems (Game Boy, Game Boy Color, Game Gear, Master System, SG-1000, NES, Atari Lynx, Atari 2600, Atari 7800, Atari 5200, Arduboy, CHIP-8, Neo Geo Pocket, PICO-8; only those whose core is installed) and Cartridge are stacked rows (five show at a time; the list scrolls). The order is fixed, and after a power-on the list opens on the system of the last SD card game you played. Up/Down moves between them and A opens one. Up at the first row or B returns focus to the tabs. Roots with additional entries use the normal folder list.
+At the system picker, the systems (Game Boy, Game Boy Color, Game Gear, Master System, SG-1000, NES, Atari Lynx, Atari 2600, Atari 7800, Atari 5200, Arduboy, CHIP-8, Neo Geo Pocket, PICO-8; only those whose core is installed) and Cartridge are stacked rows (five show at a time; the list scrolls). The order is fixed, and after a power-on the list opens on the system of the last SD card game you played. Starting a game for a system on another FPGA core restarts the menu, which then opens in that game's folder, with the game selected. Up/Down moves between them and A opens one. Up at the first row or B returns focus to the tabs. Roots with additional entries use the normal folder list.
 
 In a folder, tapping Up/Down selects the next cover directly. Holding for 350 milliseconds opens the five-row selector and starts repeating; continuing to hold accelerates scrolling. The selector stays open after release, and taps fine-tune the highlighted game. Press **A** to reveal that game’s cover/video preview, then **A** again to launch. **B** goes back. Videos start after the cover has been unobscured for 1.5 seconds. Missing clips leave the cover visible. Press **Select** from the preview to open cheats.
 

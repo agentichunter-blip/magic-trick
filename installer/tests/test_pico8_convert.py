@@ -80,6 +80,15 @@ class Pico8ConvertTest(unittest.TestCase):
         self.assertIn('3 were already on the card', self.add())
         self.assertEqual(self.asked, ['p8c', 'boot.rom'])   # once, not again
 
+    def test_subfolders_are_kept(self):
+        for rel in ('RPG/Quest.p8.png', 'PICO-8/Puzzle/Gems.p8', 'Loose.p8'):
+            (self.src / rel).parent.mkdir(parents=True, exist_ok=True); (self.src / rel).write_bytes(rel.encode())
+        self.assertIn('Added 3 games. (3 PICO-8)', self.add())
+        root = self.card / BACKUPS
+        self.assertEqual(sorted(p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()),
+                         ['Loose.p8c', 'Puzzle/Gems.p8c', 'RPG/Quest.p8c'])
+        self.assertIn('3 were already on the card', self.add())
+
     def test_a_bios_already_there_is_kept(self):
         folder = self.card / 'CHROMAGIC/BIOS'; folder.mkdir(parents=True); (folder / 'PICO8.ROM').write_bytes(b'mine')
         (self.src / 'a.p8').write_bytes(b'one'); self.add()

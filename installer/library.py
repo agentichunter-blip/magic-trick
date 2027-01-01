@@ -651,12 +651,19 @@ def rom_crcs(name, data):
 
 def collect_games(sources):
     """Game files from files, folders and .zip archives: [(name, loader, size)]."""
+    return [game[:3] for game in games_in_folders(sources)]
+
+
+def games_in_folders(sources):
+    """collect_games, with the subfolder each game sits in below the picked folder: [(name, loader, size, subfolder)].
+    A zip's games all go where the zip is: the folders inside one are mostly packaging."""
     found = []
     for source in map(Path, sources):
         files = sorted(p for p in source.rglob('*') if p.is_file()) if source.is_dir() else [source]
         for f in files:
             if f.name.startswith('.'):
                 continue
+            before = len(found)
             ext = f.suffix.lower()
             if ext in EXTENSIONS:
                 found.append((f.name, f.read_bytes, f.stat().st_size))
@@ -680,7 +687,40 @@ def collect_games(sources):
                                               pico8_convert.TYPICAL_BYTES))
                 except zipfile.BadZipFile:
                     print('Skipped %s: not a readable zip file.' % f.name)
+            folders = f.relative_to(source).parts[:-1] if source.is_dir() else ()
+            found[before:] = [(name, loader, size, subfolder(folders, name)) for name, loader, size in found[before:]]
     return found
+
+
+def plain(text):
+    return re.sub(r'[^a-z0-9]', '', text.lower())
+
+
+# Folder names that only say which system (or that these are games): the card has its own folder for that.
+SYSTEM_FOLDERS = {plain(n) for n in [
+    *SYSTEM_NAMES, *SYSTEM_NAMES.values(), 'CHROMAGIC', 'BACKUPS', 'ROMs', 'Games',
+    'Nintendo - Game Boy', 'Nintendo Game Boy', 'Nintendo - Game Boy Color', 'Nintendo Game Boy Color', 'GameBoy Colour',
+    'Nintendo - Nintendo Entertainment System', 'Nintendo Entertainment System', 'Famicom',
+    'Nintendo - Family Computer', 'Sega - Game Gear', 'Sega - Master System - Mark III', 'Sega Master System',
+    'Sega - SG-1000', 'Atari Lynx', 'Atari - Lynx', 'Atari - Atari Lynx', 'Atari - 2600', 'Atari - Atari 2600',
+    'Atari - 5200', 'Atari - Atari 5200', 'Atari - 7800', 'Atari - Atari 7800', 'CHIP8', 'SNK - Neo Geo Pocket',
+    'SNK - NeoGeo Pocket', 'Neo Geo Pocket Color', 'SNK - Neo Geo Pocket Color', 'SNK - NeoGeo Pocket Color', 'NGPC',
+    'P8', 'Lexaloffle - PICO-8']}
+# The firmware reads paths up to 319 bytes (rom_browser.c), /sdcard/ and the names of saves and states included.
+PATH_BYTES = 270
+
+
+def subfolder(folders, name):
+    """Where a game goes inside its system's folder ('' = not in a subfolder), from the folders it was in."""
+    keep = [re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', part).rstrip('. ') for part in folders if not part.startswith('.')]
+    keep = [part for part in keep if part]
+    while keep and plain(keep[0]) in SYSTEM_FOLDERS:
+        keep.pop(0)
+    if keep and keep[-1].lower() == os.path.splitext(name)[0].lower():
+        keep.pop()   # a folder just for this game
+    while keep and len('/'.join([GAMES, 'ARDUBOY', *keep, name]).encode()) > PATH_BYTES:
+        keep.pop()
+    return '/'.join(keep)
 
 
 def arduboy_package(path):
@@ -723,12 +763,12 @@ def letter_folder(target, system_folder, name):
 
 
 def add_games(target, sources, log=print, cheats=True, download=None):
-    """Copy game files into CHROMAGIC/BACKUPS/<system>/. Games already on the card (same name) are skipped,
-    though a known CHIP-8 game there still gets its settings file if it has none. With cheats, new games that
-    have cheats in the database get their cheat packs too."""
+    """Copy game files into CHROMAGIC/BACKUPS/<system>/, in the subfolders they had in the picked folder. Games
+    already on the card (same name, in any folder) are skipped, though a known CHIP-8 game there still gets its
+    settings file if it has none. With cheats, new games that have cheats in the database get their cheat packs too."""
     download = download or fetch
     emit('step', key='lib_scan')
-    games = collect_games(sources)
+    games = games_in_folders(sources)
     if not games:
         raise ValueError('No games found there. Pick .gb, .gbc, .gg, .sms, .sg, .nes, .lnx, .lyx, .a26, .hex, .arduboy, .ch8, .a78, .a52, .ngp, .ngc, .p8, .p8.png or .p8c files, '
                          'or zip files with them inside.')
@@ -737,7 +777,7 @@ def add_games(target, sources, log=print, cheats=True, download=None):
         on_card.setdefault(Path(path).name.lower(), (path, size))
     todo, skipped, settings = [], 0, 0
     seen = set()
-    for name, loader, size in games:
+    for name, loader, size, sub in games:
         if name.lower() in on_card or name.lower() in seen:
             skipped += 1
             if name.lower().endswith('.ch8') and name.lower() in on_card and name.lower() not in seen:
@@ -748,19 +788,19 @@ def add_games(target, sources, log=print, cheats=True, download=None):
             seen.add(name.lower())
             continue
         seen.add(name.lower())
-        todo.append((name, loader, size))
-    total = sum(s for _, _, s in todo)
+        todo.append((name, loader, size, sub))
+    total = sum(s for _, _, s, _ in todo)
     log('Found %d games: %d new, %d already on the card.' % (len(games), len(todo), skipped))
     if target.speed and todo:
         log('About %d min to copy %.1f MB over %s.' % (minutes(total, target.speed), total / 1e6, target.name))
     emit('step', key='lib_copy')
     added, systems, new, unconverted, no_converter = 0, {}, [], 0, None
-    if any(isinstance(loader, pico8_convert.Cart) for _, loader, _ in todo):
+    if any(isinstance(loader, pico8_convert.Cart) for _, loader, _, _ in todo):
         try:
             pico8_convert.prepare(download, log)
         except pico8_convert.ConvertError as exc:
             no_converter = exc
-    for i, (name, loader, size) in enumerate(todo):
+    for i, (name, loader, size, sub) in enumerate(todo):
         try:
             if no_converter and isinstance(loader, pico8_convert.Cart):
                 raise no_converter
@@ -772,7 +812,7 @@ def add_games(target, sources, log=print, cheats=True, download=None):
             continue
         system = system_of(name, data)
         folder = '%s/%s' % (GAMES, system)
-        sub = letter_folder(target, folder, name)   # keep a card that's sorted A-Z sorted
+        sub = sub or letter_folder(target, folder, name)   # keep a card that's sorted A-Z sorted
         if sub:
             folder += '/' + sub
         try:

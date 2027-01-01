@@ -21,6 +21,12 @@ esp_err_t LastGame_Read(char Path[LAST_GAME_PATH_SIZE]) {
     if (!pLastGame) return ESP_ERR_NVS_NOT_FOUND;
     snprintf(Path,LAST_GAME_PATH_SIZE,"%s",pLastGame); return ESP_OK;
 }
+bool LastGame_ValidPath(const char *Path) { return !strstr(Path,"/../"); }
+/* The game a core switch is carrying, as kept in flash (none: an ordinary start). */
+static const char *pSwitchGame;
+bool CoreSwitch_PeekPending(char *Path, size_t Size) { snprintf(Path,Size,"%s",pSwitchGame ? pSwitchGame : ""); return pSwitchGame != NULL; }
+/* The chip restarts with this game on its way; the browser's memory is gone. */
+static void SwitchTo(const char *Path) { Source.Close(); pSwitchGame=Path; assert(RomBrowser_Init()==ESP_OK); pSwitchGame=NULL; }
 /* The installer's core record: the Atari core in a slot or not. */
 static bool AtariInstalled;
 bool CoreSwitch_Installed(CoreSystem_t System) { return (System != kCoreSystem_Atari && System != kCoreSystem_NGP) || AtariInstalled; }
@@ -123,6 +129,30 @@ int main(void) {
     assert(Source.AtRoot());
     assert(Source.Start(Source.NameAt(2)) == ESP_OK);
     assert(strcmp(StartedPath, ROM_BROWSER_ROOT "/Pokemon.gbc") == 0 && Starts == 3);
+
+    /* After a core switch the list opens in the game's folder, on the game; B goes up as usual. */
+    SwitchTo(ROM_BROWSER_ROOT "/Japan.v1/Deeper/Pokemon.gbc");
+    assert(Source.Open(&Count) == ESP_OK && Count == 1 && !Source.AtRoot());
+    Row(0, "Pokemon.gbc", false); assert(Source.Restore() == 0);
+    assert(Source.Parent(&Count, &Selected) == ESP_OK && Count == 2 && Selected == 0);
+    Source.Remember(0);
+    SwitchTo(ROM_BROWSER_ROOT "/Japan.v1/Pokemon.gbc");
+    /* An unreadable card at first: the next try still opens there. */
+    MountResult = ESP_ERR_NOT_FOUND; assert(Source.Open(&Count) == ESP_ERR_NOT_FOUND); MountResult = ESP_OK;
+    assert(Source.Open(&Count) == ESP_OK && Count == 2 && Source.Restore() == 1);
+    /* Only the first time: a row picked since then wins. */
+    Source.Remember(0); assert(Source.Open(&Count) == ESP_OK && Count == 2 && Source.Restore() == 0);
+    assert(Source.Parent(&Count, &Selected) == ESP_OK && Count == 3 && Selected == 1 && Source.AtRoot());
+    /* A game right in the library folder; a game or folder that's gone; paths outside the library. */
+    SwitchTo(ROM_BROWSER_ROOT "/Pokemon.gbc");
+    assert(Source.Open(&Count) == ESP_OK && Count == 3 && Source.AtRoot() && Source.Restore() == 2);
+    Source.Remember(0);
+    SwitchTo(ROM_BROWSER_ROOT "/Japan.v1/Deeper/Gone.gbc");
+    assert(Source.Open(&Count) == ESP_OK && Count == 1 && !Source.AtRoot() && Source.Restore() == 0);
+    SwitchTo(ROM_BROWSER_ROOT "/Gone/Pokemon.gbc");
+    assert(Source.Open(&Count) == ESP_OK && Count == 3 && Source.AtRoot() && Source.Restore() == 0);
+    SwitchTo("/cart/Pokemon.gbc"); assert(Source.Open(&Count) == ESP_OK && Count == 3 && Source.AtRoot());
+    SwitchTo(ROM_BROWSER_ROOT "/../Pokemon.gbc"); assert(Source.Open(&Count) == ESP_OK && Count == 3 && Source.AtRoot());
 
     MountResult = ESP_ERR_INVALID_STATE;
     assert(Source.Enter(1, &Count) == ESP_ERR_INVALID_STATE);
@@ -415,6 +445,12 @@ int main(void) {
         assert(Source.Parent(&Count,&Selected)==ESP_OK && Count==Ranges && Selected==R);
     }
     assert(Total==1000);
+    assert(Source.Parent(&Count,&Selected)==ESP_OK && Source.AtRoot() && Count==1);
+    /* After a core switch a big folder opens in the letter range with the game; B shows the ranges. */
+    SwitchTo(ROM_BROWSER_ROOT "/Big/S250 game.gb");
+    assert(Source.Open(&Count)==ESP_OK && Count==300 && !Source.AtRoot());
+    assert(!strcmp(Source.NameAt(Source.Restore()),"S250 game.gb"));
+    assert(Source.Parent(&Count,&Selected)==ESP_OK && Count==Ranges && !strcmp(Source.NameAt(Selected),"S"));
     assert(Source.Parent(&Count,&Selected)==ESP_OK && Source.AtRoot() && Count==1);
     Source.Close();
     for (unsigned I=0;I<1000;++I) {

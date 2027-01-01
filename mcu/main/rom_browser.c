@@ -77,6 +77,8 @@ static RomCatalog_t Catalog;
 /* Bounded session-only location cache: no flash writes while browsing. */
 static struct { char Directory[kPathSize], Name[kPathSize]; bool Recent; int Range; } Locations[8];
 static unsigned NextLocation;
+/* The game a core switch is about to start: the list first opens on it (ResumeAt). */
+static char ResumeName[kPathSize];
 
 static bool IsRomName(const char *pName)
 {
@@ -314,6 +316,7 @@ static esp_err_t ReadCatalog(size_t *pCount, bool ResumeLocation)
     {
         strcpy(CurrentDirectory, RomDirectory);
         Range.Active = false;
+        ResumeName[0] = '\0';
         pDirectory = opendir(CurrentDirectory);
     }
     if (pDirectory == NULL)
@@ -424,10 +427,6 @@ Cleanup:
     return ESP_OK;
 }
 
-static esp_err_t OpenCatalog(size_t *pCount)
-{
-    return ReadCatalog(pCount, true);
-}
 
 static const char *NameAt(size_t Index)
 {
@@ -551,6 +550,37 @@ static size_t LastConsole(void)
     return 0; /* that console's core or folder is gone */
 }
 
+/* Switching cores resets this chip, and the folder the game was picked in with it.
+ * The switch's record still has the game's path: open there instead of at the root. */
+static void ResumeAt(const char *pPath)
+{
+    const size_t Root = strlen(RomDirectory);
+    if (strncmp(pPath, RomDirectory, Root) || pPath[Root] != '/' || strlen(pPath) >= kPathSize) return;
+    const char *pName = strrchr(pPath, '/');
+    snprintf(CurrentDirectory, sizeof(CurrentDirectory), "%.*s", (int)(pName - pPath), pPath);
+    snprintf(ResumeName, sizeof(ResumeName), "%s", pName + 1);
+}
+
+static esp_err_t OpenCatalog(size_t *pCount)
+{
+    esp_err_t Result = ReadCatalog(pCount, true);
+    /* A card that couldn't be read keeps the name for the next try. */
+    if (Result != ESP_OK || !ResumeName[0]) return Result;
+    /* A big folder opens as letter ranges: go on to the one with the game. */
+    const unsigned B = Bucket(ResumeName);
+    for (size_t I = 0; I < Catalog.Count; ++I)
+        if (Catalog.pEntries[I].Range && Catalog.pEntries[I].Lo <= B && B <= Catalog.pEntries[I].Hi) {
+            Range.Active = true; Range.Lo = Catalog.pEntries[I].Lo; Range.Hi = Catalog.pEntries[I].Hi;
+            Result = ReadCatalog(pCount, false);
+            if (Result != ESP_OK) { Range.Active = false; return Result; }
+            break;
+        }
+    for (size_t I = 0; I < Catalog.Count; ++I)
+        if (!Catalog.pEntries[I].Directory && !strcmp(NameAt(I), ResumeName)) { Remember(I); break; }
+    ResumeName[0] = '\0';
+    return ESP_OK;
+}
+
 static size_t Restore(void)
 {
     for (unsigned Slot = 0; Slot < 8; ++Slot)
@@ -645,6 +675,9 @@ const RomBrowserDataSource_t *RomBrowser_GetDataSource(void) { return &Source; }
 
 esp_err_t RomBrowser_Init(void)
 {
+    /* Before BootResume_Run takes the record. A cartridge game's path isn't in the library. */
+    char Path[LAST_GAME_PATH_SIZE];
+    if (CoreSwitch_PeekPending(Path, sizeof(Path)) && LastGame_ValidPath(Path)) ResumeAt(Path);
     RomBrowserUI_RegisterDataSource(&Source);
     return ESP_OK;
 }

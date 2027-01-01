@@ -548,7 +548,8 @@ class App:
         self.label(self.screen, '2. WHAT TO DO', self.f_pixel, ACCENT).pack(anchor='w', pady=(12, 4))
         for key, title, text, buttons in [
                 ('games', 'ADD GAMES', 'Pick game files (.gb .gbc .gg .sms .sg .nes .lnx .a26 .hex .arduboy .ch8 .a78 .a52 .ngp .ngc .p8 .p8.png) or a folder of them. Zip files are '
-                 'fine. No need to sort them: each game is put in its system\'s folder for you.',
+                 'fine. No need to sort them: each game is put in its system\'s folder for you. '
+                 'Subfolders in the folder you pick, such as RPG, are kept.',
                  [('FILES ▶', 'files'), ('FOLDER ▶', 'folder')]),
                 ('covers', 'GET BOX ART', 'Press START. It finds box art for every game on the card that has '
                  'none yet. ' + library.ART_CREDIT, [('START ▶', None)]),

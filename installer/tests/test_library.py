@@ -140,6 +140,50 @@ class Card(unittest.TestCase):
             self.assertTrue((self.card / 'CHROMAGIC/BACKUPS/GB' / sub / name).is_file(), name)
         self.assertTrue((self.card / 'CHROMAGIC/BACKUPS/GG/Wario (USA).gg').is_file())
 
+    def test_subfolders_are_kept(self):
+        src = self.tmp / 'My games'
+        files = {'GB/RPG/Turn Based/Quest.gb': 'GB/RPG/Turn Based/Quest.gb',      # the system's own folder isn't doubled
+                 'Nintendo - Game Boy/Puzzle/Blocks.gb': 'GB/Puzzle/Blocks.gb',
+                 'Puzzle/Gems.gg': 'GG/Puzzle/Gems.gg',                          # one genre folder, two systems
+                 'Puzzle/Colour.gb': 'GBC/Puzzle/Colour.gb',
+                 'Racing/Fast Car/Fast Car.gb': 'GB/Racing/Fast Car.gb',         # a folder just for this game
+                 'Loose.gb': 'GB/S-Z/Loose.gb',                                  # no subfolder: the card's A-Z folders
+                 '.hidden/Secret.gb': 'GB/S-Z/Secret.gb'}
+        (self.card / 'CHROMAGIC/BACKUPS/GB/S-Z').mkdir(parents=True)
+        (self.card / 'CHROMAGIC/BACKUPS/GB/puzzle').mkdir()                      # FAT: the card's spelling is reused
+        for i, rel in enumerate(files):
+            (src / rel).parent.mkdir(parents=True, exist_ok=True)
+            (src / rel).write_bytes(rom(cgb=0xC0 if 'Colour' in rel else 0, seed=20 + i))
+        with zipfile.ZipFile(src / 'Puzzle/pack.zip', 'w') as z:
+            z.writestr('Some Release/Zipped.gb', rom(seed=40))                   # goes where the zip is
+        add = lambda: library.add_games(library.FolderTarget(self.card), [src], log=lambda *a: None)
+        self.assertIn('Added 8 games', add())
+        games = self.card / 'CHROMAGIC/BACKUPS'
+        found = {p.relative_to(games).as_posix() for p in games.rglob('*') if p.is_file()}
+        want = {*files.values(), 'GB/Puzzle/Zipped.gb'}
+        self.assertEqual({f.lower() for f in found}, {w.lower() for w in want})
+        self.assertIn('GB/puzzle/Blocks.gb', found)
+        # A game moved to another folder on the card is not copied again.
+        (games / 'GB/Favourites').mkdir(); (games / 'GB/RPG/Turn Based/Quest.gb').rename(games / 'GB/Favourites/Quest.gb')
+        self.assertIn('Added 0 games', add())
+        self.assertFalse((games / 'GB/RPG/Turn Based/Quest.gb').exists())
+
+    def test_picked_files_and_the_picked_folder_itself_add_no_subfolder(self):
+        src = self.tmp / 'RPG'; src.mkdir()
+        (src / 'a.gb').write_bytes(rom(seed=1)); (src / 'b.gb').write_bytes(rom(seed=2))
+        library.add_games(library.FolderTarget(self.card), [src / 'a.gb'], log=lambda *a: None)
+        library.add_games(library.FolderTarget(self.card), [src], log=lambda *a: None)
+        self.assertEqual(sorted(p.name for p in (self.card / 'CHROMAGIC/BACKUPS/GB').iterdir()), ['a.gb', 'b.gb'])
+
+    def test_subfolder_names_the_card_can_hold(self):
+        pick = library.subfolder
+        self.assertEqual(pick(['PICO-8', 'Shoot: em up?', 'Best...'], 'x.p8c'), 'Shoot_ em up_/Best')
+        self.assertEqual(pick(['ROMs', 'Game Boy Color', 'RPG', 'NES'], 'x.gbc'), 'RPG/NES')   # only leading ones go
+        self.assertEqual(pick(['アクション'], 'x.gb'), 'アクション')
+        deep = pick(['Folder %02d with a fairly long name' % i for i in range(12)], 'Game.gb')
+        self.assertTrue(deep.startswith('Folder 00') and deep.count('/') >= 2)
+        self.assertLessEqual(len('/sdcard/CHROMAGIC/BACKUPS/ARDUBOY/%s/Game.before-load-0000.sav' % deep), 319)
+
     def test_letter_folder_edge_cases(self):
         target = library.FolderTarget(self.card)
         (self.card / 'CHROMAGIC/BACKUPS/GBC/g-l').mkdir(parents=True)
