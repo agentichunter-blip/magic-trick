@@ -1,4 +1,5 @@
 #include "cart_bulk.h"
+#include "core_switch.h"
 
 #include "cart_link.h"
 #include "esp_attr.h"
@@ -1057,13 +1058,26 @@ esp_err_t CartBulk_CartExit(void)
     return TransactionOk(kCartLinkOp_Exit, 0, 0, &Response);
 }
 
+/* Several blocks of the bank at 0x4000 in one request (every block has its CRC). */
+static esp_err_t ReadCartRange(uint32_t Offset, uint8_t *pData, uint32_t Blocks)
+{
+    esp_err_t Result = CartBulk_ReadRangeBegin((uint16_t)(0x4000u + (Offset & 0x3fffu)), (uint8_t)Blocks);
+    for (uint32_t i = 0; Result == ESP_OK && i < Blocks; ++i)
+        Result = CartBulk_ReadRangeNext(pData + i * kCartBulkBlockSize);
+    if (Result == ESP_OK) Result = CartBulk_ReadRangeEnd();
+    if (Result != ESP_OK) (void)CartBulk_ReadRangeAbort();
+    return Result;
+}
+
 esp_err_t CartBulk_ReadCart(uint32_t Offset, uint8_t *pData, uint32_t Blocks)
 {
     if (!SessionActive || pData == NULL || (Offset & (kCartBulkBlockSize - 1u)) ||
         Offset + Blocks * kCartBulkBlockSize > (uint32_t)kCartBulkMaxCart)
         return ESP_ERR_INVALID_ARG;
-    /* Single-block reads: the Game Gear core's engine returns 0xFF for
-     * streamed ranges (ReadRange), while ReadBlock works in every core. */
+    /* Ranges only in the Game Boy core: the Game Gear core's engine returns
+     * 0xFF for them, while ReadBlock works in every core. A range that fails
+     * is read again block by block. */
+    bool Ranges = CoreSwitch_IsCore(kCoreSystem_GB);
     uint32_t Selected = UINT32_MAX;
     while (Blocks)
     {
@@ -1076,6 +1090,19 @@ esp_err_t CartBulk_ReadCart(uint32_t Offset, uint8_t *pData, uint32_t Blocks)
             ESP_RETURN_ON_ERROR(TransactionOk(kCartLinkOp_Write, 0x2000, (uint8_t)Bank, &Response),
                                 TAG, "bank low");
             Selected = Bank;
+        }
+        const uint32_t InBank = (0x4000u - (Offset & 0x3fffu)) / kCartBulkBlockSize;
+        const uint32_t Count = Blocks < InBank ? Blocks : InBank;
+        if (Ranges && Count > 1)
+        {
+            if (ReadCartRange(Offset, pData, Count) == ESP_OK)
+            {
+                pData += Count * kCartBulkBlockSize;
+                Offset += Count * kCartBulkBlockSize;
+                Blocks -= Count;
+                continue;
+            }
+            Ranges = false;
         }
         ESP_RETURN_ON_ERROR(CartBulk_ReadBlock((uint16_t)(0x4000u + (Offset & 0x3fffu)), pData), TAG, "cart block");
         pData += kCartBulkBlockSize;

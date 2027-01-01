@@ -338,6 +338,11 @@ void app_main(void)
 
     uart_driver_install(UART_NUM_1, kFPGA_TxConsts_BufferSize, kFPGA_RxConsts_BufferSize, 0, NULL, 0);
     uart_param_config(UART_NUM_1, &uart_config);
+    /* With the menu open the FPGA sends button states without a pause, so the
+     * driver's default (wake after 120 bytes or a silence) held every cartridge
+     * answer back for up to 10 ms: loads from the menu took three times longer. */
+    ESP_ERROR_CHECK(uart_set_rx_full_threshold(UART_NUM_1, 4));
+    ESP_ERROR_CHECK(uart_set_rx_timeout(UART_NUM_1, 2));
     uart_set_pin(UART_NUM_1, PIN_NUM_UART_TO_FPGA, PIN_NUM_UART_FROM_FPGA, -1, -1);
 
     gpio_sleep_set_direction(PIN_NUM_UART_FROM_FPGA, GPIO_MODE_INPUT);

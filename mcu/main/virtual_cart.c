@@ -1261,6 +1261,13 @@ static esp_err_t ReplayPico8(uint32_t Size, uint32_t Crc)
     return Result;
 }
 
+#ifdef ESP_PLATFORM
+#include "esp_timer.h"
+static int64_t LoadClock_us(void) { return esp_timer_get_time(); }
+#else
+static int64_t LoadClock_us(void) { return 0; }
+#endif
+
 /* PICO-8: the core's BIOS, the game, then the info that lets the core start. The BIOS is written for every launch (its
  * variables lie in the same memory) and checked, so a damaged copy never runs. A game on a cartridge is put there by the
  * GB core (Capture); the PICO-8 core adds the save and the info (Replay). */
@@ -1289,13 +1296,17 @@ static esp_err_t UploadPico8(FILE *pRom, const VirtualCartInfo_t *pInfo, const c
             else Result = ESP_FAIL;
         }
         uint32_t Crc = 0;
+        int64_t Read_us = 0, Write_us = 0;   /* for the log: where the time goes */
         for (uint32_t Offset = 0; Result == ESP_OK && Offset < kPico8BiosBytes; Offset += sizeof(TransferBuffer))
         {
             const size_t Count = kPico8BiosBytes - Offset < sizeof(TransferBuffer) ? kPico8BiosBytes - Offset : sizeof(TransferBuffer);
             memset(TransferBuffer, 0, sizeof(TransferBuffer));
+            const int64_t T0 = LoadClock_us();
             if (fread(TransferBuffer, 1, Count, pBios) != Count) { Result = ESP_FAIL; break; }
+            const int64_t T1 = LoadClock_us();
             Crc = StateFile_Crc32(Crc, TransferBuffer, Count);
             Result = WritePico8Block(Offset, pStage, &Trailer);
+            Read_us += T1 - T0; Write_us += LoadClock_us() - T1;
             RomBrowserUI_SetProgress(Offset + Count, Total);
         }
         if (pBios) (void)fclose(pBios);
@@ -1319,6 +1330,11 @@ static esp_err_t UploadPico8(FILE *pRom, const VirtualCartInfo_t *pInfo, const c
         if (Result == ESP_OK && pStage && fwrite(&Trailer, 1, sizeof(Trailer), pStage) != sizeof(Trailer)) Result = ESP_FAIL;
         if (pStage && fclose(pStage) != 0 && Result == ESP_OK) Result = ESP_FAIL;
         if (Mode == kUploadCapture && Result != ESP_OK) (void)unlink(kPico8StagePath);
+#ifdef ESP_PLATFORM
+        DiagLog_Append("pico8 bios read_ms=%lu write_ms=%lu", (unsigned long)(Read_us / 1000),
+                       (unsigned long)(Write_us / 1000));
+#endif
+        (void)Read_us; (void)Write_us;
         ESP_RETURN_ON_ERROR(Result, TAG, "PICO-8 upload");
     }
     if (Mode != kUploadCapture)
