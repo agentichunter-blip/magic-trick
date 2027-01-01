@@ -1,6 +1,9 @@
 // vid_system_top.v
 
-module vid_system_top #(parameter ISSIMU=0)
+// DMG_EFFECTS=1 (Game Boy core): dmgLook, sent with the palette, turns trails on for
+// original Game Boy games in place of the FRAME BLEND setting; deadLines (0-3) imitates
+// a worn screen in those games
+module vid_system_top #(parameter ISSIMU=0, parameter DMG_EFFECTS=0)
 (
     input               appear_off,   // power switch off on USB power: black, backlight off
     input               gClk,
@@ -27,6 +30,7 @@ module vid_system_top #(parameter ISSIMU=0)
     output              LCD_VSYNC,
 
     input               frameBlendEnable,
+    input               frameBlendStrong,   // with frameBlendEnable: 1:1 instead of 3:1; without it: trails
     input               colorCorrectionEnableLCD,
     input               colorCorrectionEnableUVC,
     // Color temperature 0 (neutral) to 5 (warmest), as in ModRetro's stock
@@ -34,6 +38,10 @@ module vid_system_top #(parameter ISSIMU=0)
     // the game picture only when colorTempApply is high.
     input       [2:0]   colorTempLevel,
     input               colorTempApply,
+    input       [1:0]   deadLines,          // DMG_EFFECTS only
+    input       [14:0]  deadShade,          // the palette's lightest color
+    input       [14:0]  deadInk,            // and its darkest
+    input               dmgLook,            // DMG_EFFECTS only
     input               voltageLow,
     input [1:0]         lowBattDispMode,
     input               showTimer,
@@ -147,7 +155,6 @@ module vid_system_top #(parameter ISSIMU=0)
     wire [14:0] gb_lcd_data = colorTempApply ?
         {sat_sub5(ct_b, ct_delta), sat_add5(ct_g, ct_green_delta), sat_add5(ct_r, ct_delta)} : gb_lcd_data_in;
 
-    assign  hGBData     = {1'd0, gb_lcd_data[14:0]};
 
     reg [7:0] screenX;
     reg [7:0] screenY;
@@ -165,23 +172,114 @@ module vid_system_top #(parameter ISSIMU=0)
         end
     end
         
-/* 50% blend
-    wire [6:0] sum_r = {hWrBurstQ[4:0],1'd0} + {gb_lcd_data[4:0],1'd0};
-    wire [6:0] sum_g = {hWrBurstQ[9:5],1'd0} + {gb_lcd_data[9:5],1'd0};
-    wire [6:0] sum_b = {hWrBurstQ[14:10],1'd0} + {gb_lcd_data[14:10],1'd0};
-*/
-/* 25% blend
-*/
-    wire [6:0] sum_r = hWrBurstQ[4:0] + {gb_lcd_data[4:0],1'd0} + gb_lcd_data[4:0];
-    wire [6:0] sum_g = hWrBurstQ[9:5] + {gb_lcd_data[9:5],1'd0} + gb_lcd_data[9:5];
-    wire [6:0] sum_b = hWrBurstQ[14:10] + {gb_lcd_data[14:10],1'd0} + gb_lcd_data[14:10];
-/* 12.5% blend
-*/
-    wire [5:0]  game_r  =   frameBlendEnable ? sum_r[6:1] : {gb_lcd_data[4:0],1'b0};
-    wire [5:0]  game_g  =   frameBlendEnable ? sum_g[6:1] : {gb_lcd_data[9:5],1'b0};
-    wire [5:0]  game_b  =   frameBlendEnable ? sum_b[6:1] : {gb_lcd_data[14:10],1'b0};
-    
-    wire [17:0] psel = {game_b,game_g,game_r};
+    // Frame blending, 5-bit channels in, 6 bits shown. {strong, enable}:
+    //   00 off:    the new pixel twice
+    //   01 light:  new + half of (new + previous), that is 3/4 new + 1/4 previous
+    //   11 strong: new + previous, that is 1/2 + 1/2; what a game shows every
+    //              other frame becomes a steady shade
+    //   10 trails: the framebuffer keeps a slowly following picture instead of
+    //              the new pixel: it moves half of the way per frame, and the
+    //              kept pictures before and after are shown 1:1. Steady like
+    //              strong, and moving things fade out over several frames. Half is
+    //              the fast end of what a 60 fps video of an original Game Boy
+    //              allows (1/2 when scrolling starts, 1/5 when it stops); 3/8
+    //              looked too blurry on the device.
+    // The step rounds toward the new pixel, so a trail always fades out completely.
+    wire look      = (DMG_EFFECTS != 0) && !colorTempApply && dmgLook;
+    reg  blendOn   = 1'b0, trails = 1'b0;      // they only change from the menu
+    always@(posedge hClk) begin
+        blendOn <= ~look && frameBlendEnable;
+        trails  <= look || (frameBlendStrong & ~frameBlendEnable);
+    end
+    function [10:0] blend6;     // {kept, shown}
+        input [4:0] cur;
+        input [4:0] prev;
+        input       blend_on;
+        input       blend_half;
+        input       blend_keep;
+        reg   [5:0] sum;
+        reg   [5:0] diff;
+        reg   [5:0] half;
+        reg   [4:0] kept;
+        begin
+            sum  = {1'b0, cur} + {1'b0, prev};
+            diff = {1'b0, cur} - {1'b0, prev};
+            half = sum + {5'd0, ~diff[5]};
+            kept = blend_keep ? half[5:1] : cur;
+            blend6 = {kept, {1'b0, (blend_keep | (blend_on & blend_half)) ? prev : cur}
+                          + {1'b0, blend_keep ? kept : (blend_on & ~blend_half) ? sum[5:1] : cur}};
+        end
+    endfunction
+    wire [5:0]  game_r, game_g, game_b;
+    wire [4:0]  keep_r, keep_g, keep_b;
+    assign {keep_r, game_r} = blend6(gb_lcd_data[4:0],   hWrBurstQ[4:0],   blendOn, frameBlendStrong, trails);
+    assign {keep_g, game_g} = blend6(gb_lcd_data[9:5],   hWrBurstQ[9:5],   blendOn, frameBlendStrong, trails);
+    assign {keep_b, game_b} = blend6(gb_lcd_data[14:10], hWrBurstQ[14:10], blendOn, frameBlendStrong, trails);
+    assign  hGBData     = {1'd0, keep_b, keep_g, keep_r};
+
+    // Dead lines: columns whose ribbon contact failed. An undriven line is a little lighter
+    // than the lightest shade, so it shows on a blank screen too. They cross the whole screen
+    // and crowd in groups toward its edges; some are solid, some faint, some fade toward one
+    // end, and one is stuck dark. deadAt is the setting from which a line is dead. Drawn on the
+    // way to the screen only: frame blending never sees it. Our own logic; how worn screens
+    // behave was learned from photos and from brickboy-dmg-fpgacore by kathoc (CREDITS.md).
+    wire [17:0] psel;
+    generate if (DMG_EFFECTS != 0) begin : g_dead
+        reg [1:0] deadAt, deadKind;         // kind: 0 solid, 1 fades upward, 2 downward, 3 faint
+        reg [3:0] deadLevel;                // eighths
+        reg [2:0] deadMix = 3'd0;           // quarters of the dead line shown, 0-4
+        reg [17:0] deadColor;
+        reg [7:0] deadFrame = 8'd0;
+        always@(*) begin
+            case (screenX)
+                8'd94, 8'd147:                                           {deadAt, deadKind} = {2'd1, 2'd0};
+                8'd150:                                                  {deadAt, deadKind} = {2'd1, 2'd1};
+                8'd121, 8'd155:                                          {deadAt, deadKind} = {2'd2, 2'd0};
+                8'd19:                                                   {deadAt, deadKind} = {2'd2, 2'd1};
+                8'd142:                                                  {deadAt, deadKind} = {2'd2, 2'd2};
+                8'd61, 8'd125:                                           {deadAt, deadKind} = {2'd2, 2'd3};
+                8'd3, 8'd4, 8'd5, 8'd47, 8'd72, 8'd81, 8'd110, 8'd133, 8'd134, 8'd135, 8'd136, 8'd152, 8'd153, 8'd157: {deadAt, deadKind} = {2'd3, 2'd0};
+                8'd48, 8'd117, 8'd144:                                   {deadAt, deadKind} = {2'd3, 2'd1};
+                8'd12, 8'd103, 8'd158:                                   {deadAt, deadKind} = {2'd3, 2'd2};
+                8'd8, 8'd33, 8'd73, 8'd111, 8'd132, 8'd139:              {deadAt, deadKind} = {2'd3, 2'd3};
+                default:                                                {deadAt, deadKind} = 4'd0;
+            endcase
+            if (deadAt == 2'd0 && screenY == 8'd119) {deadAt, deadKind} = {2'd3, 2'd3};    // row 118
+            case (deadKind)
+                2'd0:    deadLevel = 4'd8;
+                2'd1:    deadLevel = (screenY[7:4] >= 4'd6) ? 4'd8 : screenY[7:4] + 4'd2;
+                2'd2:    deadLevel = (screenY[7:4] <= 4'd2) ? 4'd8 : 4'd10 - screenY[7:4];
+                default: deadLevel = 4'd4;
+            endcase
+            // A loose contact: half a second in every four it nearly works.
+            if ((screenX == 8'd150 || screenX == 8'd72) && deadFrame[7:5] == 3'd0) deadLevel = 4'd2;
+        end
+        function [5:0] lighter;             // a quarter of the way to white
+            input [4:0] c;
+            lighter = {c, 1'b0} + {2'd0, ~c[4:1]};
+        endfunction
+        function [5:0] mix;
+            input [5:0] pix;
+            input [5:0] line;
+            input [2:0] q;
+            reg   [6:0] avg, two;
+            begin
+                avg = {1'b0, pix} + {1'b0, line};
+                two = {1'b0, avg[6:1]} + {1'b0, q[1] ? line : pix};
+                mix = q[2] ? line : q == 3'd2 ? avg[6:1] : q == 3'd0 ? pix : two[6:1];
+            end
+        endfunction
+        always@(posedge hClk) begin
+            if (hVsync & ~hVsync_r1) deadFrame <= deadFrame + 1'd1;
+            // odd rows round up: eighths from quarters
+            deadMix   <= (~colorTempApply && deadAt != 2'd0 && deadLines >= deadAt) ? (deadLevel + {3'd0, screenY[0]}) >> 1 : 3'd0;
+            deadColor <= (screenX == 8'd81) ? {deadInk[14:10], 1'b0, deadInk[9:5], 1'b0, deadInk[4:0], 1'b0} :
+                         {lighter(deadShade[14:10]), lighter(deadShade[9:5]), lighter(deadShade[4:0])};
+        end
+        assign psel = {mix(game_b, deadColor[17:12], deadMix), mix(game_g, deadColor[11:6], deadMix), mix(game_r, deadColor[5:0], deadMix)};
+    end else begin : g_no_dead
+        assign psel = {game_b, game_g, game_r};
+    end endgenerate
 
     // OSD and overlay
     reg [17:0] overlayColor;

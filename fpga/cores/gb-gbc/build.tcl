@@ -48,7 +48,7 @@ add_file -type verilog "../../esp32t/src/rtl/USB/USBUVCUART/sync_fifo/sync_tx_pk
 
 add_file -type verilog "../../esp32t/src/gowin_pll_preevt/gowin_pll.v"
 add_file -type verilog "src/top.v"
-set_option -place_option 1
+set_option -place_option 3
 set_option -opt_goal area
 # No LUT RAM: the GW5A-25A does not support RAM16S*/RAM16SDP* (Gowin UG300, chapter 5).
 # "-enable_dsrm 1" makes the tool use it anyway; some units then lose pixels (issue #23).

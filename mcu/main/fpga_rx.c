@@ -16,6 +16,9 @@
 #include "esp_log.h"
 #include "fpga_common.h"
 #include "fpga_tx.h"
+#include "pc_backup.h"
+#include "gb_look.h"
+#include "esp_timer.h"
 #include "frameblend.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -121,6 +124,14 @@ esp_err_t FPGA_Rx_RegisterConsoleCommand(void)
         .func = ConsoleRxTrace,
         .argtable = NULL,
     };
+    const esp_console_cmd_t Look = {
+        .command = "gblook",
+        .help = "Original Game Boy look: gblook 0|1 or gblook pal C0 C1 C2 C3",
+        .hint = NULL,
+        .func = GbLook_Console,
+        .argtable = NULL,
+    };
+    (void)esp_console_cmd_register(&Look);
     return esp_console_cmd_register(&Command);
 }
 
@@ -309,6 +320,13 @@ static void ProcessMessage(const RxMsg_t *const pMsg)
                     else
                         Style_CycleFromHotkey(ColorTempStep > 0);
                 }
+                static GbLookKeys_t LookKeys;
+                if (GbLook_Keys(&LookKeys, (uint16_t)rxdata, (uint32_t)(esp_timer_get_time() / 1000)) &&
+                    CoreSwitch_IsCore(kCoreSystem_GB) && !Style_IsGBCMode())
+                {
+                    GbLook_Set(!GbLook_IsOn());
+                    FPGA_Tx_Resume();
+                }
             }
             Button_UpdateRouted(rxdata, NativeStateControl_Buttons(rxdata));
             break;
@@ -357,7 +375,10 @@ static void ProcessMessage(const RxMsg_t *const pMsg)
             const uint8_t fpga_version_minor = (uint8_t)((rxdata >> 6) & 0x3F);
             const uint8_t fpga_version_major = (uint8_t)((rxdata >> 0) & 0x3F);
             Firmware_SetFPGAVersion(fpga_version_major, fpga_version_minor, fpga_debug);
+            const CoreSystem_t PreviousCore = CoreSwitch_Current();
             CoreSwitch_ObserveVersion(fpga_version_major, fpga_version_minor);
+            /* What system control bit 15 means depends on the core (fpga_tx.c). */
+            if (CoreSwitch_Current() != PreviousCore) FPGA_Tx_SendSysCtl();
             break;
         }
         case kRxCmd_StatusExtended:
@@ -367,9 +388,12 @@ static void ProcessMessage(const RxMsg_t *const pMsg)
 
             PwrMgr_SetLPM(InLPM);
             /* Game Gear games are color games too: Color Temp tab, no palette. */
-            Style_SetGBCMode(GBCMode || CoreSwitch_IsTarget(true) || CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_NES) ||
+            const bool ColorCore = CoreSwitch_IsTarget(true) || CoreSwitch_IsCore(kCoreSystem_Lynx) || CoreSwitch_IsCore(kCoreSystem_NES) ||
                              CoreSwitch_IsCore(kCoreSystem_Mini) || CoreSwitch_IsCore(kCoreSystem_Atari) ||
-                             CoreSwitch_IsCore(kCoreSystem_NGP) || CoreSwitch_IsCore(kCoreSystem_Pico8));
+                             CoreSwitch_IsCore(kCoreSystem_NGP) || CoreSwitch_IsCore(kCoreSystem_Pico8);
+            /* With USB TRANSFERS on no game runs and the Game Boy core always says color: keep the
+             * last game's tab (Palette after a start-up). Sent again whenever the menu is open. */
+            if (ColorCore || !PCBackup_IsEnabled()) Style_SetGBCMode(GBCMode || ColorCore);
             break;
         }
         case kRxCmd_Reserved:

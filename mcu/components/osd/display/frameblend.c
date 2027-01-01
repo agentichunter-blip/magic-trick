@@ -1,4 +1,5 @@
 #include "frameblend.h"
+#include "gb_look.h"
 
 #include "esp_log.h"
 #include "osd_shared.h"
@@ -6,28 +7,31 @@
 #include "mutex.h"
 #include "settings.h"
 
-LV_IMG_DECLARE(img_toggle_on);
-LV_IMG_DECLARE(img_toggle_off);
+LV_IMG_DECLARE(img_option_dis);
+LV_IMG_DECLARE(img_option_en);
 
+/* One under the other, laid out like LOW BATTERY. */
 enum {
-    kToggleBtnX_px = 77,
-    kToggleBtnY_px = 55,
-
-    kMsgStateOnX_px = kToggleBtnX_px + 14,
-    kMsgStateOff_px = kToggleBtnX_px + 44,
-    kMsgStateY_px   = kToggleBtnY_px + 12,
+    kOptionX_px = 77,
+    kOptionTopY_px = 42,
+    kOptionStepY_px = 22,
 };
 
 typedef struct FrameBlend {
-    lv_obj_t* pMsgStateObj;
-    lv_obj_t* pImgToggleOffObj;
-    lv_obj_t* pImgToggleOnObj;
+    lv_obj_t* pImgOptionObjs[kNumFrameBlendState];
+    lv_obj_t* pOptionTextObjs[kNumFrameBlendState];
     FrameBlendState_t eCurrentState;
     fnOnUpdateCb_t fnOnUpdateCb;
 } FrameBlend_t;
 
 static const char* TAG = "FrameBlend";
 static FrameBlend_t _Ctx;
+static const char* const kOptionText[kNumFrameBlendState] = {
+    [kFrameBlendState_Off]    = "OFF",
+    [kFrameBlendState_Light]  = "LIGHT",
+    [kFrameBlendState_Strong] = "STRONG",
+    [kFrameBlendState_Trails] = "TRAILS",
+};
 
 static void SaveToSettings(const uint8_t eNewState);
 
@@ -40,42 +44,26 @@ OSD_Result_t FrameBlend_Draw(void* arg)
 
     lv_obj_t *const pScreen = (lv_obj_t *const) arg;
 
-    if (_Ctx.pMsgStateObj == NULL)
+    for (size_t i = 0; i < kNumFrameBlendState; i++)
     {
-        _Ctx.pMsgStateObj = lv_label_create(pScreen);
-
-        lv_obj_add_style(_Ctx.pMsgStateObj, OSD_GetStyleTextBlack(), 0);
-        lv_obj_set_align(_Ctx.pMsgStateObj, LV_ALIGN_TOP_LEFT);
-    }
-
-    if (_Ctx.eCurrentState == kFrameBlendState_Off)
-    {
-        if (_Ctx.pImgToggleOffObj == NULL)
+        if (_Ctx.pImgOptionObjs[i] == NULL)
         {
-            _Ctx.pImgToggleOffObj = lv_img_create(pScreen);
-            lv_obj_align(_Ctx.pImgToggleOffObj, LV_ALIGN_TOP_LEFT, kToggleBtnX_px, kToggleBtnY_px);
-            lv_img_set_src(_Ctx.pImgToggleOffObj, &img_toggle_off);
+            _Ctx.pImgOptionObjs[i] = lv_img_create(pScreen);
+            lv_obj_align(_Ctx.pImgOptionObjs[i], LV_ALIGN_TOP_LEFT, kOptionX_px, kOptionTopY_px + (lv_coord_t)i * kOptionStepY_px);
+        }
+        lv_img_set_src(_Ctx.pImgOptionObjs[i], (i == (size_t)_Ctx.eCurrentState) ? &img_option_en : &img_option_dis);
 
-            // In the Off state, the text should be displayed in the area where On normally is
-            lv_obj_set_pos(_Ctx.pMsgStateObj, kMsgStateOff_px, kMsgStateY_px);
-            lv_label_set_text_static(_Ctx.pMsgStateObj, "OFF");
+        if (_Ctx.pOptionTextObjs[i] == NULL)
+        {
+            lv_obj_t *const pText = lv_label_create(_Ctx.pImgOptionObjs[i]);
+            lv_obj_align(pText, LV_ALIGN_CENTER, 1, 0);
+            lv_obj_set_style_text_align(pText, LV_TEXT_ALIGN_CENTER, 0);
+            lv_obj_set_width(pText, img_option_en.header.w * 0.80);
+            lv_obj_add_style(pText, OSD_GetStyleTextBlack(), 0);
+            lv_label_set_text_static(pText, kOptionText[i]);
+            _Ctx.pOptionTextObjs[i] = pText;
         }
     }
-    else
-    {
-        if (_Ctx.pImgToggleOnObj == NULL)
-        {
-            _Ctx.pImgToggleOnObj = lv_img_create(pScreen);
-            lv_obj_align(_Ctx.pImgToggleOnObj, LV_ALIGN_TOP_LEFT, kToggleBtnX_px, kToggleBtnY_px);
-            lv_img_set_src(_Ctx.pImgToggleOnObj, &img_toggle_on);
-
-            // In the On state, the text should be displayed in the area where Off normally is
-            lv_obj_set_pos(_Ctx.pMsgStateObj, kMsgStateOnX_px, kMsgStateY_px);
-            lv_label_set_text_static(_Ctx.pMsgStateObj, "ON                     1:1");
-        }
-    }
-
-    lv_obj_move_foreground(_Ctx.pMsgStateObj);
 
     return kOSD_Result_Ok;
 }
@@ -85,18 +73,6 @@ void FrameBlend_Update(const FrameBlendState_t eNewState)
     if ((unsigned)eNewState >= kNumFrameBlendState)
     {
         return;
-    }
-
-    if (_Ctx.pImgToggleOffObj != NULL)
-    {
-        lv_obj_del(_Ctx.pImgToggleOffObj);
-        _Ctx.pImgToggleOffObj = NULL;
-    }
-
-    if (_Ctx.pImgToggleOnObj != NULL)
-    {
-        lv_obj_del(_Ctx.pImgToggleOnObj);
-        _Ctx.pImgToggleOnObj = NULL;
     }
 
     if (Mutex_Take(kMutexKey_FrameBlend) == kMutexResult_Ok)
@@ -121,6 +97,7 @@ void FrameBlend_Update(const FrameBlendState_t eNewState)
 OSD_Result_t FrameBlend_OnButton(const Button_t Button, const ButtonState_t State, void *arg)
 {
     (void)arg;
+    if (State == kButtonState_Pressed && (Button == kButton_A || Button == kButton_B)) GbLook_Leave();
 
     switch (Button)
     {
@@ -164,19 +141,15 @@ OSD_Result_t FrameBlend_OnTransition(void* arg)
 {
     (void)arg;
 
-    lv_obj_t** ToDelete[] = {
-        &_Ctx.pMsgStateObj,
-        &_Ctx.pImgToggleOffObj,
-        &_Ctx.pImgToggleOnObj,
-    };
-
-    for (size_t i = 0; i < ARRAY_SIZE(ToDelete); i++)
+    for (size_t i = 0; i < kNumFrameBlendState; i++)
     {
-        if (*ToDelete[i] != NULL)
+        /* Deleting the option deletes its text too. */
+        if (_Ctx.pImgOptionObjs[i] != NULL)
         {
-            lv_obj_del(*ToDelete[i]);
-            *(ToDelete[i]) = NULL;
+            lv_obj_del(_Ctx.pImgOptionObjs[i]);
         }
+        _Ctx.pImgOptionObjs[i] = NULL;
+        _Ctx.pOptionTextObjs[i] = NULL;
     }
 
     return kOSD_Result_Ok;
@@ -196,8 +169,7 @@ OSD_Result_t FrameBlend_ApplySetting(SettingValue_t const *const pValue)
 
     if (pValue->eType == kSettingDataType_U8)
     {
-        const FrameBlendState_t eState = (pValue->U8 == 0) ? kFrameBlendState_Off: kFrameBlendState_On;
-        _Ctx.eCurrentState = eState;
+        _Ctx.eCurrentState = (pValue->U8 < kNumFrameBlendState) ? (FrameBlendState_t)pValue->U8 : kFrameBlendState_Light;
     }
     else
     {
@@ -219,4 +191,14 @@ static void SaveToSettings(const uint8_t eNewState)
     {
         ESP_LOGE(TAG, "Frame blend save failed: %d", eResult);
     }
+}
+
+bool FrameBlend_EnableBit(bool GameBoyCore)
+{
+    return _Ctx.eCurrentState != kFrameBlendState_Off && !(GameBoyCore && _Ctx.eCurrentState == kFrameBlendState_Trails);
+}
+
+bool FrameBlend_StrongBit(void)
+{
+    return _Ctx.eCurrentState == kFrameBlendState_Strong || _Ctx.eCurrentState == kFrameBlendState_Trails;
 }

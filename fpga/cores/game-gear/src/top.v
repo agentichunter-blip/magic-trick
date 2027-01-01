@@ -404,6 +404,7 @@ module top #(parameter ISSIMU=0)
         .LCD_GENLOCK(),
 
         .frameBlendEnable(system_control[1]),
+        .frameBlendStrong(1'b0),
         .colorCorrectionEnableLCD(system_control[2]),
         .colorCorrectionEnableUVC(system_control[3]),
         // system_control[10:8]: color temperature level (0 neutral .. 5).

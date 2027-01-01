@@ -1,4 +1,4 @@
-/* Custom Game Boy palettes: Analogue Pocket APGB .pal parsing and the CHROMAGIC/PALETTES folder. */
+/* Custom Game Boy palettes: Analogue Pocket APGB .pal and MiSTer .gbp parsing and the CHROMAGIC/PALETTES folder. */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -35,8 +35,15 @@ int main(void)
     F[52] = 'X'; assert(!CustomPal_Parse(F, 56, P)); F[52] = 'A';
     assert(!CustomPal_Parse(NULL, 56, P));
 
+    /* The same four colours as a MiSTer file: brightest first, 4 spare bytes with anything in them. */
+    const uint8_t G[17] = {0xff, 0xff, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5e, 0, 0, 0, 0};
+    assert(CustomPal_ParseGbp(G, 16, P) && P[0] == 0x0000001F03E07FFFull && P[1] == P[0] && P[2] == P[0]);
+    assert(!CustomPal_ParseGbp(G, 15, P) && !CustomPal_ParseGbp(G, 17, P) && !CustomPal_ParseGbp(NULL, 16, P));
+    assert(!CustomPal_Parse(G, 16, P) && !CustomPal_ParseGbp(F, 56, P));
+
     char Name[kCustomPal_NameSize];
-    CustomPal_MakeName("Kirby_Dream Land.pal", Name); assert(!strcmp(Name, "KIRBY DREAM LA"));
+    CustomPal_MakeName("Kirby_Dream Land.pal", Name); assert(!strcmp(Name, "KIRBY DREAM LAND"));
+    CustomPal_MakeName("A name far too long to fit the list.gbp", Name); assert(!strcmp(Name, "A NAME FAR TOO LONG TO F"));
     CustomPal_MakeName("gold.PAL", Name); assert(!strcmp(Name, "GOLD"));
     CustomPal_MakeName(".pal", Name); assert(!strcmp(Name, "CUSTOM"));
 
@@ -57,6 +64,17 @@ int main(void)
     snprintf(Path, sizeof(Path), "%s/a short.pal", Dir); unlink(Path);
     snprintf(Path, sizeof(Path), "%s/._p00.pal", Dir); unlink(Path);
     snprintf(Path, sizeof(Path), "%s/notes.txt", Dir); unlink(Path);
+    /* Both kinds together; each is read by its extension, whatever the case. */
+    Make(F, 1);
+    snprintf(Path, sizeof(Path), "%s/b pocket.pal", Dir); Write(Path, F, 56);
+    snprintf(Path, sizeof(Path), "%s/A mister.GBP", Dir); Write(Path, G, 16);
+    snprintf(Path, sizeof(Path), "%s/c wrong.pal", Dir); Write(Path, G, 16);
+    snprintf(Path, sizeof(Path), "%s/d wrong.gbp", Dir); Write(Path, F, 56);
+    snprintf(Path, sizeof(Path), "%s/._A mister.GBP", Dir); Write(Path, G, 16);
+    assert(CustomPal_LoadDir(Dir) == 2 && !strcmp(CustomPal_Name(0), "A MISTER") && !strcmp(CustomPal_Name(1), "B POCKET"));
+    assert(CustomPal_Color(0, 1) == 0x0000001F03E07FFFull && CustomPal_Color(1, 1) == 0x0000000F01E03DEFull);
+    static const char *const Files[] = {"b pocket.pal", "A mister.GBP", "c wrong.pal", "d wrong.gbp", "._A mister.GBP"};
+    for (unsigned I = 0; I < 5; ++I) { snprintf(Path, sizeof(Path), "%s/%s", Dir, Files[I]); unlink(Path); }
     rmdir(Dir);
     return 0;
 }

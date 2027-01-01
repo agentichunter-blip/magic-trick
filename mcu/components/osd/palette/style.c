@@ -1,4 +1,5 @@
 #include "style.h"
+#include "../display/gb_look.h"
 #include "palette.h"
 #include "custom_palettes.h"
 
@@ -9,7 +10,7 @@
 LV_IMG_DECLARE(img_chromatic_eyebrow);
 
 enum {
-    kNumRows     = 8,
+    kNumRows     = 11,
     kNumCols     = 2,
     kTblCol0W_px = 56,
     kTblCol1W_px = 71,
@@ -27,6 +28,12 @@ enum {
     kClrPrvOffsetY_px = 0,
     kClrPrvW_px       = 5,
     kClrPrvH_px       = 5,
+
+    // Arrows under the list: more palettes above / below
+    kMoreRows_px     = 4,
+    kMoreGap_px      = 1,
+    kMoreUpX_px      = 53,
+    kMoreDownX_px    = 65,
 
     // Current palette arrow indicator
     kNdctrNumPts     = 3,
@@ -67,19 +74,25 @@ typedef struct PaletteCtl {
     bool Initialized;
     bool TableCbAdded;
     bool HotKeyUsedAtBoot;
-    /* The table shows 16 palettes (8 rows x 2 columns); with custom palettes there are pages. */
+    /* First page: 22 palettes (11 rows x 2 columns), the built-in ones first. Custom palettes have
+     * long names, so the pages after it are one full-width column of 11. */
     const char *Names[kStyle_MaxPalettes];
     lv_obj_t *pTable;
     unsigned Page;
 } PaletteCtl_t;
 
-enum { kPerPage = kNumRows * kNumCols };
+enum { kFirstPage = kNumRows * kNumCols };
+
+static unsigned PageOf(unsigned ID) { return ID < kFirstPage ? 0 : 1 + (ID - kFirstPage) / kNumRows; }
+static unsigned PageFirst(unsigned Page) { return Page == 0 ? 0 : kFirstPage + (Page - 1) * kNumRows; }
+static unsigned PageCols(unsigned Page) { return Page == 0 ? kNumCols : 1; }
 
 static const char* TAG = "PaletteCtl";
 static PaletteCtl_t _Ctx;
 
 static void SaveToSettings(const StyleID_t ID );
 static void StyleOnEventDrawCb(lv_event_t * e);
+static void DrawMoreCb(lv_event_t * e);
 
 static const char *CellText(unsigned ID)
 {
@@ -87,19 +100,33 @@ static const char *CellText(unsigned ID)
     return (_Ctx.HotKeyUsedAtBoot && ID == 0) ? "HOTKEY" : _Ctx.Names[ID];
 }
 
-/* Fill the table with the page holding palette ID Page * 16 onwards. */
+static void SetColumns(lv_obj_t *pTable, unsigned Page)
+{
+    lv_table_set_row_cnt(pTable, kNumRows);
+    lv_table_set_col_cnt(pTable, PageCols(Page));
+    lv_table_set_col_width(pTable, 0, Page == 0 ? kTblCol0W_px : kTblCol0W_px + kTblCol1W_px);
+    if (Page == 0) lv_table_set_col_width(pTable, 1, kTblCol1W_px);
+}
+
+static void SetCell(lv_obj_t *pTable, unsigned Cell, const char *pText)
+{
+    /* One line, whatever its length: a wrapped name would push the rows below off the screen. */
+    lv_table_add_cell_ctrl(pTable, Cell % kNumRows, Cell / kNumRows, LV_TABLE_CELL_CTRL_TEXT_CROP);
+    lv_table_set_cell_value(pTable, Cell % kNumRows, Cell / kNumRows, pText);
+}
+
 static void ShowPage(unsigned Page)
 {
     if (_Ctx.pTable == NULL || _Ctx.GBCMode) return;
     _Ctx.Page = Page;
-    for (unsigned Cell = 0; Cell < kPerPage; ++Cell)
-        lv_table_set_cell_value(_Ctx.pTable, Cell % kNumRows, Cell / kNumRows, CellText(Page * kPerPage + Cell));
+    SetColumns(_Ctx.pTable, Page);
+    for (unsigned Cell = 0; Cell < kNumRows * PageCols(Page); ++Cell) SetCell(_Ctx.pTable, Cell, CellText(PageFirst(Page) + Cell));
     lv_obj_invalidate(_Ctx.pTable);
 }
 
 static void FollowSelection(void)
 {
-    if (_Ctx.pTable != NULL && _Ctx.CurrStyleID / kPerPage != _Ctx.Page) ShowPage(_Ctx.CurrStyleID / kPerPage);
+    if (_Ctx.pTable != NULL && PageOf(_Ctx.CurrStyleID) != _Ctx.Page) ShowPage(PageOf(_Ctx.CurrStyleID));
 }
 
 OSD_Result_t Style_Draw(void* arg)
@@ -136,23 +163,14 @@ OSD_Result_t Style_Draw(void* arg)
         }
     } else {
         if ((unsigned)CurrID < kStyle_MaxPalettes) _Ctx.Names[CurrID] = pItem->Widget.Name;
-        if (_Ctx.pTable != pTable) { _Ctx.pTable = pTable; _Ctx.Page = _Ctx.CurrStyleID / kPerPage; }
+        if (_Ctx.pTable != pTable) { _Ctx.pTable = pTable; _Ctx.Page = PageOf(_Ctx.CurrStyleID); SetColumns(pTable, _Ctx.Page); }
 
         /* Only the page holding the current palette is in the table. */
-        if ((unsigned)CurrID / kPerPage == _Ctx.Page)
-        {
-            const unsigned Cell = (unsigned)CurrID % kPerPage;
-            lv_table_set_cell_value(pTable, Cell % kNumRows, Cell / kNumRows, CellText(CurrID));
-        }
+        if (PageOf(CurrID) == _Ctx.Page) SetCell(pTable, (unsigned)CurrID - PageFirst(_Ctx.Page), CellText(CurrID));
 
         // Draw callback only needs to be added to table once
         if (!_Ctx.TableCbAdded)
         {
-            lv_table_set_col_width(pTable, 0, kTblCol0W_px);
-            lv_table_set_col_width(pTable, 1, kTblCol1W_px);
-            lv_table_set_row_cnt(pTable, kNumRows);  //Not required but avoids a lot of memory reallocation lv_table_set_set_value
-            lv_table_set_col_cnt(pTable, kNumCols);
-
             lv_obj_set_style_pad_all(pTable, 0, LV_PART_ITEMS);
             lv_obj_set_style_pad_gap(pTable, 0, LV_PART_ITEMS);
             lv_obj_set_style_pad_left(pTable, kRowPadL_px, LV_PART_ITEMS);
@@ -167,6 +185,9 @@ OSD_Result_t Style_Draw(void* arg)
             // Palette color, saved indicator, and current palette indicator are
             // directly drawn in the table cell WITHOUT creating objects for them
             lv_obj_add_event_cb(pTable, StyleOnEventDrawCb, LV_EVENT_DRAW_PART_BEGIN, NULL);
+            lv_obj_add_event_cb(pTable, DrawMoreCb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);
+            lv_obj_add_event_cb(pTable, DrawMoreCb, LV_EVENT_DRAW_POST, NULL);
+            lv_obj_refresh_ext_draw_size(pTable);
 
             _Ctx.TableCbAdded = true;
         }
@@ -199,6 +220,7 @@ void Style_Update(const StyleID_t NewID)
 OSD_Result_t Style_OnButton(const Button_t Button, const ButtonState_t State, void *arg)
 {
     (void)arg;
+    if (!_Ctx.GBCMode && State == kButtonState_Pressed && (Button == kButton_A || Button == kButton_Up || Button == kButton_Down)) GbLook_Leave();
 
     if (!_Ctx.GBCMode)
     {
@@ -298,6 +320,7 @@ void Style_CycleFromHotkey(bool upPressed)
         return;
     }
 
+    GbLook_Leave();
     const StyleID_t NewID = upPressed ?
         (_Ctx.CurrStyleID > 0 ? _Ctx.CurrStyleID - 1 : Style_Count() - 1) :
         ((_Ctx.CurrStyleID + 1) % Style_Count());
@@ -374,7 +397,7 @@ static void StyleOnEventDrawCb(lv_event_t * e)
         // pDsc->id is incremented in row-major order
         const uint32_t row = pDsc->id / lv_table_get_col_cnt(pTable);
         const uint32_t col = pDsc->id - row * lv_table_get_col_cnt(pTable);
-        const StyleID_t ID = _Ctx.Page * kPerPage + row + (col * kNumRows);
+        const StyleID_t ID = PageFirst(_Ctx.Page) + row + (col * kNumRows);
 
         if ((unsigned)ID < Style_Count())
         {
@@ -426,6 +449,33 @@ static void StyleOnEventDrawCb(lv_event_t * e)
 
                 lv_draw_triangle(pDsc->draw_ctx, &triangle_dsc, points);
             }
+        }
+    }
+}
+
+/* Arrows below the last row, in the frame's margin: up when there are palettes above this page,
+ * down when there are more below it. */
+static void DrawMoreCb(lv_event_t *e)
+{
+    lv_obj_t *const pTable = lv_event_get_target(e);
+    if (lv_event_get_code(e) == LV_EVENT_REFR_EXT_DRAW_SIZE)
+    {
+        lv_event_set_ext_draw_size(e, kMoreGap_px + kMoreRows_px);
+        return;
+    }
+    const bool More[2] = {_Ctx.Page > 0, PageFirst(_Ctx.Page + 1) < Style_Count()};
+    lv_draw_rect_dsc_t Dsc;
+    lv_draw_rect_dsc_init(&Dsc);
+    Dsc.bg_color = lv_color_white();
+    for (unsigned Down = 0; Down < 2; ++Down)
+    {
+        if (!More[Down]) continue;
+        const lv_coord_t Middle = pTable->coords.x1 + (Down ? kMoreDownX_px : kMoreUpX_px);
+        for (lv_coord_t Row = 0; Row < kMoreRows_px; ++Row)
+        {
+            const lv_coord_t Half = Down ? kMoreRows_px - 1 - Row : Row, Y = pTable->coords.y2 + 1 + kMoreGap_px + Row;
+            const lv_area_t Line = {Middle - Half, Y, Middle + Half, Y};
+            lv_draw_rect(lv_event_get_draw_ctx(e), &Dsc, &Line);
         }
     }
 }

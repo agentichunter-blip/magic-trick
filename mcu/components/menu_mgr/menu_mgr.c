@@ -84,7 +84,8 @@ static lv_obj_t *BackupFrame(lv_obj_t *Screen, const lv_img_dsc_t *Base, lv_colo
     const unsigned Layers = Base == &menu_system ? 2 : 1;
     for (unsigned Layer = 0; Layer < Layers; ++Layer)
     {
-        const unsigned Stride = Layer ? (Width + 7) / 8 : Width * sizeof(lv_color_t);
+        /* Most tab images are 2 bytes per pixel; Color Temp's has an alpha byte too. */
+        const unsigned Stride = Layer ? (Width + 7) / 8 : Base->data_size / Base->header.h;
         for (unsigned Part = 0; Part < 3; ++Part)
         {
             const unsigned SourceY = Part == 0 ? 0 : Part == 1 ? 90 : Top;
@@ -242,8 +243,10 @@ static OSD_Result_t MenuMgr_Draw(void* arg)
     }
 
     /* Display has six rows (FRAME BLEND ... GAME LIST): the short frame ended
-     * under the last one, with the divider running out of it. */
-    const bool TallFrame=eID==kTabID_Backups || eID==kTabID_Display
+     * under the last one, with the divider running out of it. Palette uses the
+     * room for more rows (kNumRows in style.c); Color Temp takes its place in
+     * color games and matches it. */
+    const bool TallFrame=eID==kTabID_Backups || eID==kTabID_Display || eID==kTabID_Palette || eID==kTabID_ColorTemp
 #ifdef CONFIG_CHROMAGIC_WIFI_FILES
         || eID==kTabID_System
 #endif

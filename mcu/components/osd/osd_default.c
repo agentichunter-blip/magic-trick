@@ -20,6 +20,8 @@
 #include "display/low_batt_icon_ctl.h"
 #include "display/screen_transit_ctl.h"
 #include "display/lynx_stretch.h"
+#include "display/gb_look.h"
+#include "display/dead_lines.h"
 #include "display/gg_screen.h"
 #include "palette/custom_palettes.h"
 #include "system/startup_mode.h"
@@ -147,6 +149,15 @@ static void CreateMenuStatus(lv_obj_t *const pScreen)
         return;
     }
 
+    static TabItem_t DeadLines = {
+        .Widget = {
+            .Name = "DEAD LINES",   /* here because the Display tab is full */
+            .fnDraw = DeadLines_Draw,
+            .fnOnButton = DeadLines_OnButton,
+            .fnOnTransition = DeadLines_OnTransition,
+        },
+    };
+    if (Tab_AddItem(pList, &DeadLines, pScreen) != kOSD_Result_Ok) return;
 }
 
 static void CreateMenuDisplay(lv_obj_t *const pScreen)
@@ -281,6 +292,16 @@ static void CreateMenuDisplay(lv_obj_t *const pScreen)
         ESP_LOGE(TAG, "%s tab item init failed %d", LowBattIconCtl.Widget.Name, eResult);
         return;
     }
+
+    static TabItem_t GbLook = {
+        .Widget = {
+            .Name = "1989 MODE",
+            .fnDraw = GbLook_Draw,
+            .fnOnButton = GbLook_OnButton,
+            .fnOnTransition = GbLook_OnTransition,
+        },
+    };
+    if (Tab_AddItem(pList, &GbLook, pScreen) != kOSD_Result_Ok) return;
 
     /* GAME LIST is here, not in System: a ninth System item ran past the menu frame. */
     static TabItem_t GameList = {

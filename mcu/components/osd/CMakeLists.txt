@@ -13,6 +13,8 @@ idf_component_register(SRCS
                         "display/low_batt_icon_ctl.c"
                         "display/screen_transit_ctl.c"
                         "display/lynx_stretch.c"
+                        "display/gb_look.c"
+                        "display/dead_lines.c"
                         "display/gg_screen.c"
                         "osd.c"
                         "osd_default.c"

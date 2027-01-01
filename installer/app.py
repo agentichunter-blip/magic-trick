@@ -896,7 +896,8 @@ class App:
                 'computer (or a USB drive) is safer.\n\nUse this folder anyway?')):
             return
         if operation == 'install':
-            question = ('Install Magic Trick ' + core.RELEASE + '?\n\nThe installer backs up your MCU first, then writes '
+            question = ('Install Magic Trick?\n\nInstaller ' + core.INSTALLER_VERSION + ', with firmware ' + core.RELEASE + '.\n\n'
+                        'The installer backs up your MCU first, then writes '
                         'Magic Trick. It takes about 15 minutes. Some steps retry a few times; that\'s normal. Keep '
                         'the Chromatic on and plugged in. Your SD card isn\'t touched.\n\nFPGA cores: ' +
                         self.cores_sentence().lower() + ', and Game Boy / Game Boy Color.')

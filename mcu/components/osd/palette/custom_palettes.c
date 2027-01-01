@@ -36,6 +36,15 @@ bool CustomPal_Parse(const uint8_t *pData, size_t Size, uint64_t Out[3])
     return true;
 }
 
+bool CustomPal_ParseGbp(const uint8_t *pData, size_t Size, uint64_t Out[3])
+{
+    if (pData == NULL || Out == NULL || Size != kCustomPal_GbpFileSize) return false;
+    Out[0] = ((uint64_t)Bgr555(pData + 9) << 48) | ((uint64_t)Bgr555(pData + 6) << 32) |
+             ((uint64_t)Bgr555(pData + 3) << 16) | (uint64_t)Bgr555(pData + 0);
+    Out[1] = Out[2] = Out[0];
+    return true;
+}
+
 void CustomPal_MakeName(const char *pFileName, char Out[kCustomPal_NameSize])
 {
     size_t Length = 0;
@@ -50,11 +59,16 @@ void CustomPal_MakeName(const char *pFileName, char Out[kCustomPal_NameSize])
     if (!Length) strcpy(Out, "CUSTOM");
 }
 
-static bool IsPaletteFile(const char *pName)
+static bool HasExtension(const char *pName, const char *pExtension)
 {
     const size_t Length = strlen(pName);
+    return Length > 4 && !strcasecmp(pName + Length - 4, pExtension);
+}
+
+static bool IsPaletteFile(const char *pName)
+{
     /* "._name" files are macOS metadata twins on FAT cards. */
-    return pName[0] != '.' && Length > 4 && Length < kPathSize && !strcasecmp(pName + Length - 4, ".pal");
+    return pName[0] != '.' && strlen(pName) < kPathSize && (HasExtension(pName, ".pal") || HasExtension(pName, ".gbp"));
 }
 
 unsigned CustomPal_LoadDir(const char *pDir)
@@ -90,7 +104,9 @@ unsigned CustomPal_LoadDir(const char *pDir)
         if (pFile == NULL) continue;
         const size_t Size = fread(Data, 1, sizeof(Data), pFile);   /* one extra byte detects longer files */
         fclose(pFile);
-        if (!CustomPal_Parse(Data, Size, Loaded[LoadedCount].Colors)) continue;
+        const bool Valid = HasExtension(Names[I], ".gbp") ? CustomPal_ParseGbp(Data, Size, Loaded[LoadedCount].Colors)
+                                                           : CustomPal_Parse(Data, Size, Loaded[LoadedCount].Colors);
+        if (!Valid) continue;
         CustomPal_MakeName(Names[I], Loaded[LoadedCount].Name);
         ++LoadedCount;
     }

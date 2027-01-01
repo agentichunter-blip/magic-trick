@@ -16,6 +16,15 @@
 #include "mutex.h"
 #include "settings.h"
 #include "gg_screen.h"
+#include "gb_look.h"
+#include "dead_lines.h"
+#include "frameblend.h"
+#include "style.h"
+#include "gbc_color_temp.h"
+#include "custom_palettes.h"
+#include "tab_table/tab_table.h"
+#include <sys/stat.h>
+#include <unistd.h>
 #include "lynx_stretch.h"
 
 static OSD_Widget_t BatteryWidget;
@@ -280,7 +289,7 @@ int main(void) {
     RomBrowserUI_RegisterDataSource(&Source);
     OSD_Widget_t Menu = { .Name = "test" };
     assert(MenuMgr_Initialize(&Menu, Screen) == kOSD_Result_Ok);
-    MenuTab_t *SystemTab=NULL;
+    MenuTab_t *SystemTab=NULL,*PaletteMenuTab=NULL,*ColorTempMenuTab=NULL;
     for (int i = 0; i < kNumTabIDs; ++i) {
         MenuTab_t *pTab = calloc(1, sizeof(*pTab));
         const MenuTab_t Template = { .pImageDesc = &menu_system };
@@ -292,8 +301,8 @@ int main(void) {
             pTab->Widget.fnOnTransition = Firmware_OnTransition;
             pTab->Widget.fnOnButton = Firmware_OnButton;
         }
-        if (i == kTabID_Palette) pTab->fnIsActive = PaletteActive;
-        if (i == kTabID_ColorTemp) pTab->fnIsActive = ColorTempActive;
+        if (i == kTabID_Palette) { pTab->fnIsActive = PaletteActive; PaletteMenuTab = pTab; }
+        if (i == kTabID_ColorTemp) { pTab->fnIsActive = ColorTempActive; ColorTempMenuTab = pTab; }
         if (i == kTabID_Backups) {
             pTab->Accent = lv_color_hex(0x66ff66);
             pTab->Widget.fnDraw = RomBrowserUI_Draw;
@@ -982,20 +991,20 @@ int main(void) {
     Menu.fnOnButton(kButton_B,kButtonState_Pressed,NULL);DrawScreen(&Menu,Screen);
     assert(!WifiFilesUI_IsOpen() && WifiFilesUI_IsBusy());
     Menu.fnOnTransition(NULL);
-    /* The Display tab's seven rows: every name fits left of the divider, and the
+    /* The Display tab's eight rows: every name fits left of the divider, and the
      * divider stays inside the menu frame. */
     {
         TabCollection_t DisplayList={0};sys_dlist_init(&DisplayList.WidgetList);
-        TabItem_t DisplayItems[7]={0};
-        const char *DisplayNames[]={"FRAME BLEND","STREAMING","TRANSITIONS","SCREEN FIT","GG SCREEN","LOW BATTERY","GAME LIST"};
-        for(unsigned I=0;I<7;I++){DisplayItems[I].Widget.Name=DisplayNames[I];assert(Tab_AddItem(&DisplayList,&DisplayItems[I],Screen)==kOSD_Result_Ok);}
+        TabItem_t DisplayItems[8]={0};
+        const char *DisplayNames[]={"FRAME BLEND","STREAMING","TRANSITIONS","SCREEN FIT","GG SCREEN","LOW BATTERY","1989 MODE","GAME LIST"};
+        for(unsigned I=0;I<8;I++){DisplayItems[I].Widget.Name=DisplayNames[I];assert(Tab_AddItem(&DisplayList,&DisplayItems[I],Screen)==kOSD_Result_Ok);}
         DisplayList.pCurrent=&DisplayItems[2];SystemTab->Menu=&DisplayList;
         DisplayItems[4].Widget.fnDraw=GgScreen_Draw;DisplayItems[4].Widget.fnOnButton=GgScreen_OnButton;DisplayItems[4].Widget.fnOnTransition=GgScreen_OnTransition;
         DrawScreen(&Menu,Screen);Snapshot("display-list");
-        for(unsigned I=0;I<7;I++){lv_obj_update_layout(DisplayItems[I].DataObj);   /* left of the divider at x=72 */
+        for(unsigned I=0;I<8;I++){lv_obj_update_layout(DisplayItems[I].DataObj);   /* left of the divider at x=72 */
             assert(lv_obj_get_x(DisplayItems[I].DataObj)+lv_obj_get_width(DisplayItems[I].DataObj)<=71);}
         /* The last row stays inside the menu frame, like System's eight rows. */
-        assert(lv_obj_get_y(DisplayItems[6].DataObj)+lv_obj_get_height(DisplayItems[6].DataObj)<=7+35+8*11);
+        assert(lv_obj_get_y(DisplayItems[7].DataObj)+lv_obj_get_height(DisplayItems[7].DataObj)<=7+35+8*11);
         Menu.fnOnTransition(NULL);
         /* GG SCREEN: FULL by default, saved and sent when changed; SCREEN FIT has
          * no say in a Game Gear game, and GG SCREEN none in any other. */
@@ -1018,6 +1027,147 @@ int main(void) {
         Stored.U8=7;assert(GgScreen_ApplySetting(&Stored)==kOSD_Result_Ok && !GgScreen_PictureBit(true));
         Stored.eType=kSettingDataType_U32;assert(GgScreen_ApplySetting(&Stored)!=kOSD_Result_Ok);
         Menu.fnOnTransition(NULL);
+        /* FRAME BLEND: OFF, LIGHT (the old ON, same saved value), STRONG, TRAILS. */
+        DisplayItems[0].Widget.fnDraw=FrameBlend_Draw;DisplayItems[0].Widget.fnOnButton=FrameBlend_OnButton;DisplayItems[0].Widget.fnOnTransition=FrameBlend_OnTransition;
+        Sent=PictureUpdates;FrameBlend_RegisterOnUpdateCb(PictureUpdated);DisplayList.pCurrent=&DisplayItems[0];
+        SettingValue_t Blend={.eType=kSettingDataType_U8,.U8=1};
+        assert(FrameBlend_ApplySetting(&Blend)==kOSD_Result_Ok && FrameBlend_GetState()==kFrameBlendState_Light);
+        DrawScreen(&Menu,Screen);Snapshot("frame-blend-light");
+        assert(VisibleText(Screen,"OFF") && VisibleText(Screen,"LIGHT") && VisibleText(Screen,"STRONG") && VisibleText(Screen,"TRAILS"));
+        assert(FrameBlend_EnableBit(true) && FrameBlend_EnableBit(false) && !FrameBlend_StrongBit());
+        assert(FrameBlend_OnButton(kButton_A,kButtonState_Pressed,NULL)==kOSD_Result_Ok && PictureUpdates==Sent+1);
+        assert(SavedKey==kSettingKey_FrameBlend && SavedValue==2 && FrameBlend_GetState()==kFrameBlendState_Strong);
+        assert(FrameBlend_EnableBit(true) && FrameBlend_EnableBit(false) && FrameBlend_StrongBit());
+        DrawScreen(&Menu,Screen);Snapshot("frame-blend-strong");
+        assert(FrameBlend_OnButton(kButton_A,kButtonState_Pressed,NULL)==kOSD_Result_Ok && SavedValue==3);
+        assert(!FrameBlend_EnableBit(true) && FrameBlend_EnableBit(false) && FrameBlend_StrongBit());   /* LIGHT on the other cores */
+        DrawScreen(&Menu,Screen);Snapshot("frame-blend-trails");
+        assert(FrameBlend_OnButton(kButton_A,kButtonState_Pressed,NULL)==kOSD_Result_Ok && SavedValue==0 && FrameBlend_GetState()==kFrameBlendState_Off);
+        assert(!FrameBlend_EnableBit(true) && !FrameBlend_EnableBit(false) && !FrameBlend_StrongBit());
+        DrawScreen(&Menu,Screen);Snapshot("frame-blend-off");
+        assert(FrameBlend_OnButton(kButton_B,kButtonState_Pressed,NULL)==kOSD_Result_Ok && SavedValue==3);
+        assert(FrameBlend_OnButton(kButton_B,kButtonState_Pressed,NULL)==kOSD_Result_Ok && SavedValue==2);
+        assert(FrameBlend_OnButton(kButton_B,kButtonState_Pressed,NULL)==kOSD_Result_Ok && SavedValue==1 && PictureUpdates==Sent+6);
+        Blend.U8=9;assert(FrameBlend_ApplySetting(&Blend)==kOSD_Result_Ok && FrameBlend_GetState()==kFrameBlendState_Light);
+        Blend.U8=0;assert(FrameBlend_ApplySetting(&Blend)==kOSD_Result_Ok && FrameBlend_GetState()==kFrameBlendState_Off);
+        /* 1989 MODE: OFF and ON, sent in a spare bit of the palette. */
+        DisplayItems[6].Widget.fnDraw=GbLook_Draw;DisplayItems[6].Widget.fnOnButton=GbLook_OnButton;DisplayItems[6].Widget.fnOnTransition=GbLook_OnTransition;
+        Menu.fnOnTransition(NULL);DisplayList.pCurrent=&DisplayItems[6];Sent=PictureUpdates;GbLook_RegisterOnUpdateCb(PictureUpdated);
+        const uint64_t Spare=0x0000800080008000ull,User=0x0123456701234567ull,Own=User&~Spare;
+        assert(!GbLook_IsOn() && GbLook_Background(User|Spare)==Own && GbLook_Background(1ull<<63)==1ull<<63 && GbLook_Object(User)==User);
+        DrawScreen(&Menu,Screen);Snapshot("gb-look-off");
+        for(unsigned I=0;I<4;I++){                                  /* A and B both switch it */
+            const bool On=!(I&1);
+            assert(GbLook_OnButton(I&2?kButton_B:kButton_A,kButtonState_Pressed,NULL)==kOSD_Result_Ok && GbLook_IsOn()==On && PictureUpdates==Sent+I+1);
+            assert(SavedKey==kSettingKey_GbLook && SavedValue==On);
+            const uint64_t Bg=GbLook_Background(User);
+            assert((Bg&Spare)==(On?0x8000ull:0) && !(Bg>>63) && (Bg&~Spare)==(On?GbLook_Object(User):Own) && (GbLook_Object(User)==User)==!On);
+            DrawScreen(&Menu,Screen);if(I==0)Snapshot("gb-look-on");
+            assert(VisibleText(Screen,"OFF") && VisibleText(Screen,"ON") && !VisibleText(Screen,"CLASSIC") && !VisibleText(Screen,"SHADOW"));
+        }
+        /* Choosing a blend or a palette shows that one. */
+        GbLook_Set(true);
+        assert(FrameBlend_OnButton(kButton_Start,kButtonState_Pressed,NULL)==kOSD_Result_Ok && GbLook_IsOn());
+        assert(FrameBlend_OnButton(kButton_A,kButtonState_Pressed,NULL)==kOSD_Result_Ok && !GbLook_IsOn() && GbLook_Background(User)==Own);
+        SettingValue_t Look={.eType=kSettingDataType_U8,.U8=1};assert(GbLook_ApplySetting(&Look)==kOSD_Result_Ok && GbLook_IsOn());
+        static const uint8_t NotOn[]={0,2,0x81,0x82,77};            /* 0x8x: beta.148 test build */
+        for(unsigned I=0;I<sizeof(NotOn);I++){Look.U8=NotOn[I];assert(GbLook_ApplySetting(&Look)==kOSD_Result_Ok && !GbLook_IsOn());}
+        GbLook_Set(false);Menu.fnOnTransition(NULL);
+        /* DEAD LINES, in the Brightness tab: OFF, FEW, SOME, MANY in two spare palette bits. */
+        {
+            TabCollection_t StatusList={0};sys_dlist_init(&StatusList.WidgetList);
+            TabItem_t StatusItems[3]={0};
+            const char *StatusNames[]={"BRIGHTNESS","SILENT MODE","DEAD LINES"};
+            for(unsigned I=0;I<3;I++){StatusItems[I].Widget.Name=StatusNames[I];assert(Tab_AddItem(&StatusList,&StatusItems[I],Screen)==kOSD_Result_Ok);}
+            StatusItems[2].Widget.fnDraw=DeadLines_Draw;StatusItems[2].Widget.fnOnButton=DeadLines_OnButton;StatusItems[2].Widget.fnOnTransition=DeadLines_OnTransition;
+            StatusList.pCurrent=&StatusItems[2];SystemTab->Menu=&StatusList;
+            Sent=PictureUpdates;DeadLines_RegisterOnUpdateCb(PictureUpdated);
+            static const uint64_t Bits[]={0,1ull<<31,1ull<<47,1ull<<31|1ull<<47};
+            assert(DeadLines_PaletteBits()==0);DrawScreen(&Menu,Screen);Snapshot("dead-lines-off");
+            lv_obj_update_layout(StatusItems[2].DataObj);assert(lv_obj_get_x(StatusItems[2].DataObj)+lv_obj_get_width(StatusItems[2].DataObj)<=71);
+            assert(VisibleText(Screen,"OFF") && VisibleText(Screen,"FEW") && VisibleText(Screen,"SOME") && VisibleText(Screen,"MANY"));
+            static const unsigned Order[]={1,2,3,0,3,2,1,0};          /* A forward, then B back */
+            for(unsigned I=0;I<8;I++){
+                assert(DeadLines_OnButton(I<4?kButton_A:kButton_B,kButtonState_Pressed,NULL)==kOSD_Result_Ok && PictureUpdates==Sent+I+1);
+                assert(SavedKey==kSettingKey_DeadLines && SavedValue==Order[I] && DeadLines_PaletteBits()==Bits[Order[I]]);
+                /* never touches a color, the palette switch or the 1989 MODE bit */
+                assert((DeadLines_PaletteBits()&~0x0000800080000000ull)==0);
+                DrawScreen(&Menu,Screen);if(I==1)Snapshot("dead-lines-some");
+            }
+            assert(DeadLines_OnButton(kButton_Start,kButtonState_Pressed,NULL)==kOSD_Result_Ok && PictureUpdates==Sent+8 && !DeadLines_PaletteBits());
+            SettingValue_t Dead={.eType=kSettingDataType_U8};
+            for(unsigned I=0;I<4;I++){Dead.U8=I;assert(DeadLines_ApplySetting(&Dead)==kOSD_Result_Ok && DeadLines_PaletteBits()==Bits[I]);}
+            Dead.U8=9;assert(DeadLines_ApplySetting(&Dead)==kOSD_Result_Ok && DeadLines_PaletteBits()==0);
+            Dead.eType=kSettingDataType_U32;assert(DeadLines_ApplySetting(&Dead)!=kOSD_Result_Ok);
+            Menu.fnOnTransition(NULL);SystemTab->Menu=&DisplayList;
+        }
+        /* Menu+A+B (0x10C), menu closed (0x200): once, when everything is released. */
+        {
+            GbLookKeys_t K={0};uint32_t T=1000;
+            #define KEY(Raw) GbLook_Keys(&K,(uint16_t)(Raw),T+=16)
+            assert(!KEY(0x200)&&!KEY(0x300)&&!KEY(0x308)&&!KEY(0x30C)&&!KEY(0x30C)&&!KEY(0x304)&&!KEY(0x204)&&KEY(0x200)&&!KEY(0x200));
+            assert(!KEY(0x30C)&&!KEY(0x30E)&&!KEY(0x30F)&&!KEY(0x30C)&&!KEY(0x200));          /* the reset combination */
+            assert(!KEY(0x300)&&!KEY(0x308)&&!KEY(0x200));                                       /* Menu+A only */
+            assert(!KEY(0x20C)&&!KEY(0x200));                                                    /* A+B in a game */
+            assert(!KEY(0x10C)&&!KEY(0x000));                                                    /* menu open */
+            assert(!KEY(0x30C));T+=500;assert(!KEY(0x200));                                      /* the release was never seen */
+            assert(!KEY(0x30C)&&KEY(0x200));
+            #undef KEY
+        }
+        {
+            char *Bad[]={"gblook","2"},*Code[]={"gblook","1"},*Pal[]={"gblook","pal","FFFFFF","AA0000","005500","000000"},*Zero[]={"gblook","0"};
+            assert(GbLook_Console(2,Bad)==1 && GbLook_Console(2,Code)==0 && (GbLook_Background(User)&Spare)==0x8000ull);
+            assert(GbLook_Console(6,Pal)==0 && GbLook_Object(0)==0x0000014000157FFFull);
+            assert(GbLook_Console(2,Zero)==0 && GbLook_Background(User)==Own);
+        }
+        Menu.fnOnTransition(NULL);
+    }
+    /* The Palette tab on the real menu frame: battery in the corner, 11 rows, every page inside. */
+    {
+        static const char *const Files[16]={"TU Blueberry Crush","TU DMG Bright","TU DMG Clean","TU DMG Weak Alt","TU DMG Weak","TU GBP Bright","TU GBP Clean","TU GBP Weak Alt",
+            "TU GBP Weak","TU Grape Crush","TU Light Bright","TU Light Clean","TU Orange Crush","TU Paisley Park","TU Quicksilver","TU Strawberry Crush"};
+        static const char *const BuiltIn[kNumPalettes]={"DEFAULT","BROWN","BLUE","PASTEL","GREEN","RED","DARK BLUE","ORANGE","DARK GREEN","DARK BROWN","GRAYSCALE","YELLOW","NEGATIVE","DMG1: GAMEBOY","DMG2: GAMEBOY"};
+        char Path[128];mkdir("palette-menu-fixture",0700);
+        for(unsigned I=0;I<16;I++){const uint8_t G[16]={255,255,255,(uint8_t)(I*16),200,(uint8_t)(255-I*16),60,60,90};
+            snprintf(Path,sizeof(Path),"palette-menu-fixture/%s.gbp",Files[I]);FILE *F=fopen(Path,"wb");assert(F && fwrite(G,1,16,F)==16 && !fclose(F));}
+        assert(CustomPal_LoadDir("palette-menu-fixture")==16);
+        for(unsigned I=0;I<16;I++){snprintf(Path,sizeof(Path),"palette-menu-fixture/%s.gbp",Files[I]);unlink(Path);}
+        rmdir("palette-menu-fixture");
+        static TabCollection_t PaletteList;sys_dlist_init(&PaletteList.WidgetList);static TabItem_t PaletteItems[kStyle_MaxPalettes];
+        for(unsigned I=0;I<Style_Count();I++){PaletteItems[I].Widget.Name=I<kNumPalettes?BuiltIn[I]:CustomPal_Name(I-kNumPalettes);
+            PaletteItems[I].Widget.fnDraw=Style_Draw;PaletteItems[I].Widget.fnOnButton=Style_OnButton;PaletteItems[I].Widget.fnOnTransition=Style_OnTransition;
+            assert(Tab_AddItem(&PaletteList,&PaletteItems[I],Screen)==kOSD_Result_Ok);}
+        LV_IMG_DECLARE(menu_palette);
+        const MenuTab_t PaletteTab={.Widget={.Name="MenuPalette",.fnDraw=TabTable_Draw,.fnOnButton=Tab_OnButton,.fnOnTransition=TabList_OnTransition},
+            .pImageDesc=&menu_palette,.fnIsActive=PaletteActive,.Menu=&PaletteList,.Accent=lv_color_make(0x92,0x4E,0xD7)};
+        memcpy(PaletteMenuTab,&PaletteTab,sizeof(PaletteTab));
+        Menu.fnOnButton(kButton_Left,kButtonState_Pressed,NULL);   /* from System */
+        for(unsigned I=0;I<Style_Count();I++){
+            DrawScreen(&Menu,Screen);lv_obj_t *Table=PaletteList.pSelectedObj;assert(Table);lv_obj_update_layout(Table);
+            assert(lv_obj_get_y(Table)+lv_obj_get_height(Table)<=132 && lv_obj_get_x(Table)+lv_obj_get_width(Table)<=147);
+            if(I==0 || I==21 || I==22 || I+1==Style_Count()){char Name[32];snprintf(Name,sizeof(Name),"palette-menu-%02u",I);Snapshot(Name);
+                /* Arrows: more below on page 1, more above on page 2. Table at x=19, last row ends at y=129. */
+                const uint16_t White=lv_color_white().full;const unsigned Down=Frame[131*160+19+65].full==White && Frame[134*160+19+65].full==White && Frame[134*160+19+62].full!=White;
+                const unsigned Up=Frame[131*160+19+53].full==White && Frame[134*160+19+56].full==White && Frame[131*160+19+50].full!=White;
+                assert(Down==(I<22) && Up==(I>=22));}
+            Menu.fnOnButton(kButton_Down,kButtonState_Pressed,NULL);}
+        assert(Style_GetCurrID()==kPalette_Default);
+        /* A color game swaps in Color Temp, on the same frame with the corner battery. */
+        LV_IMG_DECLARE(menu_palette_gbc);static TabCollection_t TempList;sys_dlist_init(&TempList.WidgetList);static TabItem_t TempItem;
+        TempItem=(TabItem_t){.Widget={.Name="COLOR TEMP",.fnDraw=GBCColorTemp_Draw,.fnOnButton=GBCColorTemp_OnButton,.fnOnTransition=GBCColorTemp_OnTransition}};
+        assert(Tab_AddItem(&TempList,&TempItem,Screen)==kOSD_Result_Ok);
+        const MenuTab_t TempTab={.Widget={.Name="MenuColorTemp",.fnDraw=TabList_Draw,.fnOnButton=Tab_OnButton,.fnOnTransition=TabList_OnTransition},
+            .pImageDesc=&menu_palette_gbc,.fnIsActive=ColorTempActive,.Menu=&TempList,.Accent=lv_color_make(0x92,0x4E,0xD7)};
+        memcpy(ColorTempMenuTab,&TempTab,sizeof(TempTab));
+        ColorGame=true;DrawScreen(&Menu,Screen);Snapshot("color-temp-menu");
+        assert(VisibleText(Screen,"COLOR TEMP") && VisibleText(Screen,"NEUTRAL") && !PaletteList.pSelectedObj);
+        assert(Frame[11*160+127].full!=lv_color_hex(0x111111).full);
+        /* The whole frame, down to its bottom edge, looks like the Palette tab's. */
+        static lv_color_t ColorFrame[160*144];memcpy(ColorFrame,Frame,sizeof(Frame));
+        ColorGame=false;DrawScreen(&Menu,Screen);assert(PaletteList.pSelectedObj);Snapshot("palette-after-color");
+        for(unsigned Y=86;Y<144;Y++)for(unsigned X=0;X<19;X++)assert(ColorFrame[Y*160+X].full==Frame[Y*160+X].full);
+        for(unsigned Y=135;Y<144;Y++)for(unsigned X=0;X<160;X++)assert(ColorFrame[Y*160+X].full==Frame[Y*160+X].full);
+        Menu.fnOnButton(kButton_Right,kButtonState_Pressed,NULL);DrawScreen(&Menu,Screen);Menu.fnOnTransition(NULL);
     }
     /* Exercise the shipped seven-row System layout and actual native panel. */
     TabCollection_t StateList={0};sys_dlist_init(&StateList.WidgetList);

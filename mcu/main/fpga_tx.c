@@ -4,6 +4,7 @@
 #include "brightness.h"
 #include "color_correct_lcd.h"
 #include "color_correct_usb.h"
+#include "core_switch.h"
 #include "crc8_sae_j1850.h"
 #include "dpad_ctl.h"
 #include "driver/uart.h"
@@ -13,6 +14,8 @@
 #include "fpga_common.h"
 #include "fw.h"
 #include "frameblend.h"
+#include "gb_look.h"
+#include "dead_lines.h"
 #include "gbc_color_temp.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -127,7 +130,7 @@ void FPGA_TxTask(void *arg)
 
         if ((EventBits & kTxFlag_SetSysCtl) == kTxFlag_SetSysCtl)
         {
-            const uint16_t frame_blending = (uint8_t)(FrameBlend_GetState() == kFrameBlendState_On);
+            const uint16_t frame_blending = (uint8_t)FrameBlend_EnableBit(CoreSwitch_IsCore(kCoreSystem_GB));
             const uint16_t ismuted        = (uint8_t)(SilentMode_GetState() == kSilentModeState_On || PCBackup_IsEnabled());
             const uint16_t playernum      = PlayerNum_GetNum();
             const uint16_t color_correct  = (
@@ -141,8 +144,10 @@ void FPGA_TxTask(void *arg)
              * level, 0 neutral to 5 warmest (ModRetro's levels). */
             const uint16_t ColorTemp = (uint16_t)(GBCColorTemp_GetLevel() & 7u);
             /* Bit 15: Lynx and Master System pictures fill the panel, PICO-8's its height (SCREEN FIT);
-             * a Game Gear game is shown 4:3 (GG SCREEN). GB/GBC ignores it. */
-            const uint16_t PictureFit = (uint16_t)GgScreen_PictureBit(VirtualCart_IsGameGearPicture());
+             * a Game Gear game is shown 4:3 (GG SCREEN). On the GB/GBC core: FRAME BLEND is STRONG or TRAILS. */
+            const uint16_t PictureFit = (uint16_t)(CoreSwitch_IsCore(kCoreSystem_GB) ?
+                FrameBlend_StrongBit() :
+                GgScreen_PictureBit(VirtualCart_IsGameGearPicture()));
 
             const uint16_t Payload = ( (frame_blending << 1) | (color_correct << 2) | ismuted | (playernum << 4) | (EnableScreenTransitionFix << 12) | (IgnoreDiagonalInputs << 11) | (LowBattIconControl << 13) | (ColorTemp << 8) | (PictureFit << 15));
             const size_t Size = SetupTxBuffer(TxBuffer, kTxCmd_SysCtrl, sizeof(Payload), (void*)&Payload);
@@ -191,7 +196,7 @@ void FPGA_TxTask(void *arg)
                 Style_Initialize();
             }
             const StyleID_t ID = Style_GetCurrID();
-            const uint64_t ColorBG = Pal_GetColor(ID, kPalette_Bg);
+            const uint64_t ColorBG = GbLook_Background(Pal_GetColor(ID, kPalette_Bg)) | DeadLines_PaletteBits();
             // toggle custom palette enable bit
             const uint64_t PayloadBG = __builtin_bswap64(ColorBG ^ ((uint64_t)1 << kCustomPaletteEn));
 
@@ -200,13 +205,13 @@ void FPGA_TxTask(void *arg)
             (void) uart_write_bytes(UART_NUM_1, TxBuffer, Size);
 
             // Sprite - Obj0
-            const uint64_t ColorObj0 = Pal_GetColor(ID, kPalette_Obj0);
+            const uint64_t ColorObj0 = GbLook_Object(Pal_GetColor(ID, kPalette_Obj0));
             const uint64_t PayloadObj0 = __builtin_bswap64(ColorObj0);
             const size_t Size2 = SetupTxBuffer(TxBuffer, kTxCmd_SpritePaletteCtl, sizeof(PayloadObj0), (void*)&PayloadObj0);
             (void)uart_write_bytes(UART_NUM_1, TxBuffer, Size2);
 
             // Sprite - Obj1
-            const uint64_t ColorObj1 = Pal_GetColor(ID, kPalette_Obj1);
+            const uint64_t ColorObj1 = GbLook_Object(Pal_GetColor(ID, kPalette_Obj1));
             const uint64_t PayloadObj1 = __builtin_bswap64(ColorObj1 | ((uint64_t)1 << kCustomPaletteObjSel));
             const size_t Size3 = SetupTxBuffer(TxBuffer, kTxCmd_SpritePaletteCtl, sizeof(PayloadObj1), (void*)&PayloadObj1);
             (void)uart_write_bytes(UART_NUM_1, TxBuffer, Size3);
@@ -245,7 +250,8 @@ void FPGA_Tx_WriteBrightness(void)
 
 void FPGA_Tx_SendSysCtl(void)
 {
-   (void) xEventGroupSetBits(xEventGroupHandle, kTxFlag_SetSysCtl);
+   /* fpga_rx.c also calls this, on a core change */
+   if (xEventGroupHandle != NULL) (void) xEventGroupSetBits(xEventGroupHandle, kTxFlag_SetSysCtl);
 }
 
 void FPGA_Tx_PokeButtons(void)

@@ -378,6 +378,7 @@ module top #(parameter ISSIMU=0)
         .LCD_GENLOCK(),
 
         .frameBlendEnable(system_control[1]),
+        .frameBlendStrong(1'b0),
         .colorCorrectionEnableLCD(system_control[2]),
         .colorCorrectionEnableUVC(system_control[3]),
         .colorTempLevel(3'd0),

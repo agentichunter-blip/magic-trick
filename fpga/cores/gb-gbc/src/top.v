@@ -368,7 +368,9 @@ module top #(parameter ISSIMU=0)
     );
 
     wire gbc_mode;   // GBC game running (color temperature applies)
-    vid_system_top #(ISSIMU)
+    wire [63:0] paletteBGIn;
+
+    vid_system_top #(ISSIMU, 1) // 1: screen effects for original Game Boy games
     u_vid_system_top(
         .appear_off(appear_off),
         .gClk(gClk),
@@ -395,11 +397,16 @@ module top #(parameter ISSIMU=0)
         .LCD_GENLOCK(),
 
         .frameBlendEnable(system_control[1]),
+        .frameBlendStrong(system_control[15]), // FRAME BLEND: STRONG
         .colorCorrectionEnableLCD(system_control[2]),
         .colorCorrectionEnableUVC(system_control[3]),
         // system_control[10:8]: color temperature level (0 neutral .. 5).
         .colorTempLevel(system_control[10:8]),
         .colorTempApply(gbc_mode), // Game Boy Color games only, as in ModRetro's firmware
+        .dmgLook(paletteBGIn[15]),     // spare bits of the palette colors
+        .deadLines({paletteBGIn[47], paletteBGIn[31]}),
+        .deadShade(paletteBGIn[63] ? paletteBGIn[14:0] : 15'h7FFF),
+        .deadInk(paletteBGIn[63] ? paletteBGIn[62:48] : 15'd0),
         .voltageLow(low_battery),
         .lowBattDispMode(system_control[14:13]),
         .showTimer(1'b0), // system_control[10:8] is the color temperature level
@@ -608,7 +615,6 @@ module top #(parameter ISSIMU=0)
     button_debouncer debouncer_SEL       (gClk, BTN_SEL       , BTN_SEL_filtered       );
     button_debouncer debouncer_START     (gClk, BTN_START     , BTN_START_filtered     );
 
-    wire [63:0] paletteBGIn;
     wire [63:0] paletteOBJ0In;
     wire [63:0] paletteOBJ1In;
     wire [63:0] gpd;

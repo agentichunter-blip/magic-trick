@@ -34,6 +34,8 @@
 #include "fpga_rx.h"
 #include "fpga_tx.h"
 #include "frameblend.h"
+#include "gb_look.h"
+#include "dead_lines.h"
 #include "gbc_color_temp.h"
 #include "fw.h"
 #include "osd.h"
@@ -211,6 +213,8 @@ static void register_update_callbacks(void)
     LowBattIconCtl_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
     Button_RegisterOnButtonPokeCb(FPGA_Tx_PokeButtons);
     Style_RegisterOnUpdateCb(FPGA_Tx_WritePaletteStyle);
+    GbLook_RegisterOnUpdateCb(FPGA_Tx_WritePaletteStyle);
+    DeadLines_RegisterOnUpdateCb(FPGA_Tx_WritePaletteStyle);
 }
 
 static void persist_storage_init(void)
@@ -233,6 +237,8 @@ static void persist_storage_init(void)
         [kSettingKey_StartUp]          = StartUp_ApplySetting,
         [kSettingKey_GameList]         = GameList_ApplySetting,
         [kSettingKey_GgScreen]         = GgScreen_ApplySetting,
+        [kSettingKey_GbLook]           = GbLook_ApplySetting,
+        [kSettingKey_DeadLines]        = DeadLines_ApplySetting,
         [kSettingKey_DPadCtl]          = DPadCtl_ApplySetting,
         [kSettingKey_LowBattIconCtl]   = LowBattIconCtl_ApplySetting,
         [kSettingKey_PaletteStyleID]   = Style_ApplySetting,

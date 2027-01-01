@@ -46,6 +46,9 @@ class BeginAfterTheBackupFolder(unittest.TestCase):
                     self.assertIn(app.CORE_SHORT[key].lower(), question)
                 self.assertEqual('keep what\'s installed' in question, pick is None)
                 self.assertNotIn('change', question)   # that is the home screen's link
+                # both versions, named: the firmware's alone looked like an older installer
+                self.assertIn('Installer ' + core.INSTALLER_VERSION, question)
+                self.assertIn('firmware ' + core.RELEASE, question)
 
     def test_uninstall_starts(self):
         self.assertEqual(self.begin('uninstall')[1][0], 'uninstall')
