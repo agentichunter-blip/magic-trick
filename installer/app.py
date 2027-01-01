@@ -441,6 +441,12 @@ class App:
         self.fit_window()
 
     # ---------- FPGA core picker ----------
+    def cores_sentence(self):
+        """The cores an install writes, for the question before it starts."""
+        pick = getattr(self, 'core_pick', None)
+        names = ', '.join(CORE_SHORT[k] for k in pick or core.DEFAULT_PICK)
+        return names if pick else 'KEEP WHAT\'S INSTALLED (NEW INSTALL: ' + names + ')'
+
     def cores_summary(self, width):
         """The home screen's CORES line, in lines no wider than width that never split a core's name."""
         pick = getattr(self, 'core_pick', None)
@@ -893,7 +899,7 @@ class App:
             question = ('Install Magic Trick ' + core.RELEASE + '?\n\nThe installer backs up your MCU first, then writes '
                         'Magic Trick. It takes about 15 minutes. Some steps retry a few times; that\'s normal. Keep '
                         'the Chromatic on and plugged in. Your SD card isn\'t touched.\n\nFPGA cores: ' +
-                        self.cores_summary().lower() + ', and Game Boy / Game Boy Color.')
+                        self.cores_sentence().lower() + ', and Game Boy / Game Boy Color.')
         else:
             question = ('Uninstall Magic Trick?\n\nThe installer backs up your MCU, puts back the ChroMagic FPGA and '
                         'switches back to the firmware you had before Magic Trick 1.0. About 10 minutes. To return '
