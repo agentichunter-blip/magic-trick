@@ -1165,13 +1165,28 @@ void CartStore_BootSync(void)
     uint32_t Size = 0, Head = 0;
     uint8_t Kind = 0;
     const bool SaveDue = OwnSavePending(Pending, sizeof(Pending), &Size, &Head, &Kind);
-    if (!SaveDue && !CartStore_HasGames()) return;
     if (!CartStore_CanReadCart() || !BootResume_CartridgeHeld())
     {
         if (SaveDue) DiagLog_Append("own save boot skip core=%d held=%u", (int)CoreSwitch_Current(),
                                     BootResume_CartridgeHeld() ? 1u : 0u);
         return;
     }
+    /* Look for games on any cartridge now, while its own game waits. Left to
+     * the first time the menu opens, the look restarts the game being played. */
+    xSemaphoreTake(Lock, portMAX_DELAY);
+    if (!Scanned)
+    {
+        CartHeld = true; /* borrow the start-up hold: the cartridge is already in maintenance */
+        for (unsigned Attempt = 0; Attempt < 4 && !Scanned; ++Attempt)
+        {
+            if (Attempt) vTaskDelay(pdMS_TO_TICKS(50));
+            Scanned = WithCart(ScanFn, NULL) == ESP_OK && !ScanBlank;
+        }
+        CartHeld = false;
+        if (Scanned) SaveDirectory();
+    }
+    xSemaphoreGive(Lock);
+    if (!SaveDue && !CartStore_HasGames()) return;
     sdmmc_card_t *pCard = NULL;
     const esp_err_t Mounted = SDCard_Mount(&pCard);
     if (Mounted != ESP_OK)
@@ -1179,7 +1194,7 @@ void CartStore_BootSync(void)
         if (SaveDue) DiagLog_Append("own save boot storage=%s", esp_err_to_name(Mounted));
         return;
     }
-    CartHeld = true; /* borrow the start-up hold: the cartridge is already in maintenance */
+    CartHeld = true;
     if (SaveDue)
     {
         DiagLog_Append("own save boot sync");
@@ -1188,7 +1203,6 @@ void CartStore_BootSync(void)
     /* Box art for the menu on this storage (e.g. a card just put in): the
      * cartridge is held anyway, so no game restarts for it. */
     xSemaphoreTake(Lock, portMAX_DELAY);
-    if (!Scanned) { Scanned = WithCart(ScanFn, NULL) == ESP_OK; if (Scanned) SaveDirectory(); }
     const bool Missing = Scanned && ArtMissingLocked();
     if (Missing) (void)WithCart(SyncArtFn, NULL);
     xSemaphoreGive(Lock);

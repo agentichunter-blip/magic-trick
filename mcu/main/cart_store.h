@@ -110,8 +110,9 @@ bool CartStore_OwnGame(char *pPath, size_t Size);
  *  - Export (GB core, storage mounted): pSavePath back onto the chip, if
  *    the cartridge is still the same game; clears the record. Called when
  *    the game stops.
- *  - BootSync: the start-up hold is on (main, before releasing it): export a
- *    write-back left over from a game switched off mid-play, and copy any
+ *  - BootSync: the start-up hold is on (main, before releasing it): look for
+ *    games on the cartridge (so that opening the menu later needn't, which
+ *    would restart the cartridge's game), export a write-back left over from a game switched off mid-play, and copy any
  *    box art the storage now mounted is missing (a card just put in). */
 esp_err_t CartStore_OwnSaveImport(const char *pSavePath, uint32_t Size);
 esp_err_t CartStore_OwnSaveExport(const char *pSavePath);
