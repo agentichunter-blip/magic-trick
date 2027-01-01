@@ -177,13 +177,46 @@ static esp_err_t CartridgePresent(bool *Present, bool *pMagicTrick, bool HoldCar
     return *Present ? CheckPhysicalHeader(Present, pMagicTrick, HoldCartridge) : ESP_OK;
 }
 
+/* What kept the power-on check from looking at the cartridge, for the log. */
+enum { kRefused_PCSetting = 1, kRefused_PCMode = 2, kRefused_Game = 4, kRefused_Menu = 8, kRefused_Session = 16 };
+static unsigned CheckRefused;
+
 BootResumeCartridge_t BootResume_CheckCartridge(void)
 {
     BootResumeCartridge_t Cartridge = {ESP_ERR_INVALID_STATE, true, false};
+    HeaderReads = 0;
+    CheckRefused = (PCBackup_IsEnabled() ? kRefused_PCSetting : 0) |
+                   (CartBackup_IsPCModeActive() ? kRefused_PCMode : 0) |
+                   (VirtualCart_IsBusy() || VirtualCart_IsActive() ? kRefused_Game : 0) |
+                   (OSD_IsVisible() ? kRefused_Menu : 0);
     if (Interrupted()) return Cartridge;
     PwrMgr_InhibitSleep();
     Cartridge.Result = CartridgePresent(&Cartridge.Present, &Cartridge.MagicTrick, true);
+    if (Cartridge.Result == ESP_ERR_INVALID_STATE) CheckRefused |= kRefused_Session;
     PwrMgr_AllowSleep();
+    return Cartridge;
+}
+
+/* The power-on check was refused before it reached the cartridge, for a reason
+ * that is gone by now (2026-12-31: a Magic Trick cart opened the menu instead
+ * of starting its game). Look now. The probe restarts a plain cartridge's game,
+ * which beats the menu opening over it; a check that did reach the cartridge
+ * and failed is not repeated. */
+static BootResumeCartridge_t CheckAgain(void)
+{
+    BootResumeCartridge_t Cartridge = {ESP_ERR_INVALID_STATE, true, false};
+    for (unsigned Attempt = 0; Attempt < 2 && Cartridge.Result == ESP_ERR_INVALID_STATE; ++Attempt)
+    {
+        if (Attempt)
+        {
+            /* A maintenance session nobody here owns: end it. */
+            CartLinkResponse_t Reply = {0};
+            const bool Bulk = CartBulk_Begin() == ESP_OK;
+            (void)CartLink_Transaction(kCartLinkOp_Exit, 0, 0, &Reply);
+            if (Bulk) CartBulk_End();
+        }
+        Cartridge.Result = CartridgePresent(&Cartridge.Present, &Cartridge.MagicTrick, false);
+    }
     return Cartridge;
 }
 
@@ -390,6 +423,12 @@ static SkipWindow_t SkipWindow(const char *pTag)
  * or a failed load). */
 static bool BootCartGame(void)
 {
+    /* The FPGA may not have said which core it is yet. */
+    for (unsigned Poll = 0; Poll < 100 && !CoreSwitch_IsSupported(); ++Poll)
+    {
+        if (Poll % 10 == 0) FPGA_Tx_RequestFWVer();
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
     if (!CoreSwitch_IsCore(kCoreSystem_GB)) { CART_DIAG("BOOT_CART skip=core"); return true; }
     const SkipWindow_t Window = SkipWindow("BOOT_CART");
     if (Window != kWindowClear) CART_DIAG("BOOT_CART window=%s", Window == kWindowSkip ? "skip" : "interrupted");
@@ -468,8 +507,16 @@ void BootResume_Run(const BootResumeCartridge_t *Cartridge)
         goto Fallback;
     }
     if (Cartridge && (Cartridge->Result != ESP_OK || (Cartridge->Present && HeaderReads > 1)))
-        CART_DIAG("BOOT_CART check=%s reads=%u first=%02x magic_trick=%d", esp_err_to_name(Cartridge->Result),
-                  HeaderReads, HeaderFirst, Cartridge->MagicTrick ? 1 : 0);
+        CART_DIAG("BOOT_CART check=%s reads=%u first=%02x magic_trick=%d refused=%02x", esp_err_to_name(Cartridge->Result),
+                  HeaderReads, HeaderFirst, Cartridge->MagicTrick ? 1 : 0, CheckRefused);
+    BootResumeCartridge_t Again;
+    if (Cartridge && Cartridge->Result == ESP_ERR_INVALID_STATE && HeaderReads == 0)
+    {
+        Again = CheckAgain();
+        Cartridge = &Again;
+        CART_DIAG("BOOT_CART again=%s present=%d magic_trick=%d", esp_err_to_name(Again.Result),
+                  Again.Present ? 1 : 0, Again.MagicTrick ? 1 : 0);
+    }
     bool Present = Cartridge ? Cartridge->Present : true;
     esp_err_t Result = Cartridge ? Cartridge->Result : ESP_ERR_INVALID_STATE;
     if (Result != ESP_OK) { printf("BOOT_RESUME skip=cartridge_unknown\n"); goto Fallback; }

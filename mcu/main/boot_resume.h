@@ -27,7 +27,8 @@ bool BootResume_CartridgeHeld(void);
  * the game runs (or leaves the menu up when it falls back). */
 bool BootResume_ShowSwitchCard(void (*Hide)(void));
 /* Use the early result after UI, console and power task are ready. An unknown
- * result falls back to the menu rather than probing a running cartridge late. */
+ * result falls back to the menu rather than probing a running cartridge late,
+ * unless the early check was refused before it could look at the cartridge. */
 void BootResume_Run(const BootResumeCartridge_t *Cartridge);
 /* Power-on intro. Call after LVGL/display setup but before the LVGL timer
  * task starts drawing. Present() must send Frame to the OSD and return once

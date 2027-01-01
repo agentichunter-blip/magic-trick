@@ -20,6 +20,9 @@ esp_err_t CoreSwitch_TakePendingTarget(char *Path,uint8_t *Hops,CoreSystem_t *Ta
 bool CoreSwitch_IsTarget(bool GG) { (void)GG;return SwitchTarget; }
 bool CoreSwitch_IsCore(CoreSystem_t S) { (void)S;return SwitchTarget; }
 CoreSystem_t CoreSwitch_SystemForPath(const char *P) { (void)P;return kCoreSystem_GB; }
+static unsigned UnknownCore, VersionRequests;   /* polls until the FPGA has named its core */
+bool CoreSwitch_IsSupported(void) { if(UnknownCore) { --UnknownCore; return false; } return true; }
+void FPGA_Tx_RequestFWVer(void) { ++VersionRequests; }
 static unsigned Continues;
 esp_err_t CoreSwitch_ContinueTo(const char *P,uint8_t H,CoreSystem_t T) { (void)P;(void)H;(void)T;++Continues;return ESP_ERR_INVALID_STATE; }
 bool CoreSwitch_HasPending(void) { return SwitchPath[0]!=0; }
@@ -64,6 +67,7 @@ static void CardHide(void) { ++CardHides; }
 static uint16_t Held;
 static bool Bulk, Entered, ReadFailed, ExitFailed, UnstableHeader;
 static uint8_t EmptyValue;
+static bool StaleSession, StuckSession;   /* a maintenance session left open in the FPGA */
 static unsigned PowerAt, FailReads;   /* reads before the slot has power (zeros), failed reads first */
 /* A dedicated Magic Trick cart and its directory (games on it). */
 static bool MagicCart; static size_t CartGames; static unsigned DirectoryReads;
@@ -79,7 +83,7 @@ esp_err_t CartLink_Transaction(CartLinkOperation_t Op,uint16_t Address,uint8_t V
     assert(Bulk && Address==0 && Value==0);
     *Reply=(CartLinkResponse_t){0};
     if(Op==kCartLinkOp_Enter) { assert(!Entered); Entered=true; ++Enters; }
-    else { assert(Op==kCartLinkOp_Exit); Entered=false; ++Exits; if(ExitFailed) return ESP_ERR_TIMEOUT; }
+    else { assert(Op==kCartLinkOp_Exit); Entered=false; ++Exits; StaleSession=StuckSession; if(ExitFailed) return ESP_ERR_TIMEOUT; }
     return ESP_OK;
 }
 esp_err_t CartBulk_ReadBlock(uint16_t Address,uint8_t Data[kCartBulkBlockSize]) {
@@ -136,7 +140,7 @@ esp_err_t CartLink_TransactionOnce(CartLinkOperation_t Op,uint16_t Address,uint8
     assert(Op==kCartLinkOp_Ping && Address==0 && Value==0); ++Pings;
     if(UnknownCart) return ESP_ERR_TIMEOUT;
     if(Pings>=InsertAt) Present=true;
-    *Reply=(CartLinkResponse_t){.Count=BadReply ? 3 : 4,.Data={0,2,3,10}};
+    *Reply=(CartLinkResponse_t){.Count=BadReply ? 3 : 4,.Data={0,StaleSession?3:2,3,10}};
     return ESP_OK;
 }
 static void Reset(void) {
@@ -146,7 +150,7 @@ static void Reset(void) {
     NoButtons=RequestFailed=FailLoad=FailLoadOnce=FailStart=ManualMenu=ManualLoad=false;
     Starts=Pings=ButtonRequests=MenuOpens=Sequence=Clock=0; Held=0;
     BAt=InsertAt=~0u; BReleaseAt=15; AckAt=0; PulseRejected=false; ReadFailed=ExitFailed=UnstableHeader=false; EmptyValue=0xf0; PowerAt=FailReads=0; HeaderReads=Enters=Exits=0; MagicCart=false; CartGames=1; DirectoryReads=0; strcpy(Stored,Game); StartedPath[0]=0; StartUpMenu=false;
-    CardMode=false; CardPulses=CardHides=0;
+    CardMode=false; CardPulses=CardHides=0; StaleSession=StuckSession=false; UnknownCore=VersionRequests=0;
 }
 static void Run(void) {
     const BootResumeCartridge_t Cartridge=BootResume_CheckCartridge();
@@ -288,7 +292,23 @@ int main(void) {
     Reset(); Cartridge=BootResume_CheckCartridge(); Visible=true;
     BootResume_Run(&Cartridge); assert(Pings==1 && Enters==1 && !Starts && !MenuOpens && !SleepLocks);
     Reset(); PC=true; Cartridge=BootResume_CheckCartridge(); PC=false;
-    BootResume_Run(&Cartridge); assert(!Pings && !Enters && !Starts && MenuOpens==1 && !SleepLocks);
+    BootResume_Run(&Cartridge); assert(Pings && Enters==2 && Starts==1 && !MenuOpens && !SleepLocks);
+
+    /* A check refused at power-on for a reason that is gone later is made then
+     * (2026-12-31: the menu opened instead of the cart's game). */
+    Reset(); Present=MagicCart=true; Visible=true; Cartridge=BootResume_CheckCartridge(); Visible=false;
+    assert(Cartridge.Result==ESP_ERR_INVALID_STATE && !Pings);
+    BootResume_Run(&Cartridge); assert(Starts==1 && !strcmp(StartedPath,"/cart/Sonic.gg") && !MenuOpens && !Entered && !SleepLocks);
+    Reset(); Present=true; Visible=true; Cartridge=BootResume_CheckCartridge(); Visible=false;
+    BootResume_Run(&Cartridge); assert(!Starts && !MenuOpens && Enters==1 && Exits==1 && !SleepLocks);   /* a plain cart runs */
+    /* ...and a session left open in the FPGA is ended first; one that can't be opens the menu. */
+    Reset(); Present=MagicCart=true; StaleSession=true; Run();
+    assert(Starts==1 && !strcmp(StartedPath,"/cart/Sonic.gg") && !MenuOpens && Enters==1 && Exits==2 && !SleepLocks);
+    Reset(); Present=MagicCart=true; StaleSession=StuckSession=true; Skipped(); assert(MenuOpens==1 && !Enters);
+    /* The user in the menu keeps priority. */
+    Reset(); Present=MagicCart=true; Visible=true; Skipped(); assert(!Pings && !MenuOpens);
+    /* The FPGA names its core late. */
+    Reset(); Present=MagicCart=true; UnknownCore=30; Run(); assert(Starts==1 && !MenuOpens && VersionRequests==3);
 
     /* A start-up continuing a core switch: the card opens the overlay, the
      * load still runs under it, and the overlay closes over the game. */
