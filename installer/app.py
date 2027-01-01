@@ -432,7 +432,8 @@ class App:
             words = tk.Frame(tile, bg=PANEL); words.pack(side='left', fill='x', expand=True, padx=16, pady=7)
             self.label(words, 'CARTRIDGE', self.f_pixel, AMBER).pack(anchor='w')
             self.label(words, 'Back up a rewritable Game Boy cart (ModRetro carts, most flash carts) and put Game '
-                       'Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Arduboy, CHIP-8 and Game Boy games on it, with box '
+                       'Gear, Master System, SG-1000, NES, Lynx, Atari 2600, 5200 and 7800, Arduboy, CHIP-8, Neo Geo Pocket, '
+                       'PICO-8 and Game Boy games on it, with box '
                        'art. No SD card needed to play them.', self.f_body, MUTED,
                        wrap=600).pack(anchor='w', pady=(3, 0))
             PixelButton(tile, 'OPEN ▶', self.show_cartridge, self.f_pixel, 'secondary').pack(side='right', padx=16)
@@ -1174,7 +1175,8 @@ class App:
                     'secondary').pack(side='right', padx=(0, 8))
         if state:
             return self.cart_editor(state)
-        self.label(self.screen, 'Put Game Gear, Master System, SG-1000, NES, Lynx, Atari 2600, Arduboy, CHIP-8 and Game Boy games on a '
+        self.label(self.screen, 'Put Game Gear, Master System, SG-1000, NES, Lynx, Atari 2600, 5200 and 7800, Arduboy, CHIP-8, '
+                   'Neo Geo Pocket, PICO-8 and Game Boy games on a '
                    'rewritable Game Boy cart: a ModRetro cart or '
                    'most flash carts. A Chromatic with Magic '
                    'Trick lists them under Games > Cartridge and plays them, even without an SD card. First the '
