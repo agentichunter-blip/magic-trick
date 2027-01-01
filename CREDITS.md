@@ -17,6 +17,7 @@ The upstream acknowledgments in [NOTICE](NOTICE) are retained:
 - [Gameboy for MiST contributors](https://github.com/mist-devel/gameboy), from which the MiSTer core was ported.
 - [SameBoy contributors](https://github.com/LIJI32/SameBoy/), whose boot ROM sources were adapted upstream; their MIT notices remain in the relevant source files.
 - **rayjt9**, credited upstream for boot ROM palette improvements.
+- **kathoc**'s [brickboy-dmg-fpgacore](https://github.com/kathoc/brickboy-dmg-fpgacore) (GPL-3.0-or-later), a core that models the original Game Boy's screen: 1989 MODE's lightest shade uses a value it measured on a real unit, and DEAD LINES follows its findings on how worn screens fail. The code for both was written for this project.
 - **GOWIN Semiconductor**, acknowledged in the upstream FPGA notices.
 - **Jakub Cabal**, whose [UART](https://github.com/jakubcabal/uart-for-fpga) is in the Chromatic FPGA design (MIT, notice in [NOTICE](NOTICE)).
 
