@@ -1,5 +1,4 @@
 #include "cart_bulk.h"
-#include "core_switch.h"
 
 #include "cart_link.h"
 #include "esp_attr.h"
@@ -899,11 +898,8 @@ esp_err_t CartBulk_ReadRangeAbort(void)
         return ESP_OK;
     }
     CartLinkResponse_t Response = {0};
-    esp_err_t Result = CartLink_Transaction(kCartLinkOp_ReadRange, 0, 0,
+    const esp_err_t Result = TransactionOk(kCartLinkOp_ReadRange, 0, 0,
                                             &Response);
-    /* 4 = nothing left to end: a repeat of this request after a lost answer. */
-    if (Result == ESP_OK && Response.Status != 0 && Response.Status != 4)
-        Result = ESP_ERR_INVALID_RESPONSE;
     if (Result == ESP_OK)
     {
         StreamActive = false;
@@ -1061,32 +1057,15 @@ esp_err_t CartBulk_CartExit(void)
     return TransactionOk(kCartLinkOp_Exit, 0, 0, &Response);
 }
 
-/* Several blocks of the bank at 0x4000 in one request (every block has its CRC). */
-static esp_err_t ReadCartRange(uint32_t Offset, uint8_t *pData, uint32_t Blocks)
-{
-    esp_err_t Result = CartBulk_ReadRangeBegin((uint16_t)(0x4000u + (Offset & 0x3fffu)), (uint8_t)Blocks);
-    for (uint32_t i = 0; Result == ESP_OK && i < Blocks; ++i)
-        Result = CartBulk_ReadRangeNext(pData + i * kCartBulkBlockSize);
-    if (Result != ESP_OK)
-    {
-        (void)CartBulk_ReadRangeAbort();
-        return Result;
-    }
-    /* End the stream with a request the engine answers, not with the last block's
-     * acknowledgement alone: nothing repeats that one if it is lost, and the
-     * engine then refuses the next bank change (op3_status7, 2026-12-31). */
-    return CartBulk_ReadRangeAbort();
-}
-
 esp_err_t CartBulk_ReadCart(uint32_t Offset, uint8_t *pData, uint32_t Blocks)
 {
     if (!SessionActive || pData == NULL || (Offset & (kCartBulkBlockSize - 1u)) ||
         Offset + Blocks * kCartBulkBlockSize > (uint32_t)kCartBulkMaxCart)
         return ESP_ERR_INVALID_ARG;
-    /* Ranges only in the Game Boy core: the Game Gear core's engine returns
-     * 0xFF for them, while ReadBlock works in every core. A range that fails
-     * is read again block by block. */
-    bool Ranges = CoreSwitch_IsCore(kCoreSystem_GB);
+    /* Single-block reads: the Game Gear core's engine returns 0xFF for
+     * streamed ranges (ReadRange), while ReadBlock works in every core. And with
+     * the menu closed the FPGA's answers get lost now and then: a block is simply
+     * asked for again, a range failed the load (3 of 3 automatic starts, 2026-12-31). */
     uint32_t Selected = UINT32_MAX;
     while (Blocks)
     {
@@ -1099,19 +1078,6 @@ esp_err_t CartBulk_ReadCart(uint32_t Offset, uint8_t *pData, uint32_t Blocks)
             ESP_RETURN_ON_ERROR(TransactionOk(kCartLinkOp_Write, 0x2000, (uint8_t)Bank, &Response),
                                 TAG, "bank low");
             Selected = Bank;
-        }
-        const uint32_t InBank = (0x4000u - (Offset & 0x3fffu)) / kCartBulkBlockSize;
-        const uint32_t Count = Blocks < InBank ? Blocks : InBank;
-        if (Ranges && Count > 1)
-        {
-            if (ReadCartRange(Offset, pData, Count) == ESP_OK)
-            {
-                pData += Count * kCartBulkBlockSize;
-                Offset += Count * kCartBulkBlockSize;
-                Blocks -= Count;
-                continue;
-            }
-            Ranges = false;
         }
         ESP_RETURN_ON_ERROR(CartBulk_ReadBlock((uint16_t)(0x4000u + (Offset & 0x3fffu)), pData), TAG, "cart block");
         pData += kCartBulkBlockSize;

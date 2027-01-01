@@ -7,7 +7,7 @@ endif()
 
 idf_component_register(
     SRCS ${WIFI_SOURCES}
-        "main.c" "gfx.c" "fpga_tx.c" "fpga_rx.c" "fpga_common.c" "pwrmgr.c"
+        "main.c" "gfx.c" "fpga_tx.c" "fpga_rx.c" "fpga_decode.c" "fpga_common.c" "pwrmgr.c"
         "sd_card.c" "sd_list.c" "sd_publish.c" "cart_link.c" "cart_bulk.c" "cart_mapper.c" "cart_rtc.c"
         "native_state_control.c" "native_state_shortcuts.c" "color_temp_hotkey.c"
         "cart_backup.c" "cart_store.c" "cart_banks.c" "virtual_cart.c" "lynx_hle.c" "diag_log.c" "state_save_branch.c" "state_file.c" "rom_browser.c" "pc_backup.c" "pc_sd.c" "pc_connect.c" "pc_connect_proto.c"

@@ -303,3 +303,8 @@ foreach(TEST cart_core_switch_test gg_load_test native_gg_state_test native_stat
   target_sources(${TEST} PRIVATE pico8_state_stubs.c)
   target_include_directories(${TEST} PRIVATE "${FW_ROOT}/main")
 endforeach()
+add_executable(fpga_decode_test fpga_decode_test.c "${FW_ROOT}/main/fpga_decode.c" "${FW_ROOT}/components/crc/crc8_sae_j1850.c")
+target_include_directories(fpga_decode_test PRIVATE "stubs" "${FW_ROOT}/main" "${FW_ROOT}/components/crc")
+target_compile_options(fpga_decode_test PRIVATE -UNDEBUG -fsanitize=address,undefined)
+target_link_options(fpga_decode_test PRIVATE -fsanitize=address,undefined)
+add_test(NAME fpga_decode COMMAND fpga_decode_test)
