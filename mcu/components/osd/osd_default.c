@@ -20,6 +20,7 @@
 #include "display/low_batt_icon_ctl.h"
 #include "display/screen_transit_ctl.h"
 #include "display/lynx_stretch.h"
+#include "display/gg_screen.h"
 #include "palette/custom_palettes.h"
 #include "system/startup_mode.h"
 #include "system/game_list_mode.h"
@@ -248,6 +249,21 @@ static void CreateMenuDisplay(lv_obj_t *const pScreen)
     if ((eResult = Tab_AddItem(pList, &LynxStretch, pScreen)) != kOSD_Result_Ok)
     {
         ESP_LOGE(TAG, "%s tab item init failed %d", LynxStretch.Widget.Name, eResult);
+        return;
+    }
+
+    static TabItem_t GgScreen = {
+        .Widget = {
+            .Name = "GG SCREEN",   /* Game Gear games only */
+            .fnDraw = GgScreen_Draw,
+            .fnOnButton = GgScreen_OnButton,
+            .fnOnTransition = GgScreen_OnTransition,
+        },
+    };
+
+    if ((eResult = Tab_AddItem(pList, &GgScreen, pScreen)) != kOSD_Result_Ok)
+    {
+        ESP_LOGE(TAG, "%s tab item init failed %d", GgScreen.Widget.Name, eResult);
         return;
     }
 

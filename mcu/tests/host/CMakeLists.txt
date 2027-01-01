@@ -165,6 +165,9 @@ target_link_options(wifi_http_test PRIVATE ${DEAD_STRIP})
 target_link_libraries(wifi_http_test PRIVATE lvgl_host m)
 add_test(NAME wifi_http COMMAND wifi_http_test)
 target_sources(osd_test PRIVATE "${FW_ROOT}/components/osd/system/wifi_files_ui.c")
+target_sources(osd_test PRIVATE "${FW_ROOT}/components/osd/display/gg_screen.c" "${FW_ROOT}/components/osd/display/lynx_stretch.c"
+  "${FW_ROOT}/components/images/img_option_en.c" "${FW_ROOT}/components/images/img_option_dis.c")
+target_include_directories(osd_test PRIVATE "${FW_ROOT}/components/osd/display")
 
 target_compile_definitions(osd_test PRIVATE CONFIG_CHROMAGIC_WIFI_FILES=1)
 add_executable(wifi_credentials_test wifi_credentials_test.c)

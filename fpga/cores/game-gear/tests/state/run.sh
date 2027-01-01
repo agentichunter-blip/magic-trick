@@ -26,6 +26,11 @@ verilator --cc --exe --build -CFLAGS "-std=c++17 -O2" -j 8 --top-module gg_video
  --Mdir "$out/obj_video" "$core/board-rtl/gg_video_bridge.sv" "$core/board-rtl/gg_async_fifo.sv" \
  "$here/video_bridge_test.cpp" > "$out/build_video.log" 2>&1
 "$out/obj_video/Vgg_video_bridge"
+# Game Gear 4:3 picture against a separate model, with mode switches and freezes.
+verilator --cc --exe --build -CFLAGS "-std=c++17 -O2" -j 8 --top-module gg_video_bridge -Wno-fatal -Wno-lint -Wno-style \
+ --Mdir "$out/obj_43" "$core/board-rtl/gg_video_bridge.sv" "$core/board-rtl/gg_async_fifo.sv" \
+ "$here/video_43_test.cpp" > "$out/build_43.log" 2>&1
+"$out/obj_43/Vgg_video_bridge"
 # Battery save: import at start, live cartridge RAM reads, dirty flag.
 verilator --cc --exe --build -CFLAGS "-std=c++17 -O2" -MAKEFLAGS "OPT_FAST=-O2" -j 8 \
  --top-module gg_ss_sim_top -Wno-fatal -Wno-lint -Wno-style --Mdir "$out/obj_cart" \

@@ -9,6 +9,8 @@ esp_err_t VirtualCart_Start(const char *pPath);
 esp_err_t VirtualCart_Stop(void);
 bool VirtualCart_IsActive(void);
 bool VirtualCart_IsBusy(void);
+/* The last game handed to the FPGA is a Game Gear game (not Master System or SG-1000). */
+bool VirtualCart_IsGameGearPicture(void);
 
 esp_err_t VirtualCart_RegisterConsoleCommands(void);
 

@@ -54,6 +54,7 @@ static bool CoreDirty, NoCard;
 static uint16_t SnapSequence;
 static unsigned Snapshots;
 
+void FPGA_Tx_SendSysCtl(void) {}
 bool CoreSwitch_IsSupported(void) { return true; }
 bool CoreSwitch_IsTarget(bool GG) { (void)GG; return false; }
 bool CoreSwitch_IsCore(CoreSystem_t S) { return S == kCoreSystem_Pico8; }

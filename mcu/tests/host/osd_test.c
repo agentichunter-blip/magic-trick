@@ -14,6 +14,9 @@
 #include "preview_format.h"
 #include "battery.h"
 #include "mutex.h"
+#include "settings.h"
+#include "gg_screen.h"
+#include "lynx_stretch.h"
 
 static OSD_Widget_t BatteryWidget;
 static uint16_t HeldBits;
@@ -34,6 +37,9 @@ int64_t esp_timer_get_time(void) { return (int64_t)ClockMs * 1000; }
 bool OSD_IsVisible(void) { return MenuVisible; }
 static bool TestListOnly;   /* GAME LIST setting (game_list_mode.c isn't linked here) */
 bool GameList_IsListOnly(void) { return TestListOnly; }
+static unsigned PictureUpdates,SavedValue;static SettingKey_t SavedKey;
+static void PictureUpdated(void) { ++PictureUpdates; }
+OSD_Result_t Settings_Update(const SettingKey_t Key, const uint32_t Value) { SavedKey=Key; SavedValue=Value; return kOSD_Result_Ok; }
 static const char *Names[] = {"Bomberman.gb", "Kirby.gb", "Links_Awakening_DX_An_Extra_Long_Backup_Name.gbc", "Mario.gb", "Pokemon_Crystal.gbc", "Pokemon_Gold.gbc", "Zelda_An_Extra_Long_Backup_Filename_For_Scrolling.gbc"};
 static size_t Count = 7;
 static int Opens, Closes, Starts;
@@ -976,17 +982,41 @@ int main(void) {
     Menu.fnOnButton(kButton_B,kButtonState_Pressed,NULL);DrawScreen(&Menu,Screen);
     assert(!WifiFilesUI_IsOpen() && WifiFilesUI_IsBusy());
     Menu.fnOnTransition(NULL);
-    /* The Display tab's six rows: every name fits left of the divider, and the
+    /* The Display tab's seven rows: every name fits left of the divider, and the
      * divider stays inside the menu frame. */
     {
         TabCollection_t DisplayList={0};sys_dlist_init(&DisplayList.WidgetList);
-        TabItem_t DisplayItems[6]={0};
-        const char *DisplayNames[]={"FRAME BLEND","STREAMING","TRANSITIONS","SCREEN FIT","LOW BATTERY","GAME LIST"};
-        for(unsigned I=0;I<6;I++){DisplayItems[I].Widget.Name=DisplayNames[I];assert(Tab_AddItem(&DisplayList,&DisplayItems[I],Screen)==kOSD_Result_Ok);}
+        TabItem_t DisplayItems[7]={0};
+        const char *DisplayNames[]={"FRAME BLEND","STREAMING","TRANSITIONS","SCREEN FIT","GG SCREEN","LOW BATTERY","GAME LIST"};
+        for(unsigned I=0;I<7;I++){DisplayItems[I].Widget.Name=DisplayNames[I];assert(Tab_AddItem(&DisplayList,&DisplayItems[I],Screen)==kOSD_Result_Ok);}
         DisplayList.pCurrent=&DisplayItems[2];SystemTab->Menu=&DisplayList;
+        DisplayItems[4].Widget.fnDraw=GgScreen_Draw;DisplayItems[4].Widget.fnOnButton=GgScreen_OnButton;DisplayItems[4].Widget.fnOnTransition=GgScreen_OnTransition;
         DrawScreen(&Menu,Screen);Snapshot("display-list");
-        for(unsigned I=0;I<6;I++){lv_obj_update_layout(DisplayItems[I].DataObj);   /* left of the divider at x=72 */
+        for(unsigned I=0;I<7;I++){lv_obj_update_layout(DisplayItems[I].DataObj);   /* left of the divider at x=72 */
             assert(lv_obj_get_x(DisplayItems[I].DataObj)+lv_obj_get_width(DisplayItems[I].DataObj)<=71);}
+        /* The last row stays inside the menu frame, like System's eight rows. */
+        assert(lv_obj_get_y(DisplayItems[6].DataObj)+lv_obj_get_height(DisplayItems[6].DataObj)<=7+35+8*11);
+        Menu.fnOnTransition(NULL);
+        /* GG SCREEN: FULL by default, saved and sent when changed; SCREEN FIT has
+         * no say in a Game Gear game, and GG SCREEN none in any other. */
+        unsigned Sent=PictureUpdates;GgScreen_RegisterOnUpdateCb(PictureUpdated);
+        DisplayList.pCurrent=&DisplayItems[4];DrawScreen(&Menu,Screen);Snapshot("gg-screen-full");
+        assert(VisibleText(Screen,"FULL") && VisibleText(Screen,"4:3"));
+        SettingValue_t Stretch={.eType=kSettingDataType_U8,.U8=1};
+        assert(!GgScreen_PictureBit(true) && !GgScreen_PictureBit(false));
+        assert(LynxStretch_ApplySetting(&Stretch)==kOSD_Result_Ok);
+        assert(!GgScreen_PictureBit(true) && GgScreen_PictureBit(false));
+        assert(GgScreen_OnButton(kButton_Start,kButtonState_Pressed,NULL)==kOSD_Result_Ok && PictureUpdates==Sent);
+        assert(GgScreen_OnButton(kButton_A,kButtonState_Pressed,NULL)==kOSD_Result_Ok && PictureUpdates==Sent+1);
+        assert(SavedKey==kSettingKey_GgScreen && SavedValue==1 && GgScreen_PictureBit(true));
+        DrawScreen(&Menu,Screen);Snapshot("gg-screen-4x3");
+        Stretch.U8=0;assert(LynxStretch_ApplySetting(&Stretch)==kOSD_Result_Ok);
+        assert(GgScreen_PictureBit(true) && !GgScreen_PictureBit(false));
+        assert(GgScreen_OnButton(kButton_B,kButtonState_Pressed,NULL)==kOSD_Result_Ok && SavedValue==0 && !GgScreen_PictureBit(true));
+        SettingValue_t Stored={.eType=kSettingDataType_U8,.U8=1};
+        assert(GgScreen_ApplySetting(&Stored)==kOSD_Result_Ok && GgScreen_PictureBit(true));
+        Stored.U8=7;assert(GgScreen_ApplySetting(&Stored)==kOSD_Result_Ok && !GgScreen_PictureBit(true));
+        Stored.eType=kSettingDataType_U32;assert(GgScreen_ApplySetting(&Stored)!=kOSD_Result_Ok);
         Menu.fnOnTransition(NULL);
     }
     /* Exercise the shipped seven-row System layout and actual native panel. */

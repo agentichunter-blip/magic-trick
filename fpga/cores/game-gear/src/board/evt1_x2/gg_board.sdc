@@ -76,6 +76,18 @@ set_multicycle_path -through [get_pins {u_emu_system_top/core/ram_ram_*/DO* u_em
 # the Z80 also have two cycles. Input and VDP paths keep one cycle.
 set_multicycle_path -from [get_regs {u_emu_system_top/core/core_0/mapper_banking/* u_emu_system_top/core/core_0/mapper_detect_inst/* u_emu_system_top/core/core_0/n1042_s*}] -to [get_regs {u_emu_system_top/core/core_0/z80_inst/* u_emu_system_top/core/core_0/z80_inst/u0/* u_emu_system_top/core/core_0/z80_inst/u0/regs/* u_emu_system_top/core/core_0/z80_inst/u0/alu/* u_emu_system_top/core/core_0/z80_inst/u0/mcode/*}] -setup -end 2
 set_multicycle_path -from [get_regs {u_emu_system_top/core/core_0/mapper_banking/* u_emu_system_top/core/core_0/mapper_detect_inst/* u_emu_system_top/core/core_0/n1042_s*}] -to [get_regs {u_emu_system_top/core/core_0/z80_inst/* u_emu_system_top/core/core_0/z80_inst/u0/* u_emu_system_top/core/core_0/z80_inst/u0/regs/* u_emu_system_top/core/core_0/z80_inst/u0/alu/* u_emu_system_top/core/core_0/z80_inst/u0/mcode/*}] -hold -end 1
+# Memory control register ($3E, media_control, netlist n1043) and the cartridge
+# RAM's output select register: written within one cycle of a CPU step, read by
+# the CPU on a later one (about 19 cycles apart).
+set_multicycle_path -from [get_regs {u_emu_system_top/core/core_0/n1043_*_s* u_emu_system_top/core/gowin_diSel_reg_nvram*}] -to [get_regs {u_emu_system_top/core/core_0/z80_inst/* u_emu_system_top/core/core_0/z80_inst/u0/* u_emu_system_top/core/core_0/z80_inst/u0/regs/* u_emu_system_top/core/core_0/z80_inst/u0/alu/* u_emu_system_top/core/core_0/z80_inst/u0/mcode/*}] -setup -end 2
+set_multicycle_path -from [get_regs {u_emu_system_top/core/core_0/n1043_*_s* u_emu_system_top/core/gowin_diSel_reg_nvram*}] -to [get_regs {u_emu_system_top/core/core_0/z80_inst/* u_emu_system_top/core/core_0/z80_inst/u0/* u_emu_system_top/core/core_0/z80_inst/u0/regs/* u_emu_system_top/core/core_0/z80_inst/u0/alu/* u_emu_system_top/core/core_0/z80_inst/u0/mcode/*}] -hold -end 1
+# The ROM cache's hit (ROM address -> tag compare -> rom_ready) reaches the
+# mapper's last_read_addr (n6811) and the freeze flag only through cpu_step, which
+# needs the CPU clock enable. The sources move at a CPU step or the cycle after
+# it, and the next enable is about 19 cycles away, so two cycles are safe.
+# The cache's own registers keep their single-cycle requirement.
+set_multicycle_path -from [get_regs {u_emu_system_top/core/core_0/z80_inst/* u_emu_system_top/core/core_0/z80_inst/u0/* u_emu_system_top/core/core_0/z80_inst/u0/regs/* u_emu_system_top/core/core_0/z80_inst/u0/alu/* u_emu_system_top/core/core_0/z80_inst/u0/mcode/* u_emu_system_top/core/core_0/mapper_banking/* u_emu_system_top/core/core_0/n1042_s* u_emu_system_top/core/core_0/n1043_*_s*}] -to [get_regs {u_emu_system_top/core/core_0/mapper_banking/n6811_*_s* u_emu_system_top/core/frozen_s*}] -setup -end 2
+set_multicycle_path -from [get_regs {u_emu_system_top/core/core_0/z80_inst/* u_emu_system_top/core/core_0/z80_inst/u0/* u_emu_system_top/core/core_0/z80_inst/u0/regs/* u_emu_system_top/core/core_0/z80_inst/u0/alu/* u_emu_system_top/core/core_0/z80_inst/u0/mcode/* u_emu_system_top/core/core_0/mapper_banking/* u_emu_system_top/core/core_0/n1042_s* u_emu_system_top/core/core_0/n1043_*_s*}] -to [get_regs {u_emu_system_top/core/core_0/mapper_banking/n6811_*_s* u_emu_system_top/core/frozen_s*}] -hold -end 1
 # Master System mode (emu_system_top.v sms_x): set at PREPARE while the core is
 # held in reset and constant while it runs.
 set_false_path -from [get_regs {u_emu_system_top/sms_x*}]

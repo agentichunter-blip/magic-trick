@@ -77,8 +77,10 @@ reg boundary_q=0, cpu_step_q=0;
 always @(posedge clk) begin
  // Master System: only in lines 204-234, between the bridge's bottom black
  // rows (192-203) and its frame start (485), see gg_video_bridge.sv.
+ // Game Gear: its blank is lines 168-23, but the 4:3 picture's black rows are
+ // on 168-179 and 12-23, so only from line 192 on (192-218, 469-511).
  boundary_q<=!z80_m1_n && !z80_mreq_n && z80_iset==0 && vblank && x<250 &&
-  (!sms || (y>=204 && y<=234));
+  (sms ? (y>=204 && y<=234) : (y[8] || (y[7] && y[6])));
  cpu_step_q<=cpu_step;
 end
 wire capture_boundary=state_request && boundary_q && !cpu_step && !cpu_step_q && !quiesce;

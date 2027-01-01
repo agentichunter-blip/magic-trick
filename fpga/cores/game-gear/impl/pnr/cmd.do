@@ -1,9 +1,9 @@
--d /Volumes/ExternalSSD/MODRETRO/new-systems/fpga/cores/game-gear/impl/gwsynthesis/magic_trick_game_gear.vg
+-d /Volumes/ExternalSSD/MODRETRO/gg-43/fpga/cores/game-gear/impl/gwsynthesis/magic_trick_game_gear.vg
 -p GW5A-25A-UBGA256C-1
 -pn GW5A-EV25UG256CC1/I0
--cst /Volumes/ExternalSSD/MODRETRO/new-systems/fpga/cores/game-gear/src/board/evt1_x2/evt1_x2.cst
--cfg /Volumes/ExternalSSD/MODRETRO/new-systems/fpga/cores/game-gear/impl/pnr/device.cfg
--sdc /Volumes/ExternalSSD/MODRETRO/new-systems/fpga/cores/game-gear/src/board/evt1_x2/gg_board.sdc
+-cst /Volumes/ExternalSSD/MODRETRO/gg-43/fpga/cores/game-gear/src/board/evt1_x2/evt1_x2.cst
+-cfg /Volumes/ExternalSSD/MODRETRO/gg-43/fpga/cores/game-gear/impl/pnr/device.cfg
+-sdc /Volumes/ExternalSSD/MODRETRO/gg-43/fpga/cores/game-gear/src/board/evt1_x2/gg_board.sdc
 -bit
 -tr
 -ph

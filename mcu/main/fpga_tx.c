@@ -17,7 +17,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "low_batt_icon_ctl.h"
-#include "lynx_stretch.h"
+#include "gg_screen.h"
+#include "virtual_cart.h"
 #include "palette.h"
 #include "player_num.h"
 #include "screen_transit_ctl.h"
@@ -139,11 +140,11 @@ void FPGA_TxTask(void *arg)
             /* Bits 10:8 (the cores' unused timer inputs): color temperature
              * level, 0 neutral to 5 warmest (ModRetro's levels). */
             const uint16_t ColorTemp = (uint16_t)(GBCColorTemp_GetLevel() & 7u);
-            /* Bit 15: Lynx and Master System pictures fill the panel, PICO-8's its height (GB/GBC and
-             * Game Gear games ignore it). */
-            const uint16_t LynxStretch = (uint16_t)(LynxStretch_GetState() == kLynxStretchState_On);
+            /* Bit 15: Lynx and Master System pictures fill the panel, PICO-8's its height (SCREEN FIT);
+             * a Game Gear game is shown 4:3 (GG SCREEN). GB/GBC ignores it. */
+            const uint16_t PictureFit = (uint16_t)GgScreen_PictureBit(VirtualCart_IsGameGearPicture());
 
-            const uint16_t Payload = ( (frame_blending << 1) | (color_correct << 2) | ismuted | (playernum << 4) | (EnableScreenTransitionFix << 12) | (IgnoreDiagonalInputs << 11) | (LowBattIconControl << 13) | (ColorTemp << 8) | (LynxStretch << 15));
+            const uint16_t Payload = ( (frame_blending << 1) | (color_correct << 2) | ismuted | (playernum << 4) | (EnableScreenTransitionFix << 12) | (IgnoreDiagonalInputs << 11) | (LowBattIconControl << 13) | (ColorTemp << 8) | (PictureFit << 15));
             const size_t Size = SetupTxBuffer(TxBuffer, kTxCmd_SysCtrl, sizeof(Payload), (void*)&Payload);
             (void) uart_write_bytes(UART_NUM_1, TxBuffer, Size);
         }

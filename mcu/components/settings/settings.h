@@ -18,6 +18,7 @@ typedef enum SettingKey {
     kSettingKey_LynxStretch,
     kSettingKey_StartUp,
     kSettingKey_GameList,
+    kSettingKey_GgScreen,
     kNumSettingKeys,
 
     kSettingKey_FirstKey = kSettingKey_FrameBlend,

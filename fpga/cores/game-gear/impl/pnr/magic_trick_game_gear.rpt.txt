@@ -5,34 +5,34 @@
 1. PnR Messages
 
   <Report Title>: PnR Report
-  <Design File>: /Volumes/ExternalSSD/MODRETRO/new-systems/fpga/cores/game-gear/impl/gwsynthesis/magic_trick_game_gear.vg
-  <Physical Constraints File>: /Volumes/ExternalSSD/MODRETRO/new-systems/fpga/cores/game-gear/src/board/evt1_x2/evt1_x2.cst
-  <Timing Constraints File>: /Volumes/ExternalSSD/MODRETRO/new-systems/fpga/cores/game-gear/src/board/evt1_x2/gg_board.sdc
+  <Design File>: /Volumes/ExternalSSD/MODRETRO/gg-43/fpga/cores/game-gear/impl/gwsynthesis/magic_trick_game_gear.vg
+  <Physical Constraints File>: /Volumes/ExternalSSD/MODRETRO/gg-43/fpga/cores/game-gear/src/board/evt1_x2/evt1_x2.cst
+  <Timing Constraints File>: /Volumes/ExternalSSD/MODRETRO/gg-43/fpga/cores/game-gear/src/board/evt1_x2/gg_board.sdc
   <Tool Version>: V1.9.12.04-1
   <Part Number>: GW5A-EV25UG256CC1/I0
   <Device>: GW5A-25
   <Device Version>: A
-  <Created Time>:Fri Dec 25 15:43:19 2026
+  <Created Time>:Fri Jan  1 09:57:16 2027
 
 
 2. PnR Details
 
   Running placement:
-    Placement Phase 0: CPU time = 0h 0m 11s, Elapsed time = 0h 0m 11s
-    Placement Phase 1: CPU time = 0h 0m 1s, Elapsed time = 0h 0m 1s
-    Placement Phase 2: CPU time = 0h 0m 37s, Elapsed time = 0h 0m 37s
-    Placement Phase 3: CPU time = 0h 1m 14s, Elapsed time = 0h 1m 16s
-    Total Placement: CPU time = 0h 2m 3s, Elapsed time = 0h 2m 6s
+    Placement Phase 0: CPU time = 0h 0m 6s, Elapsed time = 0h 0m 7s
+    Placement Phase 1: CPU time = 0h 0m 0.723s, Elapsed time = 0h 0m 0.884s
+    Placement Phase 2: CPU time = 0h 0m 28s, Elapsed time = 0h 0m 29s
+    Placement Phase 3: CPU time = 0h 2m 20s, Elapsed time = 0h 2m 24s
+    Total Placement: CPU time = 0h 2m 56s, Elapsed time = 0h 3m 1s
  Running routing:
-    Routing Phase 0: CPU time = 0h 0m 0.032s, Elapsed time = 0h 0m 0.044s
-    Routing Phase 1: CPU time = 0h 5m 6s, Elapsed time = 0h 5m 30s
-    Routing Phase 2: CPU time = 0h 0m 0.501s, Elapsed time = 0h 0m 0.506s
+    Routing Phase 0: CPU time = 0h 0m 0.015s, Elapsed time = 0h 0m 0.016s
+    Routing Phase 1: CPU time = 0h 5m 31s, Elapsed time = 0h 5m 43s
+    Routing Phase 2: CPU time = 0h 0m 0.551s, Elapsed time = 0h 0m 0.653s
     Routing Phase 3: CPU time = 0h 0m 0s, Elapsed time = 0h 0m 0s
-    Total Routing: CPU time = 0h 5m 7s, Elapsed time = 0h 5m 30s
+    Total Routing: CPU time = 0h 5m 31s, Elapsed time = 0h 5m 43s
  Generate output files:
-    CPU time = 0h 0m 5s, Elapsed time = 0h 0m 6s
+    CPU time = 0h 0m 3s, Elapsed time = 0h 0m 3s
 
- Total Time and Memory Usage: CPU time = 0h 7m 15s, Elapsed time = 0h 7m 41s, Peak memory usage = 489MB
+ Total Time and Memory Usage: CPU time = 0h 8m 29s, Elapsed time = 0h 8m 47s, Peak memory usage = 801MB
 
 
 3. Resource Usage Summary
@@ -40,15 +40,15 @@
   --------------------------------------------------------------------------------
   Resources                   | Usage                               | Utilization
   --------------------------------------------------------------------------------
-  Logic                       | 20528/23040                         |  90%
-    --LUT,ALU,ROM16           | 20528(17646 LUT, 2773 ALU, 109 ROM16)| -
+  Logic                       | 20652/23040                         |  90%
+    --LUT,ALU,ROM16           | 20652(17746 LUT, 2797 ALU, 109 ROM16)| -
     --SSRAM(RAM16)            | 0                                   | -
-  Register                    | 11272/23595                         |  48%
+  Register                    | 11306/23595                         |  48%
     --Logic Register as Latch | 0/23040                             |  0%
-    --Logic Register as FF    | 11239/23040                         |  49%
+    --Logic Register as FF    | 11273/23040                         |  49%
     --I/O Register as Latch   | 0/555                               |  0%
     --I/O Register as FF      | 33/555                              |  6%
-  CLS                         | 11165/11520                         |  97%
+  CLS                         | 11149/11520                         |  97%
   I/O Port                    | 126/191                             |  66%
   I/O Buf                     | 113                                 | -
     --Input Buf               | 21                                  | -
@@ -111,9 +111,9 @@
   -------------------------------------------
   Signal         | Global Clock   | Location
   -------------------------------------------
-  QSPI_CLK_d     | PRIMARY        |  TR TL BR BL
+  QSPI_CLK_d     | PRIMARY        |  TR BR BL
   fClk           | PRIMARY        |  BR
-  pClk           | PRIMARY        |  BR
+  pClk           | PRIMARY        |  TR BR
   hClk           | PRIMARY        |  TR BR
   AUD_MCLK_d     | PRIMARY        |  TR TL BR BL
   xClk           | PRIMARY        |  TR TL BR BL

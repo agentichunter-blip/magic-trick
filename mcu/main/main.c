@@ -46,6 +46,7 @@
 #include "pc_backup_mode.h"
 #include "screen_transit_ctl.h"
 #include "lynx_stretch.h"
+#include "gg_screen.h"
 #include "startup_mode.h"
 #include "game_list_mode.h"
 #include "custom_palettes.h"
@@ -205,6 +206,7 @@ static void register_update_callbacks(void)
     GBCColorTemp_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
     ScreenTransitCtl_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
     LynxStretch_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
+    GgScreen_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
     DPadCtl_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
     LowBattIconCtl_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
     Button_RegisterOnButtonPokeCb(FPGA_Tx_PokeButtons);
@@ -230,6 +232,7 @@ static void persist_storage_init(void)
         [kSettingKey_LynxStretch]      = LynxStretch_ApplySetting,
         [kSettingKey_StartUp]          = StartUp_ApplySetting,
         [kSettingKey_GameList]         = GameList_ApplySetting,
+        [kSettingKey_GgScreen]         = GgScreen_ApplySetting,
         [kSettingKey_DPadCtl]          = DPadCtl_ApplySetting,
         [kSettingKey_LowBattIconCtl]   = LowBattIconCtl_ApplySetting,
         [kSettingKey_PaletteStyleID]   = Style_ApplySetting,

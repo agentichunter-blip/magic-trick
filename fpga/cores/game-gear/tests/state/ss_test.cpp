@@ -167,6 +167,14 @@ int main(int argc, char **argv) {
     }
     std::printf("bus hash after warm-up: %016llx\n", (unsigned long long)s.bushash);
     if (s.hist.size()) { for (int k = 0; k < 5; k++) { int b = 0; for (int i = 0; i < 0xC000; i++) if (s.hist[i] > s.hist[b]) b = i; std::printf("rom read %04x x%u\n", b, s.hist[b]); s.hist[b] = 0; } }
+    // GG_FREEZE_SWEEP=seed: 14 freezes at different moments; every panel frame keeps 144 rows.
+    if (const char *c = std::getenv("GG_FREEZE_SWEEP")) {
+        std::srand(std::atoi(c)); s.good_frames = s.bad_frames = 0;
+        for (int i = 0; i < 14; i++) { s.run(1000000 + std::rand() % 1120000); s.freeze(); s.run(std::rand() % 1120000); s.release(); }
+        s.run(2300000);
+        std::printf("freeze sweep: panel frames good=%d bad=%d\n", s.good_frames, s.bad_frames);
+        check(s.bad_frames == 0 && s.good_frames > 30, "freeze sweep"); std::printf("PASS freeze sweep\n"); return 0;
+    }
     s.freeze();
     s.screenshot("captured.ppm");
     s.panelshot("panel-captured.ppm");

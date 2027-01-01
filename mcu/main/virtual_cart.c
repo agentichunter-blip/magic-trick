@@ -2963,6 +2963,10 @@ static void ClearActiveSave(void)
     ActiveRtcLastCheck = 0;
 }
 
+static volatile bool GameGearPicture;
+
+bool VirtualCart_IsGameGearPicture(void) { return GameGearPicture; }
+
 static esp_err_t PrepareAndWaitForReset(const VirtualCartInfo_t *pInfo,
                                         bool *pRtcSupported)
 {
@@ -2972,6 +2976,11 @@ static esp_err_t PrepareAndWaitForReset(const VirtualCartInfo_t *pInfo,
                        (pInfo->Mbc1m ? kVirtualStartMbc1m : 0),
                        pInfo, &Response),
         TAG, "virtual prepare");
+
+    /* The picture setting sent in system control bit 15 depends on the game:
+     * send it again now that the old game is stopped (fpga_tx.c). */
+    GameGearPicture = pInfo->GameGear && !pInfo->Sms;
+    FPGA_Tx_SendSysCtl();
 
     const uint16_t Required = kVirtualStatusDisableSeen |
                               kVirtualStatusResetAsserted;

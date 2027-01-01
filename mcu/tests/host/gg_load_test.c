@@ -1,6 +1,7 @@
 #define main gb_regression_main
 #include "virtual_load_test.c"
 #undef main
+extern unsigned SettingsSent;
 int main(int argc,char **argv) {
  char base[]="/tmp/gg-loader-XXXXXX";int fd=mkstemp(base);assert(fd>=0);close(fd);
  char path[128];snprintf(path,sizeof(path),"%s.gg",base);assert(!rename(base,path));
@@ -17,7 +18,10 @@ int main(int argc,char **argv) {
  assert(RunLoad(input)==ESP_ERR_NOT_SUPPORTED && !Writes && !Prepares && !Starts);
  GGCore=true;Writes=0;
  FailCheats=true;assert(RunLoad(input)==ESP_ERR_INVALID_CRC && !Prepares && !Writes);FailCheats=false;
+ assert(!VirtualCart_IsGameGearPicture());
+ unsigned sent=SettingsSent;
  assert(RunLoad(input)==ESP_OK && Active && ActiveInfo.GameGear);
+ assert(VirtualCart_IsGameGearPicture() && SettingsSent==sent+1);   /* GG SCREEN goes out with the game */
  assert(Writes==4096 && Starts==1 && Remembered==1 && RecentRemembered==1);
  assert(ActiveInfo.RamSize==0 && ActiveInfo.Mapper.Kind==kCartMapper_RomOnly);
  bool supported=true,valid=true,uncertain=true;uint32_t session=0;
@@ -27,6 +31,11 @@ int main(int argc,char **argv) {
  assert(VirtualCart_NativeInfo(&supported,&valid,&uncertain,&session)==ESP_OK && !supported);
  ActiveInfo.Mapper.Kind=kCartMapper_RomOnly;
  SetActive(false);ClearActiveSave();Started=false;
+ /* A Master System game on the same core follows SCREEN FIT, not GG SCREEN. */
+ { char sms[140];snprintf(sms,sizeof(sms),"%s.sms",base);FILE *o=fopen(sms,"wb");assert(o && fwrite(data,1,sizeof(data),o)==sizeof(data) && !fclose(o));
+   sent=SettingsSent;Writes=0;assert(RunLoad(sms)==ESP_OK && ActiveInfo.Sms);assert(!VirtualCart_IsGameGearPicture() && SettingsSent==sent+1);
+   SetActive(false);ClearActiveSave();Started=false;Writes=0;Starts--;
+   assert(RunLoad(input)==ESP_OK && VirtualCart_IsGameGearPicture());Starts--;SetActive(false);ClearActiveSave();Started=false;remove(sms); }
  Writes=0;GGFailWrite=7;unsigned starts=Starts;
  assert(RunLoad(input)==ESP_FAIL && Writes==7 && Starts==starts && !Active && !Started);
  GGFailWrite=0;GGNoFrame=true;Writes=0;
