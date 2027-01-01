@@ -899,8 +899,11 @@ esp_err_t CartBulk_ReadRangeAbort(void)
         return ESP_OK;
     }
     CartLinkResponse_t Response = {0};
-    const esp_err_t Result = TransactionOk(kCartLinkOp_ReadRange, 0, 0,
+    esp_err_t Result = CartLink_Transaction(kCartLinkOp_ReadRange, 0, 0,
                                             &Response);
+    /* 4 = nothing left to end: a repeat of this request after a lost answer. */
+    if (Result == ESP_OK && Response.Status != 0 && Response.Status != 4)
+        Result = ESP_ERR_INVALID_RESPONSE;
     if (Result == ESP_OK)
     {
         StreamActive = false;
@@ -1064,9 +1067,15 @@ static esp_err_t ReadCartRange(uint32_t Offset, uint8_t *pData, uint32_t Blocks)
     esp_err_t Result = CartBulk_ReadRangeBegin((uint16_t)(0x4000u + (Offset & 0x3fffu)), (uint8_t)Blocks);
     for (uint32_t i = 0; Result == ESP_OK && i < Blocks; ++i)
         Result = CartBulk_ReadRangeNext(pData + i * kCartBulkBlockSize);
-    if (Result == ESP_OK) Result = CartBulk_ReadRangeEnd();
-    if (Result != ESP_OK) (void)CartBulk_ReadRangeAbort();
-    return Result;
+    if (Result != ESP_OK)
+    {
+        (void)CartBulk_ReadRangeAbort();
+        return Result;
+    }
+    /* End the stream with a request the engine answers, not with the last block's
+     * acknowledgement alone: nothing repeats that one if it is lost, and the
+     * engine then refuses the next bank change (op3_status7, 2026-12-31). */
+    return CartBulk_ReadRangeAbort();
 }
 
 esp_err_t CartBulk_ReadCart(uint32_t Offset, uint8_t *pData, uint32_t Blocks)

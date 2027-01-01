@@ -24,3 +24,7 @@ CONFIG_FATFS_API_ENCODING_UTF_8=y
 # partition, and SD cards use 512-byte sectors, so 4096 only wasted ~10 KB of
 # internal RAM while the card is mounted (Wi-Fi Files ran out, 2026-11-17).
 CONFIG_WL_SECTOR_SIZE_512=y
+
+# app_main runs the whole start-up, including a cart game's automatic start: 3584 bytes
+# overflowed in 2 of 12 starts (2026-12-31). The memory is freed when start-up ends.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

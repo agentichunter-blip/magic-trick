@@ -2,6 +2,8 @@
 #include "lynx_step.h"
 #include "core_switch.h"
 #include "virtual_cart.h"
+#include "fpga_tx.h"
+#include "button.h"
 #include "native_state_control.h"
 #include "gg_rom.h"
 #include "lynx_rom.h"
@@ -4611,6 +4613,13 @@ static int CorePendingCommand(int argc,char **argv)
     return Result!=ESP_OK;
 }
 
+static int MenuToggleCommand(int argc,char **argv)
+{
+    (void)argc; (void)argv;
+    printf("MENUTOGGLE %s\n",esp_err_to_name(FPGA_Tx_PulseButtons(kButtonBits_MenuEnAlt)));
+    return 0;
+}
+
 static int LynxLockCommand(int argc,char **argv)
 {
     if(argc==2) LynxLock60=atoi(argv[1])!=0;
@@ -4973,6 +4982,7 @@ esp_err_t VirtualCart_RegisterConsoleCommands(void)
       {.command="stateshortcut",.help="Run the save (1) or load (2) state shortcut as if pressed (diagnostics)",.hint="1|2",.func=NativeShortcutCommand},
 #ifdef ESP_PLATFORM
       {.command="corepending",.help="Launch this game at the next boot if its core runs (diagnostics)",.hint="<path>",.func=CorePendingCommand},
+      {.command="menutoggle",.help="Open or close the menu, as the Menu button does (diagnostics)",.func=MenuToggleCommand},
       {.command="sdcat",.help="Print an SD card file as base64 (diagnostics)",.hint="</sdcard/...>",.func=SdCatCommand},
       {.command="lynxlock",.help="60 Hz frame lock for the next Lynx game (diagnostics)",.hint="[0|1]",.func=LynxLockCommand},
       {.command="lynxshot",.help="Print the Lynx core's panel framebuffer (base64, diagnostics)",.hint="[live|state]",.func=LynxShotCommand},

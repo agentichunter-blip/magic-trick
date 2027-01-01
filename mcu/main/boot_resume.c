@@ -439,6 +439,9 @@ static bool BootCartGame(void)
     if (Result != ESP_OK) { CART_DIAG("BOOT_CART skip=%s", Result == ESP_ERR_INVALID_SIZE ? "several_games" : esp_err_to_name(Result)); return true; }
     if (Interrupted()) { CART_DIAG("BOOT_CART interrupted"); return false; }
     CART_DIAG("BOOT_CART start=%s", Path);
+#ifdef ESP_PLATFORM
+    CART_DIAG("BOOT_CART stack_free=%u", (unsigned)uxTaskGetStackHighWaterMark(NULL));
+#endif
     Result = VirtualCart_Start(Path);
     if (Result != ESP_OK) { CART_DIAG("BOOT_CART start_error=%s", esp_err_to_name(Result)); return true; }
     while (VirtualCart_IsBusy()) vTaskDelay(pdMS_TO_TICKS(50));
@@ -521,7 +524,10 @@ void BootResume_Run(const BootResumeCartridge_t *Cartridge)
     esp_err_t Result = Cartridge ? Cartridge->Result : ESP_ERR_INVALID_STATE;
     if (Result != ESP_OK) { printf("BOOT_RESUME skip=cartridge_unknown\n"); goto Fallback; }
     if (Present && Cartridge && Cartridge->MagicTrick) {
-        CART_DIAG("BOOT_CART magic_trick_cart");
+#ifdef ESP_PLATFORM
+        /* 4-7 and 9 are a crash, a watchdog or a power dip: the start before this one failed. */
+        CART_DIAG("BOOT_CART magic_trick_cart reset=%d", (int)esp_reset_reason());
+#endif
         if (BootCartGame()) goto Fallback;
         goto Done;
     }
