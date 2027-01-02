@@ -23,6 +23,7 @@ typedef enum SettingKey {
     kSettingKey_DeadLines,
     kSettingKey_GBColorTemp,
     kSettingKey_Crosstalk,
+    kSettingKey_Grain,
     kNumSettingKeys,
 
     kSettingKey_FirstKey = kSettingKey_FrameBlend,

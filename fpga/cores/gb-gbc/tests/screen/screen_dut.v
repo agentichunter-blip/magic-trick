@@ -9,7 +9,7 @@ module screen_dut #(parameter DMG_EFFECTS = 1)
     input  [15:0] hWrBurstQ,
     input  [1:0]  deadLines,
     input  [14:0] deadShade, deadInk,
-    input         crosstalkOff, dmgLook, colorTempApply, frameBlendEnable, frameBlendStrong,
+    input         crosstalkOff, grainOff, dmgLook, colorTempApply, frameBlendEnable, frameBlendStrong,
     output [15:0] hGBData,
     output [17:0] shown
 );

@@ -241,6 +241,7 @@ static void persist_storage_init(void)
         [kSettingKey_GgScreen]         = GgScreen_ApplySetting,
         [kSettingKey_GbLook]           = GbLook_ApplySetting,
         [kSettingKey_Crosstalk]        = GbLook_ApplyCrosstalk,
+        [kSettingKey_Grain]            = GbLook_ApplyGrain,
         [kSettingKey_DeadLines]        = DeadLines_ApplySetting,
         [kSettingKey_GBColorTemp]      = GBColorTemp_ApplySetting,
         [kSettingKey_DPadCtl]          = DPadCtl_ApplySetting,

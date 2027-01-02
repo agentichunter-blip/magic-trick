@@ -1161,6 +1161,32 @@ int main(void) {
             X.U8=1;assert(GbLook_ApplyCrosstalk(&X)==kOSD_Result_Ok && GbLook_Object1(User)==On);
             GbLook_Set(false);DisplayItems[3].fnIsShown=NULL;Menu.fnOnTransition(NULL);
         }
+        /* GRAIN: on unless switched off, in the second sprite palette's message and only with a look. */
+        {
+            static TabItem_t Grain={.Widget={.Name="GRAIN",.fnDraw=GbLook_DrawGrain,.fnOnButton=GbLook_OnGrainButton,.fnOnTransition=GbLook_OnGrainTransition},.fnIsShown=GbLook_IsOn};
+            assert(Tab_AddItem(&DisplayList,&Grain,Screen)==kOSD_Result_Ok);
+            /* nine rows, as in an original Game Boy game: GG SCREEN is not there */
+            DisplayItems[3].fnIsShown=GgScreen_IsShown;IsGameGearGame=false;DisplayList.pCurrent=&DisplayItems[5];
+            DrawScreen(&Menu,Screen);assert(!FindText(Screen,"GRAIN") && GbLook_Object1(User)==User);
+            GbLook_Set(true);const uint64_t On=GbLook_Object(User);
+            DrawScreen(&Menu,Screen);assert(FindText(Screen,"GRAIN") && GbLook_Object1(User)==On && (On&Spare)==0);
+            DisplayList.pCurrent->Widget.fnOnTransition(NULL);DisplayList.pCurrent=&Grain;DrawScreen(&Menu,Screen);Snapshot("grain-on");
+            assert(VisibleText(Screen,"OFF") && VisibleText(Screen,"ON") && !VisibleText(Screen,"1989"));
+            lv_obj_update_layout(Screen);assert(lv_obj_get_x(Grain.DataObj)+lv_obj_get_width(Grain.DataObj)<=71);
+            assert(lv_obj_get_y(Grain.DataObj)+lv_obj_get_height(Grain.DataObj)<=134);    /* the frame is at 137 */
+            Sent=PictureUpdates;
+            assert(GbLook_OnGrainButton(kButton_Start,kButtonState_Pressed,NULL)==kOSD_Result_Ok && PictureUpdates==Sent);
+            assert(GbLook_OnGrainButton(kButton_A,kButtonState_Pressed,NULL)==kOSD_Result_Ok && PictureUpdates==Sent+1);
+            assert(SavedKey==kSettingKey_Grain && SavedValue==0 && GbLook_Object1(User)==(On|0x80000000ull) && GbLook_Object(User)==On && GbLook_IsOn());
+            DrawScreen(&Menu,Screen);Snapshot("grain-off");
+            GbLook_Set(false);assert(GbLook_Object1(User)==User);DrawScreen(&Menu,Screen);assert(!FindText(Screen,"GRAIN"));
+            GbLook_Set(true);assert(GbLook_Object1(User)==(On|0x80000000ull));      /* remembered */
+            assert(GbLook_OnGrainButton(kButton_B,kButtonState_Pressed,NULL)==kOSD_Result_Ok && SavedValue==1 && GbLook_Object1(User)==On);
+            SettingValue_t X={.eType=kSettingDataType_U8,.U8=0};
+            assert(GbLook_ApplyGrain(NULL)!=kOSD_Result_Ok && GbLook_ApplyGrain(&X)==kOSD_Result_Ok && GbLook_Object1(User)==(On|0x80000000ull));
+            X.U8=1;assert(GbLook_ApplyGrain(&X)==kOSD_Result_Ok && GbLook_Object1(User)==On);
+            GbLook_Set(false);DisplayItems[3].fnIsShown=NULL;Menu.fnOnTransition(NULL);
+        }
         /* COLOR TEMP for original games: NEUTRAL to WARM 5, saved apart from the color games' level,
          * sent in spare bits of the first sprite palette and never with GB SCREEN's colors. */
         DisplayItems[6].Widget.fnDraw=GBColorTemp_Draw;DisplayItems[6].Widget.fnOnButton=GBColorTemp_OnButton;DisplayItems[6].Widget.fnOnTransition=GBColorTemp_OnTransition;

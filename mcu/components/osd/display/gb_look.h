@@ -28,6 +28,11 @@ OSD_Result_t GbLook_DrawCrosstalk(void *arg);
 OSD_Result_t GbLook_OnCrosstalkButton(const Button_t Button, const ButtonState_t State, void *arg);
 OSD_Result_t GbLook_OnCrosstalkTransition(void *arg);
 OSD_Result_t GbLook_ApplyCrosstalk(SettingValue_t const *const pValue);
+/* GRAIN, likewise: light dots are a little uneven, as the paper behind an old screen. */
+OSD_Result_t GbLook_DrawGrain(void *arg);
+OSD_Result_t GbLook_OnGrainButton(const Button_t Button, const ButtonState_t State, void *arg);
+OSD_Result_t GbLook_OnGrainTransition(void *arg);
+OSD_Result_t GbLook_ApplyGrain(SettingValue_t const *const pValue);
 
 void GbLook_Leave(void);    /* the user picked a palette or a blend: show that */
 
@@ -38,7 +43,7 @@ bool GbLook_Keys(GbLookKeys_t *pKeys, uint16_t Raw, uint32_t Now_ms);
 /* The palette message (bits as Pal_GetColor) with the look in a spare bit. */
 uint64_t GbLook_Background(uint64_t Palette);
 uint64_t GbLook_Object(uint64_t Palette);
-uint64_t GbLook_Object1(uint64_t Palette);   /* the second sprite palette: also carries CROSSTALK OFF */
+uint64_t GbLook_Object1(uint64_t Palette);   /* the second sprite palette: also carries CROSSTALK OFF and GRAIN OFF */
 
 /* Test command: gblook 0|1|2 | gblook pal C0 C1 C2 C3 (RGB888, lightest first). */
 int GbLook_Console(int argc, char **argv);

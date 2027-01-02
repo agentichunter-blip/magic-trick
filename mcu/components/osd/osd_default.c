@@ -51,7 +51,7 @@ static void CreateMenuControls(lv_obj_t *const pScreen);
 static void CreateMenuPalette(lv_obj_t *const pScreen);
 static void CreateMenuColorTemp(lv_obj_t *const pScreen);
 static bool IsPaletteTabActive(void);
-static bool IsCrosstalkShown(void);
+static bool IsLookShown(void);
 static bool IsColorTempTabActive(void);
 static void CreateMenuSystem(lv_obj_t *const pScreen);
 static void CreateMenuBackups(void);
@@ -94,7 +94,7 @@ void OSD_Default_Init(lv_obj_t *const pScreen)
     ESP_LOGI(TAG, "Default OSD init OK");
 }
 
-static bool IsCrosstalkShown(void)
+static bool IsLookShown(void)
 {
     return IsPaletteTabActive() && GbLook_IsOn();
 }
@@ -317,9 +317,20 @@ static void CreateMenuDisplay(lv_obj_t *const pScreen)
             .fnOnButton = GbLook_OnCrosstalkButton,
             .fnOnTransition = GbLook_OnCrosstalkTransition,
         },
-        .fnIsShown = IsCrosstalkShown,
+        .fnIsShown = IsLookShown,
     };
     if (Tab_AddItem(pList, &Crosstalk, pScreen) != kOSD_Result_Ok) return;
+
+    static TabItem_t Grain = {
+        .Widget = {
+            .Name = "GRAIN",
+            .fnDraw = GbLook_DrawGrain,
+            .fnOnButton = GbLook_OnGrainButton,
+            .fnOnTransition = GbLook_OnGrainTransition,
+        },
+        .fnIsShown = IsLookShown,
+    };
+    if (Tab_AddItem(pList, &Grain, pScreen) != kOSD_Result_Ok) return;
 
     /* In color games this is a tab of its own, in the place of Palette. */
     static TabItem_t GbColorTemp = {

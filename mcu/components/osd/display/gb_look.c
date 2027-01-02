@@ -15,15 +15,16 @@ static const char *const kNames[kNumGbLooks] = {"OFF", "1989", "POCKET"};
 static const char *const kOffOn[2] = {"OFF", "ON"};
 
 static struct {
-    lv_obj_t *pRows[kNumGbLooks], *pCrosstalk[2];
+    lv_obj_t *pRows[kNumGbLooks], *pCrosstalk[2], *pGrain[2];
     uint8_t Look;           /* GbLook_t */
     uint8_t Last;           /* the look Menu+A+B brings back */
-    bool Crosstalk;
+    bool Crosstalk, Grain;
     uint16_t Shades[kNumGbLooks][4];    /* RGB555 as the palettes: red in the low bits, lightest first */
     fnOnUpdateCb_t fnOnUpdateCb;
 } _Ctx = {
     .Last = kGbLook_1989,
     .Crosstalk = true,
+    .Grain = true,
     .Shades = {
         /* Measured from photos and video of original Game Boys, with the gray case as the reference:
          * #9CC442 at rest, #356545 for black (it turns blue-green, never gray). The two between are
@@ -102,6 +103,39 @@ OSD_Result_t GbLook_ApplyCrosstalk(SettingValue_t const *const pValue)
     return kOSD_Result_Ok;
 }
 
+OSD_Result_t GbLook_DrawGrain(void *arg)
+{
+    if (arg == NULL) return kOSD_Result_Err_NullDataPtr;
+    OptionRows_Draw((lv_obj_t *)arg, _Ctx.pGrain, kOffOn, 2, _Ctx.Grain);
+    return kOSD_Result_Ok;
+}
+
+OSD_Result_t GbLook_OnGrainTransition(void *arg)
+{
+    (void)arg;
+    OptionRows_Delete(_Ctx.pGrain, 2);
+    return kOSD_Result_Ok;
+}
+
+OSD_Result_t GbLook_OnGrainButton(const Button_t Button, const ButtonState_t State, void *arg)
+{
+    (void)arg;
+    if (State != kButtonState_Pressed || (Button != kButton_A && Button != kButton_B)) return kOSD_Result_Ok;
+    _Ctx.Grain = !_Ctx.Grain;
+    const OSD_Result_t eResult = Settings_Update(kSettingKey_Grain, _Ctx.Grain);
+    if (eResult != kOSD_Result_Ok) ESP_LOGE(TAG, "save failed: %d", eResult);
+    if (_Ctx.fnOnUpdateCb != NULL) _Ctx.fnOnUpdateCb();
+    return kOSD_Result_Ok;
+}
+
+OSD_Result_t GbLook_ApplyGrain(SettingValue_t const *const pValue)
+{
+    if (pValue == NULL) return kOSD_Result_Err_NullDataPtr;
+    if (pValue->eType != kSettingDataType_U8) return kOSD_Result_Err_UnexpectedSettingDataType;
+    _Ctx.Grain = pValue->U8 != 0;
+    return kOSD_Result_Ok;
+}
+
 bool GbLook_IsOn(void)
 {
     return _Ctx.Look != kGbLook_Off;
@@ -153,7 +187,9 @@ uint64_t GbLook_Object(uint64_t Palette)
 
 uint64_t GbLook_Object1(uint64_t Palette)
 {
-    return GbLook_Object(Palette) | (uint64_t)(GbLook_IsOn() && !_Ctx.Crosstalk) << 15;     /* crosstalkOff in the core's top.v */
+    Palette = GbLook_Object(Palette);
+    if (GbLook_IsOn()) Palette |= (uint64_t)!_Ctx.Crosstalk << 15 | (uint64_t)!_Ctx.Grain << 31;    /* crosstalkOff and grainOff in the core's top.v */
+    return Palette;
 }
 
 int GbLook_Console(int argc, char **argv)

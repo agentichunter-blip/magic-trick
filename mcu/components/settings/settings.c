@@ -31,6 +31,7 @@ static const char* NVS_KeyStr[kNumSettingKeys] = {
     [kSettingKey_DeadLines]        = "dead-lines",
     [kSettingKey_GBColorTemp]      = "gb-ctemp",
     [kSettingKey_Crosstalk]        = "crosstalk",
+    [kSettingKey_Grain]            = "grain",
 };
 
 const SettingValue_t DefaultSettings[kNumSettingKeys] = {
@@ -103,6 +104,10 @@ const SettingValue_t DefaultSettings[kNumSettingKeys] = {
         .U8 = 0,
     },
     [kSettingKey_Crosstalk] = {     /* part of GB SCREEN */
+        .eType = kSettingDataType_U8,
+        .U8 = 1,
+    },
+    [kSettingKey_Grain] = {         /* part of GB SCREEN */
         .eType = kSettingDataType_U8,
         .U8 = 1,
     },

@@ -410,6 +410,7 @@ module top #(parameter ISSIMU=0)
         .colorTempLevel(gbc_mode ? system_control[10:8] : {paletteOBJ0In[47], paletteOBJ0In[31], paletteOBJ0In[15]}),
         .colorTempApply(gbc_mode),
         .crosstalkOff(paletteOBJ1In[15]),
+        .grainOff(paletteOBJ1In[31]),
         .dmgLook(paletteBGIn[15]),     // spare bits of the palette colors
         .deadLines({paletteBGIn[47], paletteBGIn[31]}),
         .deadShade(paletteBGIn[63] ? paletteBGIn[14:0] : 15'h7FFF),

@@ -33,6 +33,8 @@ enum {
      * compiled out; the System tab in a game: SAVE STATES ... SERIAL #). */
     kTextAdjustTightY_px = 11,
     kTightFromItems = 6,
+    kTextAdjustTightestY_px = 10,
+    kTightestFromItems = 9,     /* original Game Boy games with GB SCREEN on */
 
     kDividerOffsetX_px      = 65,
     kDividerOffsetYStart_px = 35,
@@ -93,7 +95,7 @@ OSD_Result_t TabList_Draw(void* arg)
     {
         if (Tab_IsShown((const TabItem_t*)pNode)) ++Items;
     }
-    const lv_coord_t RowStep = Items >= kTightFromItems ? kTextAdjustTightY_px : TextAdjust.y;
+    const lv_coord_t RowStep = Items >= kTightestFromItems ? kTextAdjustTightestY_px : Items >= kTightFromItems ? kTextAdjustTightY_px : TextAdjust.y;
     pNode = NULL;
     SYS_DLIST_FOR_EACH_NODE(&pList->WidgetList, pNode) {
         if (pNode == NULL)

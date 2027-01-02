@@ -47,6 +47,7 @@ module vid_system_top #(parameter ISSIMU=0, parameter DMG_EFFECTS=0)
     input   [31:0]      dead_line_cells,
     input               dmgLook,            // DMG_EFFECTS only
     input               crosstalkOff,       // DMG_EFFECTS only: dmgLook without the crosstalk
+    input               grainOff,           // and without the paper grain
     input               voltageLow,
     input [1:0]         lowBattDispMode,
     input               showTimer,
@@ -232,7 +233,28 @@ module vid_system_top #(parameter ISSIMU=0, parameter DMG_EFFECTS=0)
         wire [10:0] above;                  // 0 in the first row and without the look or with crosstalkOff
         reg         firstRow = 1'b0;
         reg  [4:0]  dark;                   // 16 x (darkness of the dot, black = 1) squared
-        reg  [2:0]  pull = 3'd0;
+        reg  [3:0]  pull = 4'd0;            // steps darker, -1 (the grain alone) to 5
+        // Paper grain: the reflector behind an old screen is uneven. About one light dot in four
+        // is a step lighter or darker, always the same ones, and more often in some patches than
+        // in others. The patches are a 16 x 8 grid of four levels, 4 dots apart and repeating;
+        // random dots move the place that is looked up, which blurs the grid, and decide with the
+        // level. Pattern and strength follow brickboy-dmg-fpgacore's sheet; the circuit is ours.
+        localparam [255:0] PAPER = 256'h06bfe55b10ae546f619f990b95ab995bea5829fdfea90567fad4016bed40106a;
+        reg  [22:0] noise = 23'd0;          // the same bits every frame
+        reg  [1:0]  paper = 2'd0;
+        wire [2:0]  blurX = {1'b0, screenX[1:0]} + {1'b0, noise[1:0]};
+        wire [2:0]  blurY = {1'b0, screenY[1:0]} + {1'b0, noise[3:2]};
+        wire [3:0]  paperX = screenX[5:2] + {3'd0, blurX[2]};
+        wire [2:0]  paperY = screenY[4:2] + {2'd0, blurY[2]};
+        reg  [4:0]  odds;                   // of 32, for a changed dot in this patch
+        always@(*) case (paper)
+            2'd0, 2'd3: odds = 5'd12;
+            default:    odds = 5'd4;
+        endcase
+        wire grain   = look & ~grainOff & keep_g[4];            // dark dots hide the paper
+        wire darker  = grain & (paper[1] ? noise[8:4] == 5'd0 & ~paper[0] : noise[8:4] < odds);
+        wire lighter1 = grain & (paper[1] ? ~noise[8:4] < odds : &noise[8:4] & paper[0]);
+        wire [4:0]  steps = {1'b0, above[10:7]} + {{3{lighter1}}, lighter1 | darker, screenY[0]};
         always@(*) begin
             case (keep_g)                   // the look's greens: 24 or 23 is light, 12 is black
                 5'd21:             dark = 5'd1;
@@ -249,14 +271,17 @@ module vid_system_top #(parameter ISSIMU=0, parameter DMG_EFFECTS=0)
         end
         crosstalk_ram u_crosstalk_ram(
             .clk(hClk), .clear(firstRow | ~look | crosstalkOff), .we(gb_lcd_clkena), .column(screenX),
-            .d(above - {4'd0, above[10:4]} + {4'd0, dark, 2'd0}), .q(above)
+            .d(above + {{4{1'b0}}, dark, 2'd0} + {4'd15, ~above[10:4]} + 11'd1), .q(above)
         );
         always@(posedge hClk) begin
             if (hVsync)                     firstRow <= 1'b1;
             else if (~hHsync & hHsync_r1)   firstRow <= 1'b0;
-            pull <= ({1'b0, above[10:7]} + {4'd0, screenY[0]}) >> 1;    // half steps: every other row
+            pull <= steps[4:1];             // crosstalk in half steps: every other row
+            if (hVsync)                     noise <= 23'h2A5F31;
+            else if (gb_lcd_clkena)         noise <= {noise[13:0], noise[22:14] ^ noise[17:9]};
+            paper <= PAPER[{paperY, paperX, 1'b0} +: 2];
         end
-        assign game = {game_b - {4'd0, pull[2:1]}, game_g - {3'd0, pull}, game_r - {3'd0, pull}};
+        assign game = {game_b - {{3{pull[3]}}, pull[3:1]}, game_g - {{2{pull[3]}}, pull}, game_r - {{2{pull[3]}}, pull}};
     end else begin : g_no_crosstalk
         assign game = {game_b, game_g, game_r};
     end endgenerate
