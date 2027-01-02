@@ -1,9 +1,10 @@
 #pragma once
 
-/* GB SCREEN (1989 MODE until 1.0.0-beta.31): an old screen for original Game Boy games. 1989 is the first Game Boy (soft
- * green shades with no true black), POCKET the Game Boy Pocket (greenish gray); both come with
- * trails in the Game Boy core (vid_system_top.v). It replaces the palette and FRAME BLEND while
- * it is on and leaves both settings alone. Menu+A+B switches the last look off and on. */
+/* GB SCREEN (1989 MODE in MCU 1.0.0-beta.31): an old screen for original Game Boy games.
+ * 1989 is the first Game Boy (soft green shades with no true black), POCKET the Game Boy
+ * Pocket (greenish gray); both come with trails in the Game Boy core (vid_system_top.v). It
+ * replaces the palette and FRAME BLEND while it is on and leaves both settings alone.
+ * Menu+A+B switches the last look off and on. */
 
 #include <stdbool.h>
 #include <stdint.h>
