@@ -2,91 +2,83 @@
 
 #include "esp_log.h"
 #include "lvgl.h"
+#include "option_rows.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum {
-    kRowX_px = 77,
-    kRowTop_px = 43,
-    kRowStep_px = 17,
-    kRowW_px = 64,
-    kRowH_px = 15,
-    kNumRows = 2,
-};
+enum { kSaved_OffAfterPocket = 3 };
 
 static const char *TAG = "GbLook";
-static const char *const kNames[kNumRows] = {"OFF", "ON"};
+static const char *const kNames[kNumGbLooks] = {"OFF", "1989", "POCKET"};
 
 static struct {
-    lv_obj_t *pRows[kNumRows];
-    bool On;
-    uint16_t Shades[4];     /* RGB555 as the palettes: red in the low bits, lightest first */
+    lv_obj_t *pRows[kNumGbLooks];
+    uint8_t Look;           /* GbLook_t */
+    uint8_t Last;           /* the look Menu+A+B brings back */
+    uint16_t Shades[kNumGbLooks][4];    /* RGB555 as the palettes: red in the low bits, lightest first */
     fnOnUpdateCb_t fnOnUpdateCb;
 } _Ctx = {
-    /* Measured from photos and video of original Game Boys, with the gray case as the reference:
-     * #9CC442 at rest, #356545 for black (it turns blue-green, never gray). The two between are
-     * even steps, not measured. */
-    .Shades = {0x2313, 0x226D, 0x21E9, 0x2186},
+    .Last = kGbLook_1989,
+    .Shades = {
+        /* Measured from photos and video of original Game Boys, with the gray case as the reference:
+         * #9CC442 at rest, #356545 for black (it turns blue-green, never gray). The two between are
+         * even steps, not measured. */
+        [kGbLook_1989] = {0x2313, 0x226D, 0x21E9, 0x2186},
+        /* A Game Boy Pocket's shades as measured by the author of BGB under calibrated light
+         * (bgb.bircd.org/reality): #ADBF92, #96A67C, #727E64, #5A635C. */
+        [kGbLook_Pocket] = {0x4AF5, 0x3E92, 0x31EE, 0x2D8B},
+    },
 };
 
 OSD_Result_t GbLook_Draw(void *arg)
 {
     if (arg == NULL) return kOSD_Result_Err_NullDataPtr;
-    for (unsigned i = 0; i < kNumRows; i++)
-    {
-        lv_obj_t *pRow = _Ctx.pRows[i];
-        if (pRow == NULL)
-        {
-            pRow = _Ctx.pRows[i] = lv_label_create((lv_obj_t *)arg);
-            lv_obj_add_style(pRow, OSD_GetStyleTextBlack(), 0);
-            lv_obj_set_size(pRow, kRowW_px, kRowH_px);
-            lv_obj_align(pRow, LV_ALIGN_TOP_LEFT, kRowX_px, kRowTop_px + (lv_coord_t)i * kRowStep_px);
-            lv_obj_set_style_text_align(pRow, LV_TEXT_ALIGN_CENTER, 0);
-            lv_obj_set_style_pad_top(pRow, 4, 0);
-            lv_obj_set_style_bg_opa(pRow, LV_OPA_COVER, 0);
-            lv_label_set_text_static(pRow, kNames[i]);
-        }
-        lv_obj_set_style_bg_color(pRow, i == (unsigned)_Ctx.On ? lv_color_make(0x80, 0xFF, 0) : lv_color_make(0x70, 0x70, 0x70), 0);
-    }
+    OptionRows_Draw((lv_obj_t *)arg, _Ctx.pRows, kNames, kNumGbLooks, _Ctx.Look);
     return kOSD_Result_Ok;
 }
 
 OSD_Result_t GbLook_OnTransition(void *arg)
 {
     (void)arg;
-    for (unsigned i = 0; i < kNumRows; i++)
-    {
-        if (_Ctx.pRows[i] != NULL) { lv_obj_del(_Ctx.pRows[i]); _Ctx.pRows[i] = NULL; }
-    }
+    OptionRows_Delete(_Ctx.pRows, kNumGbLooks);
     return kOSD_Result_Ok;
 }
 
+static void Pick(uint8_t Look)
+{
+    _Ctx.Look = Look;
+    if (Look != kGbLook_Off) _Ctx.Last = Look;
+    /* OFF after POCKET has its own value, so that Menu+A+B still brings back POCKET after a restart. */
+    const uint8_t Saved = Look == kGbLook_Off && _Ctx.Last == kGbLook_Pocket ? kSaved_OffAfterPocket : Look;
+    const OSD_Result_t eResult = Settings_Update(kSettingKey_GbLook, Saved);
+    if (eResult != kOSD_Result_Ok) ESP_LOGE(TAG, "save failed: %d", eResult);
+    if (_Ctx.fnOnUpdateCb != NULL) _Ctx.fnOnUpdateCb();
+}
+
+/* A: next, B: previous, as FRAME BLEND. */
 OSD_Result_t GbLook_OnButton(const Button_t Button, const ButtonState_t State, void *arg)
 {
     (void)arg;
     if (State != kButtonState_Pressed) return kOSD_Result_Ok;
-    if (Button == kButton_A || Button == kButton_B) GbLook_Set(!_Ctx.On);
+    if (Button == kButton_A || Button == kButton_B) Pick((uint8_t)((_Ctx.Look + (Button == kButton_A ? 1 : kNumGbLooks - 1)) % kNumGbLooks));
     return kOSD_Result_Ok;
 }
 
 bool GbLook_IsOn(void)
 {
-    return _Ctx.On;
+    return _Ctx.Look != kGbLook_Off;
 }
 
 void GbLook_Set(bool On)
 {
-    _Ctx.On = On;
-    const OSD_Result_t eResult = Settings_Update(kSettingKey_GbLook, (uint8_t)On);
-    if (eResult != kOSD_Result_Ok) ESP_LOGE(TAG, "save failed: %d", eResult);
-    if (_Ctx.fnOnUpdateCb != NULL) _Ctx.fnOnUpdateCb();
+    Pick(On ? _Ctx.Last : kGbLook_Off);
 }
 
 void GbLook_Leave(void)
 {
-    if (_Ctx.On) GbLook_Set(false);
+    if (GbLook_IsOn()) GbLook_Set(false);
 }
 
 bool GbLook_Keys(GbLookKeys_t *pKeys, uint16_t Raw, uint32_t Now_ms)
@@ -108,34 +100,37 @@ bool GbLook_Keys(GbLookKeys_t *pKeys, uint16_t Raw, uint32_t Now_ms)
 
 static uint64_t Shades(void)
 {
-    return (uint64_t)_Ctx.Shades[3] << 48 | (uint64_t)_Ctx.Shades[2] << 32 | (uint64_t)_Ctx.Shades[1] << 16 | _Ctx.Shades[0];
+    const uint16_t *pS = _Ctx.Shades[_Ctx.Look];
+    return (uint64_t)pS[3] << 48 | (uint64_t)pS[2] << 32 | (uint64_t)pS[1] << 16 | pS[0];
 }
 
 uint64_t GbLook_Background(uint64_t Palette)
 {
-    if (_Ctx.On) Palette = Shades();
-    return (Palette & ~0x0000800080008000ull) | (uint64_t)_Ctx.On << 15;   /* dmgLook in vid_system_top.v */
+    if (GbLook_IsOn()) Palette = Shades();
+    return (Palette & ~0x0000800080008000ull) | (uint64_t)GbLook_IsOn() << 15;   /* dmgLook in vid_system_top.v */
 }
 
 uint64_t GbLook_Object(uint64_t Palette)
 {
-    return _Ctx.On ? Shades() : Palette;
+    return GbLook_IsOn() ? Shades() : Palette;
 }
 
 int GbLook_Console(int argc, char **argv)
 {
     if (argc == 6 && strcmp(argv[1], "pal") == 0)
     {
+        uint16_t *pS = _Ctx.Shades[GbLook_IsOn() ? _Ctx.Look : _Ctx.Last];
         for (unsigned i = 0; i < 4; i++)
         {
             const uint32_t Rgb = strtoul(argv[2 + i], NULL, 16);
-            _Ctx.Shades[i] = (uint16_t)((((Rgb >> 16 & 255) * 31 + 127) / 255) | (((Rgb >> 8 & 255) * 31 + 127) / 255) << 5 | (((Rgb & 255) * 31 + 127) / 255) << 10);
+            pS[i] = (uint16_t)((((Rgb >> 16 & 255) * 31 + 127) / 255) | (((Rgb >> 8 & 255) * 31 + 127) / 255) << 5 | (((Rgb & 255) * 31 + 127) / 255) << 10);
         }
     }
-    else if (argc == 2 && (strcmp(argv[1], "0") == 0 || strcmp(argv[1], "1") == 0)) _Ctx.On = argv[1][0] == '1';
-    else if (argc != 1) { printf("usage: gblook 0|1 | gblook pal C0 C1 C2 C3 (RRGGBB, lightest first)\n"); return 1; }
+    else if (argc == 2 && argv[1][0] >= '0' && argv[1][0] < '0' + kNumGbLooks && argv[1][1] == 0) _Ctx.Look = (uint8_t)(argv[1][0] - '0');
+    else if (argc != 1) { printf("usage: gblook 0|1|2 | gblook pal C0 C1 C2 C3 (RRGGBB, lightest first)\n"); return 1; }
     if (argc > 1 && _Ctx.fnOnUpdateCb != NULL) _Ctx.fnOnUpdateCb();
-    printf("GB_LOOK on=%u shades=%04x,%04x,%04x,%04x\n", _Ctx.On, _Ctx.Shades[0], _Ctx.Shades[1], _Ctx.Shades[2], _Ctx.Shades[3]);
+    const uint16_t *pNow = _Ctx.Shades[GbLook_IsOn() ? _Ctx.Look : _Ctx.Last];
+    printf("GB_LOOK on=%u shades=%04x,%04x,%04x,%04x\n", _Ctx.Look, pNow[0], pNow[1], pNow[2], pNow[3]);
     return 0;
 }
 
@@ -148,6 +143,7 @@ OSD_Result_t GbLook_ApplySetting(SettingValue_t const *const pValue)
 {
     if (pValue == NULL) return kOSD_Result_Err_NullDataPtr;
     if (pValue->eType != kSettingDataType_U8) return kOSD_Result_Err_UnexpectedSettingDataType;
-    _Ctx.On = pValue->U8 == 1;
+    _Ctx.Look = pValue->U8 < kNumGbLooks ? pValue->U8 : kGbLook_Off;
+    _Ctx.Last = pValue->U8 == kGbLook_Pocket || pValue->U8 == kSaved_OffAfterPocket ? kGbLook_Pocket : kGbLook_1989;
     return kOSD_Result_Ok;
 }

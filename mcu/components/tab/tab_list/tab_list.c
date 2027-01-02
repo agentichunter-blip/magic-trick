@@ -80,10 +80,19 @@ OSD_Result_t TabList_Draw(void* arg)
         return kOSD_Result_Err_NullDataPtr;
     }
 
+    // The selected row can go away while it is selected
+    if (!Tab_IsShown(pList->pCurrent))
+    {
+        Tab_Next(pList);
+    }
+
     size_t i = 0;
     sys_dnode_t *pNode = NULL;
     size_t Items = 0;
-    SYS_DLIST_FOR_EACH_NODE(&pList->WidgetList, pNode) ++Items;
+    SYS_DLIST_FOR_EACH_NODE(&pList->WidgetList, pNode)
+    {
+        if (Tab_IsShown((const TabItem_t*)pNode)) ++Items;
+    }
     const lv_coord_t RowStep = Items >= kTightFromItems ? kTextAdjustTightY_px : TextAdjust.y;
     pNode = NULL;
     SYS_DLIST_FOR_EACH_NODE(&pList->WidgetList, pNode) {
@@ -96,6 +105,16 @@ OSD_Result_t TabList_Draw(void* arg)
         {
             OSD_Widget_t *const pWidget = (OSD_Widget_t*)pNode;
             TabItem_t *const pItem = (TabItem_t*)pWidget;
+
+            if (!Tab_IsShown(pItem))
+            {
+                if (pItem->DataObj != NULL)
+                {
+                    lv_obj_del(pItem->DataObj);
+                    pItem->DataObj = NULL;
+                }
+                continue;
+            }
 
             if (pItem->DataObj == NULL)
             {
@@ -134,11 +153,13 @@ OSD_Result_t TabList_Draw(void* arg)
                     const lv_color_t AccentColor = (((Tab_DrawCtx_t*)arg)->AccentColor);
 
                     lv_obj_set_size(pList->pSelectedObj, kRectSelectedW_px, kRectSelectedH_px);
-                    lv_obj_set_pos(pList->pSelectedObj, TextOrigin.x - kRectSelectedXOffset_px, TextOrigin.y - kRectSelectedYOffset_px);
                     lv_obj_set_style_border_color(pList->pSelectedObj, AccentColor, 0);
                     lv_obj_set_style_border_width(pList->pSelectedObj, kRectBoundWidth_px, 0);
                     lv_obj_set_style_bg_opa(pList->pSelectedObj, LV_OPA_0, 0);
                 }
+
+                // Every time: rows above can come and go with the game
+                lv_obj_set_pos(pList->pSelectedObj, TextOrigin.x - kRectSelectedXOffset_px, TextOrigin.y - kRectSelectedYOffset_px);
             }
             else
             {
@@ -152,7 +173,7 @@ OSD_Result_t TabList_Draw(void* arg)
     if (pList->pDividerObj != NULL)
     {
         static const lv_point_t TallDivider[]={{72,42},{72,125}};
-        lv_line_set_points(pList->pDividerObj, i>5?TallDivider:DividerOffset, ARRAY_SIZE(DividerOffset));
+        lv_line_set_points(pList->pDividerObj, ((Tab_DrawCtx_t*)arg)->TallFrame ? TallDivider : DividerOffset, ARRAY_SIZE(DividerOffset));
         lv_obj_move_foreground(pList->pDividerObj);
     }
 

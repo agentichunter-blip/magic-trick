@@ -369,6 +369,9 @@ module top #(parameter ISSIMU=0)
 
     wire gbc_mode;   // GBC game running (color temperature applies)
     wire [63:0] paletteBGIn;
+    wire        dead_line_write;
+    wire [8:0]  dead_line_address;
+    wire [31:0] dead_line_cells;
 
     vid_system_top #(ISSIMU, 1) // 1: screen effects for original Game Boy games
     u_vid_system_top(
@@ -407,6 +410,9 @@ module top #(parameter ISSIMU=0)
         .deadLines({paletteBGIn[47], paletteBGIn[31]}),
         .deadShade(paletteBGIn[63] ? paletteBGIn[14:0] : 15'h7FFF),
         .deadInk(paletteBGIn[63] ? paletteBGIn[62:48] : 15'd0),
+        .dead_line_write(dead_line_write),
+        .dead_line_address(dead_line_address),
+        .dead_line_cells(dead_line_cells),
         .voltageLow(low_battery),
         .lowBattDispMode(system_control[14:13]),
         .showTimer(1'b0), // system_control[10:8] is the color temperature level
@@ -1618,7 +1624,10 @@ module top #(parameter ISSIMU=0)
         .audio_snapshot_toggle_x(audio_boot_snapshot_toggle),
         .audio_snapshot_ready_x(audio_boot_snapshot_ready),
         .audio_snapshot_status_x(audio_boot_status),
-        .audio_snapshot_codec_x(audio_boot_codec)
+        .audio_snapshot_codec_x(audio_boot_codec),
+        .dead_line_write(dead_line_write),
+        .dead_line_address(dead_line_address),
+        .dead_line_cells(dead_line_cells)
     );
 
     UART2

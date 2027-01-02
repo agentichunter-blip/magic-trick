@@ -74,6 +74,7 @@ typedef enum {
 
     kTxCmd_CoreReload       = 0x11,
     kTxCmd_GGCheat          = 0x12,
+    kTxCmd_DeadLines        = 0x13,     // Game Boy core: the DEAD LINES pattern
     kNumTxCmds,
 } TxIDs_t;
 
@@ -86,6 +87,21 @@ static const char* TAG = "FpgaTx";
 
 static size_t SetupTxBuffer(uint8_t *const pBuffer, TxIDs_t eID, uint8_t Len, void* pData);
 
+static bool SendDeadLines(void)
+{
+    for (unsigned i = 0; i < 16; i++)
+    {
+        uint16_t Address;
+        uint32_t Cells;
+        if (!DeadLines_NextWord(CoreSwitch_IsCore(kCoreSystem_GB), &Address, &Cells)) return false;
+        uint8_t Payload[] = {(uint8_t)(Address >> 8), (uint8_t)Address, (uint8_t)(Cells >> 24), (uint8_t)(Cells >> 16), (uint8_t)(Cells >> 8), (uint8_t)Cells};
+        uint8_t Buffer[sizeof(Payload) + 4];
+        const size_t Size = SetupTxBuffer(Buffer, kTxCmd_DeadLines, sizeof(Payload), Payload);
+        (void)uart_write_bytes(UART_NUM_1, Buffer, Size);
+    }
+    return true;
+}
+
 void FPGA_TxTask(void *arg)
 {
     (void)arg;
@@ -97,6 +113,7 @@ void FPGA_TxTask(void *arg)
 
     uint8_t TxBuffer[14] = {0};
     TickType_t LastVersionRequest = xTaskGetTickCount();
+    bool LinesLeft = false;
 
     while (1)
     {
@@ -114,7 +131,7 @@ void FPGA_TxTask(void *arg)
             (kTxFlag_WriteBrightness | kTxFlag_SetSysCtl | kTxFlag_RequestFWVer | kTxFlag_PokeButton | kTxFlag_SetPaletteStyle | kTxFlag_RequestBGPD),
             pdTRUE, // DO clear the flags to complete the request
             pdFALSE, // Any bit will do
-            pdMS_TO_TICKS(100)
+            LinesLeft ? 0 : pdMS_TO_TICKS(100)
         );
 
         if ((EventBits & kTxFlag_WriteBrightness) == kTxFlag_WriteBrightness)
@@ -217,6 +234,10 @@ void FPGA_TxTask(void *arg)
             (void)uart_write_bytes(UART_NUM_1, TxBuffer, Size3);
         }
 
+        // A few words at a time: 320 of them take a quarter of a second, and everything
+        // else must still get through.
+        LinesLeft = SendDeadLines();
+
         memset(TxBuffer, 0x0, sizeof(TxBuffer));
     }
 
@@ -235,6 +256,7 @@ void FPGA_Tx_Pause(void)
 
 void FPGA_Tx_SendAll(void)
 {
+   DeadLines_Resend();
    (void) xEventGroupSetBits(xEventGroupHandle, kTxFlag_AllFlags);
 }
 
@@ -372,7 +394,8 @@ static size_t SetupTxBuffer(uint8_t *const pBuffer, TxIDs_t eID, uint8_t Len, vo
     const bool UseV1 = FPGA_IsProtoV1() &&
                        eID != kTxCmd_CartMaintenance &&
                        eID != kTxCmd_CartStreamAck &&
-                       eID != kTxCmd_CoreReload && eID != kTxCmd_GGCheat;
+                       eID != kTxCmd_CoreReload && eID != kTxCmd_GGCheat &&
+                       eID != kTxCmd_DeadLines;
     pBuffer[0] = (uint8_t)(UseV1 ? kSysMgmtConsts_HeaderV1Marker : kSysMgmtConsts_HeaderV2Marker);
     pBuffer[1] = (uint8_t)eID;
 

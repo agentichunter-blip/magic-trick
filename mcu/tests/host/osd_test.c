@@ -18,6 +18,7 @@
 #include "gg_screen.h"
 #include "gb_look.h"
 #include "dead_lines.h"
+#include "dead_line_patterns.h"
 #include "frameblend.h"
 #include "style.h"
 #include "gbc_color_temp.h"
@@ -40,6 +41,8 @@ static OSD_Result_t DrawScreen(OSD_Widget_t *Menu, lv_obj_t *Screen)
 }
 
 LV_IMG_DECLARE(menu_system);
+LV_IMG_DECLARE(menu_status);
+LV_IMG_DECLARE(menu_display);
 static uint64_t ClockMs;
 static bool MenuVisible = true;
 int64_t esp_timer_get_time(void) { return (int64_t)ClockMs * 1000; }
@@ -126,6 +129,12 @@ static lv_obj_t *OverlayList(lv_obj_t *Object) {
     return NULL;
 }
 /* Locate a visible system choice by its native image, not a redundant label. */
+static const lv_obj_t *FindText(const lv_obj_t *pObj,const char *pText){
+    if(lv_obj_has_flag(pObj,LV_OBJ_FLAG_HIDDEN))return NULL;
+    if(lv_obj_check_type(pObj,&lv_label_class) && !strcmp(lv_label_get_text(pObj),pText))return pObj;
+    for(uint32_t I=0;I<lv_obj_get_child_cnt(pObj);I++){const lv_obj_t *p=FindText(lv_obj_get_child(pObj,I),pText);if(p)return p;}
+    return NULL;
+}
 static bool VisibleText(lv_obj_t *Object, const char *Wanted) {
     if (lv_obj_check_type(Object,&lv_label_class) && lv_obj_is_visible(Object) && !strcmp(lv_label_get_text(Object),Wanted))
         return true;
@@ -170,6 +179,8 @@ static void Snapshot(const char *Name) {
 }
 /* As on the device: Palette in Game Boy games, Color Temp in color games. */
 static bool ColorGame;
+static bool IsGameGearGame;
+static bool GameGearGame(void) { return IsGameGearGame; }
 static bool PaletteActive(void) { return !ColorGame; }
 static bool ColorTempActive(void) { return ColorGame; }
 static bool JobReady, ArtReady, ArtRequested, ArtMissing;
@@ -289,7 +300,7 @@ int main(void) {
     RomBrowserUI_RegisterDataSource(&Source);
     OSD_Widget_t Menu = { .Name = "test" };
     assert(MenuMgr_Initialize(&Menu, Screen) == kOSD_Result_Ok);
-    MenuTab_t *SystemTab=NULL,*PaletteMenuTab=NULL,*ColorTempMenuTab=NULL;
+    MenuTab_t *SystemTab=NULL,*PaletteMenuTab=NULL,*ColorTempMenuTab=NULL,*StatusMenuTab=NULL,*DisplayMenuTab=NULL;
     for (int i = 0; i < kNumTabIDs; ++i) {
         MenuTab_t *pTab = calloc(1, sizeof(*pTab));
         const MenuTab_t Template = { .pImageDesc = &menu_system };
@@ -301,6 +312,8 @@ int main(void) {
             pTab->Widget.fnOnTransition = Firmware_OnTransition;
             pTab->Widget.fnOnButton = Firmware_OnButton;
         }
+        if (i == kTabID_Status) StatusMenuTab = pTab;
+        if (i == kTabID_Display) DisplayMenuTab = pTab;
         if (i == kTabID_Palette) { pTab->fnIsActive = PaletteActive; PaletteMenuTab = pTab; }
         if (i == kTabID_ColorTemp) { pTab->fnIsActive = ColorTempActive; ColorTempMenuTab = pTab; }
         if (i == kTabID_Backups) {
@@ -991,25 +1004,60 @@ int main(void) {
     Menu.fnOnButton(kButton_B,kButtonState_Pressed,NULL);DrawScreen(&Menu,Screen);
     assert(!WifiFilesUI_IsOpen() && WifiFilesUI_IsBusy());
     Menu.fnOnTransition(NULL);
-    /* The Display tab's eight rows: every name fits left of the divider, and the
+    /* The Display tab's seven rows: every name fits left of the divider, and the
      * divider stays inside the menu frame. */
     {
-        TabCollection_t DisplayList={0};sys_dlist_init(&DisplayList.WidgetList);
-        TabItem_t DisplayItems[8]={0};
-        const char *DisplayNames[]={"FRAME BLEND","STREAMING","TRANSITIONS","SCREEN FIT","GG SCREEN","LOW BATTERY","1989 MODE","GAME LIST"};
-        for(unsigned I=0;I<8;I++){DisplayItems[I].Widget.Name=DisplayNames[I];assert(Tab_AddItem(&DisplayList,&DisplayItems[I],Screen)==kOSD_Result_Ok);}
-        DisplayList.pCurrent=&DisplayItems[2];SystemTab->Menu=&DisplayList;
-        DisplayItems[4].Widget.fnDraw=GgScreen_Draw;DisplayItems[4].Widget.fnOnButton=GgScreen_OnButton;DisplayItems[4].Widget.fnOnTransition=GgScreen_OnTransition;
+        static TabCollection_t DisplayList={0};sys_dlist_init(&DisplayList.WidgetList);
+        static TabItem_t DisplayItems[7]={0};
+        const char *DisplayNames[]={"FRAME BLEND","TRANSITIONS","SCREEN FIT","GG SCREEN","LOW BATTERY","GB SCREEN","GAME LIST"};
+        for(unsigned I=0;I<7;I++){DisplayItems[I].Widget.Name=DisplayNames[I];assert(Tab_AddItem(&DisplayList,&DisplayItems[I],Screen)==kOSD_Result_Ok);}
+        DisplayList.pCurrent=&DisplayItems[1];
+        /* The real tabs, not System standing in for them: each has its own frame. */
+        const MenuTab_t DisplayTab={.Widget={.Name="MenuDisplay",.fnDraw=TabList_Draw,.fnOnButton=Tab_OnButton,.fnOnTransition=TabList_OnTransition},
+            .pImageDesc=&menu_display,.Menu=&DisplayList,.Accent=lv_color_make(0xFF,0x80,0)};
+        memcpy(DisplayMenuTab,&DisplayTab,sizeof(DisplayTab));
+        for(unsigned I=0;I<3;I++){Menu.fnOnButton(kButton_Left,kButtonState_Pressed,NULL);DrawScreen(&Menu,Screen);}   /* Palette, Controls, Display */
+        assert(VisibleText(Screen,"GAME LIST"));
+        DisplayItems[3].Widget.fnDraw=GgScreen_Draw;DisplayItems[3].Widget.fnOnButton=GgScreen_OnButton;DisplayItems[3].Widget.fnOnTransition=GgScreen_OnTransition;
         DrawScreen(&Menu,Screen);Snapshot("display-list");
-        for(unsigned I=0;I<8;I++){lv_obj_update_layout(DisplayItems[I].DataObj);   /* left of the divider at x=72 */
+        for(unsigned I=0;I<7;I++){lv_obj_update_layout(DisplayItems[I].DataObj);   /* left of the divider at x=72 */
             assert(lv_obj_get_x(DisplayItems[I].DataObj)+lv_obj_get_width(DisplayItems[I].DataObj)<=71);}
         /* The last row stays inside the menu frame, like System's eight rows. */
-        assert(lv_obj_get_y(DisplayItems[7].DataObj)+lv_obj_get_height(DisplayItems[7].DataObj)<=7+35+8*11);
+        assert(!FindText(Screen,"STREAMING"));
+        assert(lv_obj_get_y(DisplayItems[6].DataObj)+lv_obj_get_height(DisplayItems[6].DataObj)<=7+35+8*11);
         Menu.fnOnTransition(NULL);
+        /* GB SCREEN is in the list only in original Game Boy games and GG SCREEN only in
+         * Game Gear games: never both, no gap, and Up and Down pass over the missing one. */
+        assert(!GgScreen_IsShown());
+        DisplayItems[3].fnIsShown=GgScreen_IsShown;DisplayItems[5].fnIsShown=PaletteActive;GgScreen_RegisterIsGameGearCb(GameGearGame);
+        static const struct{bool Color,GameGear;const char *Name;unsigned Rows,Step;}Kinds[]={
+            {false,false,"display-gb",6,11},{true,true,"display-gg",6,11},{true,false,"display-other",5,13}};
+        for(unsigned K=0;K<3;K++){
+            ColorGame=Kinds[K].Color;IsGameGearGame=Kinds[K].GameGear;DisplayList.pCurrent=&DisplayItems[0];
+            DrawScreen(&Menu,Screen);Snapshot(Kinds[K].Name);
+            lv_obj_update_layout(Screen);assert(lv_obj_get_y(DisplayList.pSelectedObj)==lv_obj_get_y(DisplayList.pCurrent->DataObj)-2);
+            assert((FindText(Screen,"GB SCREEN")!=NULL)==!Kinds[K].Color && (FindText(Screen,"GG SCREEN")!=NULL)==Kinds[K].GameGear);
+            for(unsigned I=0,Row=0;I<7;I++){
+                if(!Tab_IsShown(&DisplayItems[I]))continue;
+                assert(DisplayList.pCurrent==&DisplayItems[I]);lv_obj_update_layout(DisplayItems[I].DataObj);
+                assert(lv_obj_get_y(DisplayItems[I].DataObj)-lv_obj_get_y(DisplayItems[0].DataObj)==(int)(Row++*Kinds[K].Step));
+                Menu.fnOnButton(kButton_Down,kButtonState_Pressed,NULL);DrawScreen(&Menu,Screen);
+                if(I==6)assert(Row==Kinds[K].Rows);
+            }
+            assert(DisplayList.pCurrent==&DisplayItems[0]);
+            Menu.fnOnButton(kButton_Up,kButtonState_Pressed,NULL);Menu.fnOnButton(kButton_Up,kButtonState_Pressed,NULL);
+            assert(DisplayList.pCurrent==&DisplayItems[Kinds[K].Color?4:5]);DrawScreen(&Menu,Screen);
+        }
+        /* The game changes while a row that only the old one has is selected. */
+        ColorGame=false;DisplayList.pCurrent=&DisplayItems[5];DrawScreen(&Menu,Screen);
+        ColorGame=true;DrawScreen(&Menu,Screen);assert(DisplayList.pCurrent==&DisplayItems[6] && !FindText(Screen,"GB SCREEN"));
+        ColorGame=false;DrawScreen(&Menu,Screen);lv_obj_update_layout(Screen);assert(lv_obj_get_y(DisplayList.pSelectedObj)==lv_obj_get_y(DisplayList.pCurrent->DataObj)-2);   /* GAME LIST moved down */
+        ColorGame=true;DrawScreen(&Menu,Screen);lv_obj_update_layout(Screen);assert(lv_obj_get_y(DisplayList.pSelectedObj)==lv_obj_get_y(DisplayList.pCurrent->DataObj)-2);
+        ColorGame=false;DisplayItems[3].fnIsShown=DisplayItems[5].fnIsShown=NULL;Menu.fnOnTransition(NULL);
         /* GG SCREEN: FULL by default, saved and sent when changed; SCREEN FIT has
          * no say in a Game Gear game, and GG SCREEN none in any other. */
         unsigned Sent=PictureUpdates;GgScreen_RegisterOnUpdateCb(PictureUpdated);
-        DisplayList.pCurrent=&DisplayItems[4];DrawScreen(&Menu,Screen);Snapshot("gg-screen-full");
+        DisplayList.pCurrent=&DisplayItems[3];DrawScreen(&Menu,Screen);Snapshot("gg-screen-full");
         assert(VisibleText(Screen,"FULL") && VisibleText(Screen,"4:3"));
         SettingValue_t Stretch={.eType=kSettingDataType_U8,.U8=1};
         assert(!GgScreen_PictureBit(true) && !GgScreen_PictureBit(false));
@@ -1050,56 +1098,117 @@ int main(void) {
         assert(FrameBlend_OnButton(kButton_B,kButtonState_Pressed,NULL)==kOSD_Result_Ok && SavedValue==1 && PictureUpdates==Sent+6);
         Blend.U8=9;assert(FrameBlend_ApplySetting(&Blend)==kOSD_Result_Ok && FrameBlend_GetState()==kFrameBlendState_Light);
         Blend.U8=0;assert(FrameBlend_ApplySetting(&Blend)==kOSD_Result_Ok && FrameBlend_GetState()==kFrameBlendState_Off);
-        /* 1989 MODE: OFF and ON, sent in a spare bit of the palette. */
-        DisplayItems[6].Widget.fnDraw=GbLook_Draw;DisplayItems[6].Widget.fnOnButton=GbLook_OnButton;DisplayItems[6].Widget.fnOnTransition=GbLook_OnTransition;
-        Menu.fnOnTransition(NULL);DisplayList.pCurrent=&DisplayItems[6];Sent=PictureUpdates;GbLook_RegisterOnUpdateCb(PictureUpdated);
+        /* GB SCREEN: OFF, 1989 and POCKET; the core's part (trails) is a spare bit of the palette. */
+        DisplayItems[5].Widget.fnDraw=GbLook_Draw;DisplayItems[5].Widget.fnOnButton=GbLook_OnButton;DisplayItems[5].Widget.fnOnTransition=GbLook_OnTransition;
+        Menu.fnOnTransition(NULL);DisplayList.pCurrent=&DisplayItems[5];Sent=PictureUpdates;GbLook_RegisterOnUpdateCb(PictureUpdated);
         const uint64_t Spare=0x0000800080008000ull,User=0x0123456701234567ull,Own=User&~Spare;
         assert(!GbLook_IsOn() && GbLook_Background(User|Spare)==Own && GbLook_Background(1ull<<63)==1ull<<63 && GbLook_Object(User)==User);
         DrawScreen(&Menu,Screen);Snapshot("gb-look-off");
-        for(unsigned I=0;I<4;I++){                                  /* A and B both switch it */
-            const bool On=!(I&1);
-            assert(GbLook_OnButton(I&2?kButton_B:kButton_A,kButtonState_Pressed,NULL)==kOSD_Result_Ok && GbLook_IsOn()==On && PictureUpdates==Sent+I+1);
-            assert(SavedKey==kSettingKey_GbLook && SavedValue==On);
-            const uint64_t Bg=GbLook_Background(User);
-            assert((Bg&Spare)==(On?0x8000ull:0) && !(Bg>>63) && (Bg&~Spare)==(On?GbLook_Object(User):Own) && (GbLook_Object(User)==User)==!On);
-            DrawScreen(&Menu,Screen);if(I==0)Snapshot("gb-look-on");
-            assert(VisibleText(Screen,"OFF") && VisibleText(Screen,"ON") && !VisibleText(Screen,"CLASSIC") && !VisibleText(Screen,"SHADOW"));
+        static const uint64_t Shades[]={0,0x218621E9226D2313ull,0x2D8B31EE3E924AF5ull};
+        static const struct{Button_t Button;uint8_t Look,Saved;}Steps[]={       /* A: next, B: previous */
+            {kButton_A,1,1},{kButton_A,2,2},{kButton_A,0,3},{kButton_B,2,2},{kButton_B,1,1},{kButton_B,0,0}};
+        for(unsigned I=0;I<sizeof(Steps)/sizeof(*Steps);I++){
+            const unsigned Look=Steps[I].Look;
+            assert(GbLook_OnButton(Steps[I].Button,kButtonState_Pressed,NULL)==kOSD_Result_Ok && GbLook_IsOn()==(Look!=0) && PictureUpdates==Sent+I+1);
+            assert(SavedKey==kSettingKey_GbLook && SavedValue==Steps[I].Saved);
+            assert(GbLook_Background(User)==(Look?Shades[Look]|0x8000ull:Own) && GbLook_Object(User)==(Look?Shades[Look]:User));
+            DrawScreen(&Menu,Screen);if(I==0)Snapshot("gb-look-on");if(I==1)Snapshot("gb-look-pocket");
+            assert(VisibleText(Screen,"OFF") && VisibleText(Screen,"1989") && VisibleText(Screen,"POCKET") && !VisibleText(Screen,"ON"));
+        }
+        assert(!GbLook_IsOn());
+        /* Menu+A+B (GbLook_Set) brings back the last look, also after a restart. */
+        for(unsigned Look=1;Look<=2;Look++){
+            SettingValue_t Stored={.eType=kSettingDataType_U8,.U8=(uint8_t)Look};
+            assert(GbLook_ApplySetting(&Stored)==kOSD_Result_Ok && GbLook_Object(User)==Shades[Look]);
+            GbLook_Set(false);assert(!GbLook_IsOn() && SavedValue==(Look==2?3:0));
+            const uint8_t Off=(uint8_t)SavedValue;
+            Stored.U8=(uint8_t)(3-Look);assert(GbLook_ApplySetting(&Stored)==kOSD_Result_Ok);   /* forget it */
+            Stored.U8=Off;assert(GbLook_ApplySetting(&Stored)==kOSD_Result_Ok && !GbLook_IsOn());
+            GbLook_Set(true);assert(GbLook_Object(User)==Shades[Look] && SavedValue==(int)Look);
         }
         /* Choosing a blend or a palette shows that one. */
         GbLook_Set(true);
         assert(FrameBlend_OnButton(kButton_Start,kButtonState_Pressed,NULL)==kOSD_Result_Ok && GbLook_IsOn());
         assert(FrameBlend_OnButton(kButton_A,kButtonState_Pressed,NULL)==kOSD_Result_Ok && !GbLook_IsOn() && GbLook_Background(User)==Own);
         SettingValue_t Look={.eType=kSettingDataType_U8,.U8=1};assert(GbLook_ApplySetting(&Look)==kOSD_Result_Ok && GbLook_IsOn());
-        static const uint8_t NotOn[]={0,2,0x81,0x82,77};            /* 0x8x: beta.148 test build */
+        static const uint8_t NotOn[]={0,3,4,0x81,77};
         for(unsigned I=0;I<sizeof(NotOn);I++){Look.U8=NotOn[I];assert(GbLook_ApplySetting(&Look)==kOSD_Result_Ok && !GbLook_IsOn());}
         GbLook_Set(false);Menu.fnOnTransition(NULL);
-        /* DEAD LINES, in the Brightness tab: OFF, FEW, SOME, MANY in two spare palette bits. */
+        /* DEAD LINES, in the Home tab: the amount, and LINE PATTERN under it. */
         {
-            TabCollection_t StatusList={0};sys_dlist_init(&StatusList.WidgetList);
-            TabItem_t StatusItems[3]={0};
-            const char *StatusNames[]={"BRIGHTNESS","SILENT MODE","DEAD LINES"};
-            for(unsigned I=0;I<3;I++){StatusItems[I].Widget.Name=StatusNames[I];assert(Tab_AddItem(&StatusList,&StatusItems[I],Screen)==kOSD_Result_Ok);}
+            static TabCollection_t StatusList={0};sys_dlist_init(&StatusList.WidgetList);
+            static TabItem_t StatusItems[4]={0};
+            const char *StatusNames[]={"BRIGHTNESS","SILENT MODE","DEAD LINES","LINE PATTERN"};
+            for(unsigned I=0;I<4;I++){StatusItems[I].Widget.Name=StatusNames[I];assert(Tab_AddItem(&StatusList,&StatusItems[I],Screen)==kOSD_Result_Ok);}
             StatusItems[2].Widget.fnDraw=DeadLines_Draw;StatusItems[2].Widget.fnOnButton=DeadLines_OnButton;StatusItems[2].Widget.fnOnTransition=DeadLines_OnTransition;
-            StatusList.pCurrent=&StatusItems[2];SystemTab->Menu=&StatusList;
+            StatusItems[3].fnIsShown=DeadLines_PatternIsShown;StatusItems[3].Widget.fnDraw=DeadLines_DrawPattern;StatusItems[3].Widget.fnOnButton=DeadLines_OnPatternButton;StatusItems[3].Widget.fnOnTransition=DeadLines_OnPatternTransition;
+            StatusList.pCurrent=&StatusItems[2];
+            const MenuTab_t StatusTab={.Widget={.Name="MenuStatus",.fnDraw=TabList_Draw,.fnOnButton=Tab_OnButton,.fnOnTransition=TabList_OnTransition},
+                .pImageDesc=&menu_status,.Menu=&StatusList,.Accent=lv_color_make(0xFF,0,0)};
+            memcpy(StatusMenuTab,&StatusTab,sizeof(StatusTab));
+            Menu.fnOnButton(kButton_Left,kButtonState_Pressed,NULL);DrawScreen(&Menu,Screen);assert(VisibleText(Screen,"DEAD LINES"));
             Sent=PictureUpdates;DeadLines_RegisterOnUpdateCb(PictureUpdated);
             static const uint64_t Bits[]={0,1ull<<31,1ull<<47,1ull<<31|1ull<<47};
             assert(DeadLines_PaletteBits()==0);DrawScreen(&Menu,Screen);Snapshot("dead-lines-off");
-            lv_obj_update_layout(StatusItems[2].DataObj);assert(lv_obj_get_x(StatusItems[2].DataObj)+lv_obj_get_width(StatusItems[2].DataObj)<=71);
-            assert(VisibleText(Screen,"OFF") && VisibleText(Screen,"FEW") && VisibleText(Screen,"SOME") && VisibleText(Screen,"MANY"));
-            static const unsigned Order[]={1,2,3,0,3,2,1,0};          /* A forward, then B back */
-            for(unsigned I=0;I<8;I++){
-                assert(DeadLines_OnButton(I<4?kButton_A:kButton_B,kButtonState_Pressed,NULL)==kOSD_Result_Ok && PictureUpdates==Sent+I+1);
-                assert(SavedKey==kSettingKey_DeadLines && SavedValue==Order[I] && DeadLines_PaletteBits()==Bits[Order[I]]);
-                /* never touches a color, the palette switch or the 1989 MODE bit */
-                assert((DeadLines_PaletteBits()&~0x0000800080000000ull)==0);
-                DrawScreen(&Menu,Screen);if(I==1)Snapshot("dead-lines-some");
+            /* Off: no LINE PATTERN, and Down and Up pass over its place. */
+            assert(!StatusItems[3].DataObj && !FindText(Screen,"LINE PATTERN"));
+            Menu.fnOnButton(kButton_Down,kButtonState_Pressed,NULL);assert(StatusList.pCurrent==&StatusItems[0]);
+            Menu.fnOnButton(kButton_Up,kButtonState_Pressed,NULL);assert(StatusList.pCurrent==&StatusItems[2]);
+            uint16_t At=0;uint32_t Word=0;
+            assert(!DeadLines_NextWord(true,&At,&Word));
+            static const char *const Amounts[]={"OFF","FEW","SOME","MANY"};
+            static const char *const Patterns[]={"MIXED","LEFT EDGE","BOTH EDGES","ALL OVER","ROWS TOO"};
+            #define GREEN(Text) (lv_obj_get_style_bg_color(FindText(Screen,Text),0).full==lv_color_make(0x80,0xFF,0).full)
+            for(unsigned I=1;I<=16;I++){        /* A: next, then B: previous */
+                const unsigned Amount=I<=8?I%4:(16-I)%4;
+                assert(DeadLines_OnButton(I<=8?kButton_A:kButton_B,kButtonState_Pressed,NULL)==kOSD_Result_Ok && PictureUpdates==Sent+I);
+                assert(SavedKey==kSettingKey_DeadLines && SavedValue==(int)Amount && DeadLines_PaletteBits()==Bits[Amount]);
+                DrawScreen(&Menu,Screen);if(I<4){char Name[32];snprintf(Name,sizeof(Name),"dead-lines-%u",I);Snapshot(Name);}
+                for(unsigned K=0;K<4;K++)assert(GREEN(Amounts[K])==(K==Amount));
+                assert(!VisibleText(Screen,"MIXED"));
+                assert((FindText(Screen,"LINE PATTERN")!=NULL)==(Amount!=0));
+                if(Amount)for(unsigned K=2;K<4;K++){lv_obj_update_layout(StatusItems[K].DataObj);assert(lv_obj_get_x(StatusItems[K].DataObj)+lv_obj_get_width(StatusItems[K].DataObj)<=71);}
             }
-            assert(DeadLines_OnButton(kButton_Start,kButtonState_Pressed,NULL)==kOSD_Result_Ok && PictureUpdates==Sent+8 && !DeadLines_PaletteBits());
+            /* Picked an amount: Down goes to LINE PATTERN, the pattern in use green. */
+            assert(DeadLines_OnButton(kButton_B,kButtonState_Pressed,NULL)==kOSD_Result_Ok && DeadLines_OnButton(kButton_B,kButtonState_Pressed,NULL)==kOSD_Result_Ok && SavedValue==2);DrawScreen(&Menu,Screen);
+            Menu.fnOnButton(kButton_Down,kButtonState_Pressed,NULL);assert(StatusList.pCurrent==&StatusItems[3]);DrawScreen(&Menu,Screen);Snapshot("line-pattern-0");
+            for(unsigned K=0;K<5;K++)assert(GREEN(Patterns[K])==(K==0));
+            /* Inside the frame: its left edge runs on past the last choice, and the small battery is in the corner. */
+            for(unsigned Y=60;Y<=128;Y++)assert(Frame[Y*160+9].full==Frame[60*160+9].full && Frame[Y*160+9].full!=lv_color_hex(0x111111).full);
+            assert(Frame[11*160+127].full==lv_color_hex(0x80ff00).full);
+            assert(!VisibleText(Screen,"FEW"));
+            lv_obj_update_layout(Screen);
+            {const lv_obj_t *Last=FindText(Screen,Patterns[4]);assert(lv_obj_get_y(Last)+lv_obj_get_height(Last)<=136);}
+            for(unsigned I=1;I<=10;I++){
+                const unsigned Pattern=I<=5?I%5:(10-I)%5;
+                assert(DeadLines_OnPatternButton(I<=5?kButton_A:kButton_B,kButtonState_Pressed,NULL)==kOSD_Result_Ok && SavedValue==(int)(Pattern*4+2));
+                assert(DeadLines_PaletteBits()==Bits[2] && PictureUpdates==Sent+18+I);
+                DrawScreen(&Menu,Screen);if(I<5){char Name[32];snprintf(Name,sizeof(Name),"line-pattern-%u",I);Snapshot(Name);}
+                for(unsigned K=0;K<5;K++)assert(GREEN(Patterns[K])==(K==Pattern));
+            }
+            assert(DeadLines_OnButton(kButton_Start,kButtonState_Pressed,NULL)==kOSD_Result_Ok && DeadLines_OnPatternButton(kButton_Start,kButtonState_Pressed,NULL)==kOSD_Result_Ok && PictureUpdates==Sent+28);
+            /* Every setting: what goes to the core is the pattern, once. */
             SettingValue_t Dead={.eType=kSettingDataType_U8};
-            for(unsigned I=0;I<4;I++){Dead.U8=I;assert(DeadLines_ApplySetting(&Dead)==kOSD_Result_Ok && DeadLines_PaletteBits()==Bits[I]);}
-            Dead.U8=9;assert(DeadLines_ApplySetting(&Dead)==kOSD_Result_Ok && DeadLines_PaletteBits()==0);
+            for(unsigned I=0;I<20;I++){
+                Dead.U8=I;assert(DeadLines_ApplySetting(&Dead)==kOSD_Result_Ok && DeadLines_PaletteBits()==Bits[I%4]);
+                /* never touches a color, the palette switch or the GB SCREEN bit */
+                assert((DeadLines_PaletteBits()&~0x0000800080000000ull)==0);
+                assert(!DeadLines_NextWord(false,&At,&Word));
+                unsigned Words=0;
+                while(DeadLines_NextWord(true,&At,&Word)){
+                    uint8_t Column[16];DeadLines_BuildColumn(I/4,I%4-1,Words/2,Column);assert(At==Words && Words<320);
+                    for(unsigned K=0;K<8;K++)assert((Word>>4*K&15)==Column[Words%2*8+K]);
+                    Words++;
+                }
+                assert(Words==(I%4?320u:0u) && !DeadLines_NextWord(true,&At,&Word));
+                DeadLines_Resend();assert(DeadLines_NextWord(true,&At,&Word)==(I%4!=0) && (I%4==0 || At==0));
+            }
+            /* A change while it is being sent starts over with the new one. */
+            Dead.U8=5;assert(DeadLines_ApplySetting(&Dead)==kOSD_Result_Ok && DeadLines_NextWord(true,&At,&Word) && At==0 && DeadLines_NextWord(true,&At,&Word) && At==1);
+            Dead.U8=6;assert(DeadLines_ApplySetting(&Dead)==kOSD_Result_Ok && DeadLines_NextWord(true,&At,&Word) && At==0);
+            Dead.U8=20;assert(DeadLines_ApplySetting(&Dead)==kOSD_Result_Ok && DeadLines_PaletteBits()==0);
             Dead.eType=kSettingDataType_U32;assert(DeadLines_ApplySetting(&Dead)!=kOSD_Result_Ok);
-            Menu.fnOnTransition(NULL);SystemTab->Menu=&DisplayList;
+            Menu.fnOnTransition(NULL);Menu.fnOnButton(kButton_Right,kButtonState_Pressed,NULL);DrawScreen(&Menu,Screen);
         }
         /* Menu+A+B (0x10C), menu closed (0x200): once, when everything is released. */
         {
@@ -1115,11 +1224,13 @@ int main(void) {
             #undef KEY
         }
         {
-            char *Bad[]={"gblook","2"},*Code[]={"gblook","1"},*Pal[]={"gblook","pal","FFFFFF","AA0000","005500","000000"},*Zero[]={"gblook","0"};
+            char *Bad[]={"gblook","3"},*Pocket[]={"gblook","2"},*Code[]={"gblook","1"},*Pal[]={"gblook","pal","FFFFFF","AA0000","005500","000000"},*Zero[]={"gblook","0"};
             assert(GbLook_Console(2,Bad)==1 && GbLook_Console(2,Code)==0 && (GbLook_Background(User)&Spare)==0x8000ull);
             assert(GbLook_Console(6,Pal)==0 && GbLook_Object(0)==0x0000014000157FFFull);
+            assert(GbLook_Console(2,Pocket)==0 && GbLook_Object(0)==0x2D8B31EE3E924AF5ull);
             assert(GbLook_Console(2,Zero)==0 && GbLook_Background(User)==Own);
         }
+        for(unsigned I=0;I<3;I++){Menu.fnOnButton(kButton_Right,kButtonState_Pressed,NULL);DrawScreen(&Menu,Screen);}   /* back to System */
         Menu.fnOnTransition(NULL);
     }
     /* The Palette tab on the real menu frame: battery in the corner, 11 rows, every page inside. */

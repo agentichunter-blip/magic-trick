@@ -245,8 +245,9 @@ static OSD_Result_t MenuMgr_Draw(void* arg)
     /* Display has six rows (FRAME BLEND ... GAME LIST): the short frame ended
      * under the last one, with the divider running out of it. Palette uses the
      * room for more rows (kNumRows in style.c); Color Temp takes its place in
-     * color games and matches it. */
-    const bool TallFrame=eID==kTabID_Backups || eID==kTabID_Display || eID==kTabID_Palette || eID==kTabID_ColorTemp
+     * color games and matches it. Home needs it for LINE PATTERN's five
+     * choices. */
+    const bool TallFrame=eID==kTabID_Backups || eID==kTabID_Status || eID==kTabID_Display || eID==kTabID_Palette || eID==kTabID_ColorTemp
 #ifdef CONFIG_CHROMAGIC_WIFI_FILES
         || eID==kTabID_System
 #endif
@@ -274,7 +275,7 @@ static OSD_Result_t MenuMgr_Draw(void* arg)
 
     if (pTab->Widget.fnDraw != NULL)
     {
-        Tab_DrawCtx_t Ctx = { pTab->Menu, pScreen, pTab->Accent };
+        Tab_DrawCtx_t Ctx = { pTab->Menu, pScreen, pTab->Accent, TallFrame };
         pTab->Widget.fnDraw(&Ctx);
     }
 

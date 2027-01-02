@@ -21,6 +21,7 @@ static struct {
     lv_obj_t *pImgTop, *pImgBtm, *pTextTop, *pTextBtm;
     GgScreenMode_t eMode;
     fnOnUpdateCb_t fnOnUpdateCb;
+    bool (*fnIsGameGear)(void);
 } _Ctx;
 
 static lv_obj_t *Option(lv_obj_t *pScreen, bool Top, bool Enabled)
@@ -88,6 +89,16 @@ bool GgScreen_PictureBit(bool GameGearGame)
 void GgScreen_RegisterOnUpdateCb(fnOnUpdateCb_t fnOnUpdate)
 {
     _Ctx.fnOnUpdateCb = fnOnUpdate;
+}
+
+void GgScreen_RegisterIsGameGearCb(bool (*fnIsGameGear)(void))
+{
+    _Ctx.fnIsGameGear = fnIsGameGear;
+}
+
+bool GgScreen_IsShown(void)
+{
+    return _Ctx.fnIsGameGear != NULL && _Ctx.fnIsGameGear();
 }
 
 OSD_Result_t GgScreen_ApplySetting(SettingValue_t const *const pValue)

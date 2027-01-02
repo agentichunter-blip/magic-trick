@@ -39,6 +39,7 @@ add_executable(osd_test osd_test.c
   "${FW_ROOT}/components/images/menu_system.c"
   "${FW_ROOT}/components/images/menu_backups_accent.c"
   "${FW_ROOT}/components/images/menu_status.c"
+  "${FW_ROOT}/components/images/menu_display.c"
   "${FW_ROOT}/components/images/img_chromatic.c"
   "${FW_ROOT}/components/images/img_magician_hat.c"
   "${FW_ROOT}/components/images/img_magician_wand.c")
@@ -165,7 +166,7 @@ target_link_options(wifi_http_test PRIVATE ${DEAD_STRIP})
 target_link_libraries(wifi_http_test PRIVATE lvgl_host m)
 add_test(NAME wifi_http COMMAND wifi_http_test)
 target_sources(osd_test PRIVATE "${FW_ROOT}/components/osd/system/wifi_files_ui.c")
-target_sources(osd_test PRIVATE "${FW_ROOT}/components/osd/display/dead_lines.c" "${FW_ROOT}/components/osd/display/frameblend.c" "${FW_ROOT}/components/osd/display/gb_look.c" "${FW_ROOT}/components/osd/display/gg_screen.c" "${FW_ROOT}/components/osd/display/lynx_stretch.c"
+target_sources(osd_test PRIVATE "${FW_ROOT}/components/osd/display/dead_lines.c" "${FW_ROOT}/components/osd/display/dead_line_patterns.c" "${FW_ROOT}/components/osd/display/frameblend.c" "${FW_ROOT}/components/osd/display/gb_look.c" "${FW_ROOT}/components/osd/display/option_rows.c" "${FW_ROOT}/components/osd/display/gg_screen.c" "${FW_ROOT}/components/osd/display/lynx_stretch.c"
   "${FW_ROOT}/components/images/img_option_en.c" "${FW_ROOT}/components/images/img_option_dis.c")
 target_sources(osd_test PRIVATE "${FW_ROOT}/components/osd/palette/style.c" "${FW_ROOT}/components/osd/palette/palette.c"
   "${FW_ROOT}/components/osd/palette/custom_palettes.c" "${FW_ROOT}/components/tab/tab_table/tab_table.c"
@@ -268,7 +269,7 @@ add_test(NAME pc_connect_protocol COMMAND pc_connect_proto_test)
 add_executable(custom_palette_test custom_palette_test.c "${FW_ROOT}/components/osd/palette/custom_palettes.c")
 target_include_directories(custom_palette_test PRIVATE "${FW_ROOT}/components/osd/palette")
 add_test(NAME custom_palettes COMMAND custom_palette_test)
-add_executable(palette_tab_test palette_tab_test.c "${FW_ROOT}/components/osd/display/gb_look.c" "${FW_ROOT}/components/osd/palette/style.c" "${FW_ROOT}/components/osd/palette/palette.c"
+add_executable(palette_tab_test palette_tab_test.c "${FW_ROOT}/components/osd/display/gb_look.c" "${FW_ROOT}/components/osd/display/option_rows.c" "${FW_ROOT}/components/osd/palette/style.c" "${FW_ROOT}/components/osd/palette/palette.c"
   "${FW_ROOT}/components/osd/palette/custom_palettes.c" "${FW_ROOT}/components/tab/tab_table/tab_table.c" "${FW_ROOT}/components/tab/tab_list/tab_list.c"
   "${FW_ROOT}/components/tab/tab_shared.c" "${FW_ROOT}/components/common/osd_shared.c" "${FW_ROOT}/components/fonts/fingfai.c"
   "${FW_ROOT}/components/fonts/jf_dot_k14.c" "${FW_ROOT}/components/images/img_chromatic_eyebrow.c")

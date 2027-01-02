@@ -8,7 +8,13 @@
 typedef struct TabItem {
     OSD_Widget_t Widget;
     lv_obj_t* DataObj;
+    bool (*fnIsShown)(void);    /* NULL: always in the list */
 } TabItem_t;
+
+static inline bool Tab_IsShown(const TabItem_t *const pItem)
+{
+    return pItem->fnIsShown == NULL || pItem->fnIsShown();
+}
 
 typedef struct TabCollection {
     sys_dlist_t WidgetList;
@@ -21,6 +27,7 @@ typedef struct Tab_DrawCtx {
     TabCollection_t* pTabList;
     void* pScreen;
     lv_color_t AccentColor;
+    bool TallFrame;         /* the menu frame with room for five options */
 } Tab_DrawCtx_t;
 
 typedef struct TabTable_DrawCtx {

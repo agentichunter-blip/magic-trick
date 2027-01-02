@@ -158,6 +158,17 @@ static void CreateMenuStatus(lv_obj_t *const pScreen)
         },
     };
     if (Tab_AddItem(pList, &DeadLines, pScreen) != kOSD_Result_Ok) return;
+
+    static TabItem_t LinePattern = {
+        .Widget = {
+            .Name = "LINE PATTERN",
+            .fnDraw = DeadLines_DrawPattern,
+            .fnOnButton = DeadLines_OnPatternButton,
+            .fnOnTransition = DeadLines_OnPatternTransition,
+        },
+        .fnIsShown = DeadLines_PatternIsShown,
+    };
+    if (Tab_AddItem(pList, &LinePattern, pScreen) != kOSD_Result_Ok) return;
 }
 
 static void CreateMenuDisplay(lv_obj_t *const pScreen)
@@ -218,20 +229,8 @@ static void CreateMenuDisplay(lv_obj_t *const pScreen)
     }
     #endif
 
-    static TabItem_t ColorCorrection_USB = {
-        .Widget = {
-            .Name = "STREAMING",
-            .fnDraw = ColorCorrectUSB_Draw,
-            .fnOnButton = ColorCorrectUSB_OnButton,
-            .fnOnTransition = ColorCorrectUSB_OnTransition,
-        },
-    };
-
-    if ((eResult = Tab_AddItem(pList, &ColorCorrection_USB, pScreen)) != kOSD_Result_Ok)
-    {
-        ESP_LOGE(TAG, "%s tab item init failed %d", ColorCorrection_USB.Widget.Name, eResult);
-        return;
-    }
+    /* No STREAMING (color_correct_usb.c): it sets the colors of a picture sent over
+     * USB, and none of our cores sends one. */
 
     static TabItem_t ScreenTransitCtl = {
         .Widget = {
@@ -270,6 +269,7 @@ static void CreateMenuDisplay(lv_obj_t *const pScreen)
             .fnOnButton = GgScreen_OnButton,
             .fnOnTransition = GgScreen_OnTransition,
         },
+        .fnIsShown = GgScreen_IsShown,
     };
 
     if ((eResult = Tab_AddItem(pList, &GgScreen, pScreen)) != kOSD_Result_Ok)
@@ -295,11 +295,12 @@ static void CreateMenuDisplay(lv_obj_t *const pScreen)
 
     static TabItem_t GbLook = {
         .Widget = {
-            .Name = "1989 MODE",
+            .Name = "GB SCREEN",
             .fnDraw = GbLook_Draw,
             .fnOnButton = GbLook_OnButton,
             .fnOnTransition = GbLook_OnTransition,
         },
+        .fnIsShown = IsPaletteTabActive,   /* only in original Game Boy games, as the palettes */
     };
     if (Tab_AddItem(pList, &GbLook, pScreen) != kOSD_Result_Ok) return;
 

@@ -81,7 +81,12 @@ module system_monitor(
     input               audio_snapshot_toggle_x,
     input               audio_snapshot_ready_x,
     input [79:0]        audio_snapshot_status_x,
-    input [79:0]        audio_snapshot_codec_x
+    input [79:0]        audio_snapshot_codec_x,
+
+    // Message 0x13: eight cells for the DEAD LINES memory (vid_system_top.v).
+    output              dead_line_write,
+    output  [8:0]       dead_line_address,
+    output  [31:0]      dead_line_cells
 );
 
     wire    [7:0]   rx_length;
@@ -113,6 +118,9 @@ module system_monitor(
     assign cart_request_aux_value = cart_request_aux_value_reg;
     assign cart_stream_ack_valid = rx_data_val && (rx_address == 7'h10);
     assign cart_stream_ack_sequence = rx_data[7:0];
+    assign dead_line_write = rx_data_val && (rx_address == 7'h13);
+    assign dead_line_address = rx_data[40:32];
+    assign dead_line_cells = rx_data[31:0];
 
     always @(posedge clk or posedge reset)
     begin

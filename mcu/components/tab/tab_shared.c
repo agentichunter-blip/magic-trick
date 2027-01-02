@@ -113,13 +113,18 @@ void Tab_Next(TabCollection_t *const pList)
     }
 
     sys_dnode_t* pNode = &pList->pCurrent->Widget.Node;
-    TabItem_t* pNextItem = (TabItem_t*)sys_dlist_peek_next(&pList->WidgetList, pNode);
+    TabItem_t* pNextItem = pList->pCurrent;
 
-    if (pNextItem == NULL) 
+    do
     {
-        // wrap to start of list
-        pNextItem = (TabItem_t*)sys_dlist_peek_head(&pList->WidgetList);
-    }
+        pNextItem = (TabItem_t*)sys_dlist_peek_next(&pList->WidgetList, &pNextItem->Widget.Node);
+
+        if (pNextItem == NULL)
+        {
+            // wrap to start of list
+            pNextItem = (TabItem_t*)sys_dlist_peek_head(&pList->WidgetList);
+        }
+    } while (pNextItem != pList->pCurrent && !Tab_IsShown(pNextItem));
 
     OSD_Widget_t* pWidget = (OSD_Widget_t*)pNode;
     ESP_LOGI(TAG, "Widget in list: %s Next: %s", pWidget->Name, pNextItem->Widget.Name);
@@ -146,13 +151,18 @@ void Tab_Prev(TabCollection_t *const pList)
     }
 
     sys_dnode_t* pNode = &pList->pCurrent->Widget.Node;
-    TabItem_t* pPrevItem = (TabItem_t*)sys_dlist_peek_prev(&pList->WidgetList, pNode);
+    TabItem_t* pPrevItem = pList->pCurrent;
 
-    if (pPrevItem == NULL) 
+    do
     {
-        // wrap to end of list
-        pPrevItem = (TabItem_t*)sys_dlist_peek_tail(&pList->WidgetList);
-    }
+        pPrevItem = (TabItem_t*)sys_dlist_peek_prev(&pList->WidgetList, &pPrevItem->Widget.Node);
+
+        if (pPrevItem == NULL)
+        {
+            // wrap to end of list
+            pPrevItem = (TabItem_t*)sys_dlist_peek_tail(&pList->WidgetList);
+        }
+    } while (pPrevItem != pList->pCurrent && !Tab_IsShown(pPrevItem));
 
     OSD_Widget_t* pWidget=(OSD_Widget_t*)pNode;
     ESP_LOGI(TAG, "Widget in list: %s Next: %s", pWidget->Name, pPrevItem->Widget.Name);

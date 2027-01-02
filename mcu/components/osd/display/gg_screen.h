@@ -21,6 +21,8 @@ OSD_Result_t GgScreen_OnButton(const Button_t Button, const ButtonState_t State,
 OSD_Result_t GgScreen_OnTransition(void *arg);
 OSD_Result_t GgScreen_ApplySetting(SettingValue_t const *const pValue);
 void GgScreen_RegisterOnUpdateCb(fnOnUpdateCb_t fnOnUpdate);
+void GgScreen_RegisterIsGameGearCb(bool (*fnIsGameGear)(void));
+bool GgScreen_IsShown(void);    /* only in a Game Gear game */
 
 /* System control bit 15, whose meaning depends on the loaded game: 4:3 for a
  * Game Gear game, SCREEN FIT (STRETCH) for every other system. */

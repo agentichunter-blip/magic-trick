@@ -209,6 +209,7 @@ static void register_update_callbacks(void)
     ScreenTransitCtl_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
     LynxStretch_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
     GgScreen_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
+    GgScreen_RegisterIsGameGearCb(VirtualCart_IsGameGearPicture);
     DPadCtl_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
     LowBattIconCtl_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
     Button_RegisterOnButtonPokeCb(FPGA_Tx_PokeButtons);

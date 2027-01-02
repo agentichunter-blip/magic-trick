@@ -15,6 +15,8 @@ idf_component_register(SRCS
                         "display/lynx_stretch.c"
                         "display/gb_look.c"
                         "display/dead_lines.c"
+                        "display/dead_line_patterns.c"
+                        "display/option_rows.c"
                         "display/gg_screen.c"
                         "osd.c"
                         "osd_default.c"

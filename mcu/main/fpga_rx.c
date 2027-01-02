@@ -126,7 +126,7 @@ esp_err_t FPGA_Rx_RegisterConsoleCommand(void)
     };
     const esp_console_cmd_t Look = {
         .command = "gblook",
-        .help = "Original Game Boy look: gblook 0|1 or gblook pal C0 C1 C2 C3",
+        .help = "Original Game Boy look: gblook 0|1|2 or gblook pal C0 C1 C2 C3",
         .hint = NULL,
         .func = GbLook_Console,
         .argtable = NULL,

@@ -41,6 +41,9 @@ module vid_system_top #(parameter ISSIMU=0, parameter DMG_EFFECTS=0)
     input       [1:0]   deadLines,          // DMG_EFFECTS only
     input       [14:0]  deadShade,          // the palette's lightest color
     input       [14:0]  deadInk,            // and its darkest
+    input               dead_line_write,        // gClk: the lines' memory
+    input   [8:0]       dead_line_address,
+    input   [31:0]      dead_line_cells,
     input               dmgLook,            // DMG_EFFECTS only
     input               voltageLow,
     input [1:0]         lowBattDispMode,
@@ -217,42 +220,32 @@ module vid_system_top #(parameter ISSIMU=0, parameter DMG_EFFECTS=0)
     assign {keep_b, game_b} = blend6(gb_lcd_data[14:10], hWrBurstQ[14:10], blendOn, frameBlendStrong, trails);
     assign  hGBData     = {1'd0, keep_b, keep_g, keep_r};
 
-    // Dead lines: columns whose ribbon contact failed. An undriven line is a little lighter
-    // than the lightest shade, so it shows on a blank screen too. They cross the whole screen
-    // and crowd in groups toward its edges; some are solid, some faint, some fade toward one
-    // end, and one is stuck dark. deadAt is the setting from which a line is dead. Drawn on the
-    // way to the screen only: frame blending never sees it. Our own logic; how worn screens
-    // behave was learned from photos and from brickboy-dmg-fpgacore by kathoc (CREDITS.md).
+    // Dead lines: columns and rows whose ribbon contact failed. An undriven line is a little
+    // lighter than the lightest shade, so it shows on a blank screen too. The firmware draws
+    // the pattern into this memory: one 4-bit cell for every 16 rows of a column (cells 0-9),
+    // and cell 15 of column y for the whole row y. Drawn on the way to the screen only: frame
+    // blending never sees it. Our own logic; how worn screens behave was learned from photos
+    // and from brickboy-dmg-fpgacore by kathoc (CREDITS.md).
+    //   0-8  light, eighths of the dead line shown       9, 10  light, a loose contact: half a
+    //   12-15 dark, 2, 4, 6 or 8 eighths                       second in every four it nearly works
     wire [17:0] psel;
     generate if (DMG_EFFECTS != 0) begin : g_dead
-        reg [1:0] deadAt, deadKind;         // kind: 0 solid, 1 fades upward, 2 downward, 3 faint
-        reg [3:0] deadLevel;                // eighths
-        reg [2:0] deadMix = 3'd0;           // quarters of the dead line shown, 0-4
+        wire [3:0] deadCell;
+        reg  [3:0] deadRow = 4'd0;
+        reg  [3:0] deadLevel;               // eighths
+        reg  [2:0] deadMix = 3'd0;          // quarters of the dead line shown, 0-4
         reg [17:0] deadColor;
-        reg [7:0] deadFrame = 8'd0;
+        reg  [7:0] deadFrame = 8'd0;
+        wire [3:0] deadNow = (deadCell != 4'd0) ? deadCell : deadRow;
+        dead_line_ram u_dead_line_ram(
+            .wclk(gClk), .we(dead_line_write), .waddr(dead_line_address), .wdata(dead_line_cells),
+            // between two lines screenY is already the number of the coming row
+            .rclk(hClk), .raddr(hHsync ? {screenX, screenY[7:4]} : {screenY, 4'd15}), .rdata(deadCell)
+        );
         always@(*) begin
-            case (screenX)
-                8'd94, 8'd147:                                           {deadAt, deadKind} = {2'd1, 2'd0};
-                8'd150:                                                  {deadAt, deadKind} = {2'd1, 2'd1};
-                8'd121, 8'd155:                                          {deadAt, deadKind} = {2'd2, 2'd0};
-                8'd19:                                                   {deadAt, deadKind} = {2'd2, 2'd1};
-                8'd142:                                                  {deadAt, deadKind} = {2'd2, 2'd2};
-                8'd61, 8'd125:                                           {deadAt, deadKind} = {2'd2, 2'd3};
-                8'd3, 8'd4, 8'd5, 8'd47, 8'd72, 8'd81, 8'd110, 8'd133, 8'd134, 8'd135, 8'd136, 8'd152, 8'd153, 8'd157: {deadAt, deadKind} = {2'd3, 2'd0};
-                8'd48, 8'd117, 8'd144:                                   {deadAt, deadKind} = {2'd3, 2'd1};
-                8'd12, 8'd103, 8'd158:                                   {deadAt, deadKind} = {2'd3, 2'd2};
-                8'd8, 8'd33, 8'd73, 8'd111, 8'd132, 8'd139:              {deadAt, deadKind} = {2'd3, 2'd3};
-                default:                                                {deadAt, deadKind} = 4'd0;
-            endcase
-            if (deadAt == 2'd0 && screenY == 8'd119) {deadAt, deadKind} = {2'd3, 2'd3};    // row 118
-            case (deadKind)
-                2'd0:    deadLevel = 4'd8;
-                2'd1:    deadLevel = (screenY[7:4] >= 4'd6) ? 4'd8 : screenY[7:4] + 4'd2;
-                2'd2:    deadLevel = (screenY[7:4] <= 4'd2) ? 4'd8 : 4'd10 - screenY[7:4];
-                default: deadLevel = 4'd4;
-            endcase
-            // A loose contact: half a second in every four it nearly works.
-            if ((screenX == 8'd150 || screenX == 8'd72) && deadFrame[7:5] == 3'd0) deadLevel = 4'd2;
+            if (deadNow[3:2] == 2'b11)                   deadLevel = {{1'b0, deadNow[1:0]} + 3'd1, 1'b0};
+            else if (deadNow[3] && deadNow[1:0] != 2'd0) deadLevel = (deadFrame[7:5] == {1'b0, deadNow[1], 1'b0}) ? 4'd2 : 4'd8;
+            else                                         deadLevel = deadNow;
         end
         function [5:0] lighter;             // a quarter of the way to white
             input [4:0] c;
@@ -271,9 +264,10 @@ module vid_system_top #(parameter ISSIMU=0, parameter DMG_EFFECTS=0)
         endfunction
         always@(posedge hClk) begin
             if (hVsync & ~hVsync_r1) deadFrame <= deadFrame + 1'd1;
+            if (~hHsync_r1) deadRow <= deadCell;
             // odd rows round up: eighths from quarters
-            deadMix   <= (~colorTempApply && deadAt != 2'd0 && deadLines >= deadAt) ? (deadLevel + {3'd0, screenY[0]}) >> 1 : 3'd0;
-            deadColor <= (screenX == 8'd81) ? {deadInk[14:10], 1'b0, deadInk[9:5], 1'b0, deadInk[4:0], 1'b0} :
+            deadMix   <= (~colorTempApply && deadLines != 2'd0) ? (deadLevel + {3'd0, screenY[0]}) >> 1 : 3'd0;
+            deadColor <= (deadNow[3:2] == 2'b11) ? {deadInk[14:10], 1'b0, deadInk[9:5], 1'b0, deadInk[4:0], 1'b0} :
                          {lighter(deadShade[14:10]), lighter(deadShade[9:5]), lighter(deadShade[4:0])};
         end
         assign psel = {mix(game_b, deadColor[17:12], deadMix), mix(game_g, deadColor[11:6], deadMix), mix(game_r, deadColor[5:0], deadMix)};
@@ -573,6 +567,23 @@ module vid_system_top #(parameter ISSIMU=0, parameter DMG_EFFECTS=0)
         .LCD_DB_UVC(LCD_DB_UVC)
     );
 
+endmodule
+
+// 160 columns of 16 cells, written eight cells at a time.
+module dead_line_ram(
+    input         wclk, we,
+    input  [8:0]  waddr,
+    input  [31:0] wdata,
+    input         rclk,
+    input  [11:0] raddr,
+    output [3:0]  rdata
+);
+    wire [27:0] unused;
+    SDPB #(.READ_MODE(1'b0), .BIT_WIDTH_0(32), .BIT_WIDTH_1(4), .BLK_SEL_0(3'b000), .BLK_SEL_1(3'b000), .RESET_MODE("SYNC")) u_ram(
+        .DO({unused, rdata}), .DI(wdata), .BLKSELA(3'b000), .BLKSELB(3'b000),
+        .ADA({waddr, 1'b0, 4'b1111}), .ADB({raddr, 2'b00}),
+        .CLKA(wclk), .CLKB(rclk), .CEA(we), .CEB(1'b1), .OCE(1'b1), .RESET(1'b0)
+    );
 endmodule
 
 module color_correction(
