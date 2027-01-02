@@ -206,6 +206,7 @@ static void register_update_callbacks(void)
     ColorCorrectUSB_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
     FrameBlend_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
     GBCColorTemp_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
+    GBColorTemp_RegisterOnUpdateCb(FPGA_Tx_WritePaletteStyle);
     ScreenTransitCtl_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
     LynxStretch_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
     GgScreen_RegisterOnUpdateCb(FPGA_Tx_SendSysCtl);
@@ -239,7 +240,9 @@ static void persist_storage_init(void)
         [kSettingKey_GameList]         = GameList_ApplySetting,
         [kSettingKey_GgScreen]         = GgScreen_ApplySetting,
         [kSettingKey_GbLook]           = GbLook_ApplySetting,
+        [kSettingKey_Crosstalk]        = GbLook_ApplyCrosstalk,
         [kSettingKey_DeadLines]        = DeadLines_ApplySetting,
+        [kSettingKey_GBColorTemp]      = GBColorTemp_ApplySetting,
         [kSettingKey_DPadCtl]          = DPadCtl_ApplySetting,
         [kSettingKey_LowBattIconCtl]   = LowBattIconCtl_ApplySetting,
         [kSettingKey_PaletteStyleID]   = Style_ApplySetting,

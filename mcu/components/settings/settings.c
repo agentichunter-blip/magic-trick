@@ -29,6 +29,8 @@ static const char* NVS_KeyStr[kNumSettingKeys] = {
     [kSettingKey_GgScreen]         = "gg-screen",
     [kSettingKey_GbLook]           = "gb-look",
     [kSettingKey_DeadLines]        = "dead-lines",
+    [kSettingKey_GBColorTemp]      = "gb-ctemp",
+    [kSettingKey_Crosstalk]        = "crosstalk",
 };
 
 const SettingValue_t DefaultSettings[kNumSettingKeys] = {
@@ -95,6 +97,14 @@ const SettingValue_t DefaultSettings[kNumSettingKeys] = {
     [kSettingKey_GgScreen] = {  /* 0 = full screen, 1 = 4:3 */
         .eType = kSettingDataType_U8,
         .U8 = 0,
+    },
+    [kSettingKey_GBColorTemp] = {   /* original Game Boy games */
+        .eType = kSettingDataType_U8,
+        .U8 = 0,
+    },
+    [kSettingKey_Crosstalk] = {     /* part of GB SCREEN */
+        .eType = kSettingDataType_U8,
+        .U8 = 1,
     },
     [kSettingKey_DeadLines] = {
         .eType = kSettingDataType_U8,

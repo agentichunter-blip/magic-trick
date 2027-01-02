@@ -29,6 +29,17 @@ static int Mix(int X, int Y, int Frame, bool *pDark)
     return (Eighths + ((Y + 1) & 1)) / 2;
 }
 
+/* COLOR TEMP on one color: all three channels bright get the whole level, two get half. */
+static void Warm(int *pColor, int Level)
+{
+    const int Bright = (pColor[0] > 15) + (pColor[1] > 15) + (pColor[2] > 15);
+    if (Level > 5) Level = 5;
+    const int Step = Bright == 3 ? Level : Bright == 2 ? Level / 2 : 0;
+    pColor[0] = std::min(31, pColor[0] + Step);
+    pColor[1] = std::min(31, pColor[1] + Step / 2);
+    pColor[2] = std::max(0, pColor[2] - Step);
+}
+
 /* PPM of one frame of a plain or checkered picture with a pattern, straight from the circuit. */
 static void Save(const char *pName, const unsigned char *pShown)
 {
@@ -43,7 +54,7 @@ int main(int argc, char **argv)
 {
     Vscreen_dut D;
     const auto Clock = [&](int N) { while (N--) { D.hClk = 1; D.eval(); D.hClk = 0; D.eval(); } };
-    long Checked = 0, OnLines = 0, Wrong = 0;
+    long Checked = 0, Pulled = 0, OnLines = 0, Wrong = 0;
     srand(7);
     D.hVsync = D.hHsync = D.gb_lcd_clkena = 0;
     Clock(9);
@@ -77,7 +88,7 @@ int main(int argc, char **argv)
         if (f == nullptr || fread(Shades, 1, sizeof(Shades), f) != sizeof(Shades)) return 1;
         fclose(f);
         const int Palette[4] = {0x2313, 0x226D, 0x21E9, 0x2186};
-        D.deadShade = Palette[0]; D.deadInk = Palette[3]; D.dmgLook = 0; D.colorTempApply = 0; D.frameBlendEnable = D.frameBlendStrong = 0;
+        D.crosstalkOff = 1; D.deadShade = Palette[0]; D.deadInk = Palette[3]; D.dmgLook = 0; D.colorTempApply = 0; D.colorTempLevel = 0; D.frameBlendEnable = D.frameBlendStrong = 0;
         for (int P = 0; P < 5; P++) for (int A = 0; A < 4; A++)
         {
             if (A) { BuildPattern(P, A - 1); Send(); }
@@ -90,7 +101,7 @@ int main(int argc, char **argv)
                     D.hHsync = 1; Clock(3);
                     for (int X = 0; X < kWidth; X++)
                     {
-                        D.gb_lcd_data = Palette[Shades[Y][X] & 3]; Clock(3); D.gb_lcd_clkena = 1; D.eval();
+                        D.gb_lcd_data_in = Palette[Shades[Y][X] & 3]; Clock(3); D.gb_lcd_clkena = 1; D.eval();
                         for (int K = 0; K < 3; K++) { const int V = D.shown >> 6 * K & 63; Shown[Y][X][K] = V << 2 | V >> 4; }
                         Clock(1); D.gb_lcd_clkena = 0;
                     }
@@ -106,7 +117,12 @@ int main(int argc, char **argv)
     {
         const int Case = (Frame - 1) / 2, Look = Case & 1, Setting = Case >> 1 & 3, Blend = Case >> 3 & 3, Color = Case >> 5 & 1;
         const int Shade = rand() & 0x7FFF, Ink = rand() & 0x7FFF;
-        for (auto &Row : Picture) for (auto &Pixel : Row) for (int &C : Pixel) C = rand() % 4 * 10 + (rand() & 1);
+        /* half the frames without warmth; every level, also the two that don't exist */
+        const int Level = rand() & 1 ? rand() & 7 : 0;
+        for (auto &Row : Picture) for (auto &Pixel : Row) for (int &C : Pixel) C = Frame & 4 ? rand() & 31 : rand() % 4 * 10 + (rand() & 1);
+        int Lines[2][3];
+        for (int K = 0; K < 3; K++) { Lines[0][K] = Shade >> 5 * K & 31; Lines[1][K] = Ink >> 5 * K & 31; }
+        Warm(Lines[0], Level); Warm(Lines[1], Level);
         /* the 15 patterns first, then random cells */
         if (Frame % 64 == 1)
         {
@@ -116,17 +132,23 @@ int main(int argc, char **argv)
             for (auto &Column : Cells) for (auto &Cell : Column) if (Cell > 15) Cell = 0;
             Send();
         }
-        D.dmgLook = Look; D.deadLines = Setting; D.deadShade = Shade; D.deadInk = Ink; D.colorTempApply = Color;
+        D.dmgLook = Look; D.deadLines = Setting; D.deadShade = Shade; D.deadInk = Ink; D.colorTempApply = Color; D.colorTempLevel = Level;
         D.frameBlendEnable = Blend & 1; D.frameBlendStrong = Blend >> 1;
         const int Mode = Look && !Color ? 2 : Blend;     /* 0 off, 1 light, 2 trails, 3 strong */
+        int Above[kWidth] = {};
+        const bool Pull = Look && !Color && Frame / 64 % 4 != 3;    /* a quarter of the time switched off */
+        D.crosstalkOff = !(Frame / 64 % 4 != 3);
         D.hVsync = 1; Clock(3); D.hVsync = 0; Clock(2);
         for (int Y = 0; Y < kHeight; Y++)
         {
             D.hHsync = 1; Clock(3);
             for (int X = 0; X < kWidth; X++)
             {
-                const int *New = Picture[Y][X]; int *Old = Kept[Y][X];
-                D.gb_lcd_data = New[0] | New[1] << 5 | New[2] << 10;
+                /* crosstalk in half steps; odd rows (counted from 1) round up */
+                const int Step = Pull ? (Above[X] / 128 + ((Y + 1) & 1)) / 2 : 0;
+                int *New = Picture[Y][X]; int *Old = Kept[Y][X];
+                D.gb_lcd_data_in = New[0] | New[1] << 5 | New[2] << 10;
+                Warm(New, Level);
                 D.hWrBurstQ = Old[0] | Old[1] << 5 | Old[2] << 10;
                 Clock(3); D.gb_lcd_clkena = 1; D.eval();
                 bool Dark = false;
@@ -134,11 +156,18 @@ int main(int argc, char **argv)
                 for (int K = 0; K < 3; K++)
                 {
                     const int A = New[K], B = Old[K];
-                    const int Keep = Mode == 2 ? (A + B + (A > B)) / 2 : A;
+                    const int Keep = Mode == 2 ? (3 * A + B + (A > B ? 2 : 0)) / 4 : A;
                     int Want = Mode == 0 ? 2 * A : Mode == 1 ? A + (A + B) / 2 : Mode == 2 ? Keep + B : A + B;
+                    if (K == 1 && Pull)
+                    {
+                        const int Dark = std::max(0, std::min(24 - Keep, 12));
+                        Above[X] += 4 * ((Dark * Dark * 16 + 72) / 144) - Above[X] / 16;
+                    }
+                    Want = (Want - (K == 2 ? Step / 2 : Step)) & 63;
+                    Pulled += Step != 0;
                     if (Q)
                     {
-                        const int S = Shade >> 5 * K & 31, Line = Dark ? 2 * (Ink >> 5 * K & 31) : 2 * S + (31 - S) / 2;
+                        const int S = Lines[0][K], Line = Dark ? 2 * Lines[1][K] : 2 * S + (31 - S) / 2;
                         const int Half = (Want + Line) / 2;
                         Want = Q == 4 ? Line : Q == 3 ? (Half + Line) / 2 : Q == 2 ? Half : (Half + Want) / 2;
                         OnLines++;
@@ -153,6 +182,6 @@ int main(int argc, char **argv)
             Clock(2); D.hHsync = 0; Clock(4);
         }
     }
-    printf("%ld color values checked, %ld of them on dead lines, %ld wrong\n", Checked, OnLines, Wrong);
+    printf("%ld color values checked, %ld of them on dead lines, %ld with crosstalk, %ld wrong\n", Checked, OnLines, Pulled, Wrong);
     return Wrong != 0;
 }

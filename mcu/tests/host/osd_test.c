@@ -1004,13 +1004,13 @@ int main(void) {
     Menu.fnOnButton(kButton_B,kButtonState_Pressed,NULL);DrawScreen(&Menu,Screen);
     assert(!WifiFilesUI_IsOpen() && WifiFilesUI_IsBusy());
     Menu.fnOnTransition(NULL);
-    /* The Display tab's seven rows: every name fits left of the divider, and the
+    /* The Display tab's eight rows: every name fits left of the divider, and the
      * divider stays inside the menu frame. */
     {
         static TabCollection_t DisplayList={0};sys_dlist_init(&DisplayList.WidgetList);
-        static TabItem_t DisplayItems[7]={0};
-        const char *DisplayNames[]={"FRAME BLEND","TRANSITIONS","SCREEN FIT","GG SCREEN","LOW BATTERY","GB SCREEN","GAME LIST"};
-        for(unsigned I=0;I<7;I++){DisplayItems[I].Widget.Name=DisplayNames[I];assert(Tab_AddItem(&DisplayList,&DisplayItems[I],Screen)==kOSD_Result_Ok);}
+        static TabItem_t DisplayItems[8]={0};
+        const char *DisplayNames[]={"FRAME BLEND","TRANSITIONS","SCREEN FIT","GG SCREEN","LOW BATTERY","GB SCREEN","COLOR TEMP","GAME LIST"};
+        for(unsigned I=0;I<8;I++){DisplayItems[I].Widget.Name=DisplayNames[I];assert(Tab_AddItem(&DisplayList,&DisplayItems[I],Screen)==kOSD_Result_Ok);}
         DisplayList.pCurrent=&DisplayItems[1];
         /* The real tabs, not System standing in for them: each has its own frame. */
         const MenuTab_t DisplayTab={.Widget={.Name="MenuDisplay",.fnDraw=TabList_Draw,.fnOnButton=Tab_OnButton,.fnOnTransition=TabList_OnTransition},
@@ -1020,40 +1020,41 @@ int main(void) {
         assert(VisibleText(Screen,"GAME LIST"));
         DisplayItems[3].Widget.fnDraw=GgScreen_Draw;DisplayItems[3].Widget.fnOnButton=GgScreen_OnButton;DisplayItems[3].Widget.fnOnTransition=GgScreen_OnTransition;
         DrawScreen(&Menu,Screen);Snapshot("display-list");
-        for(unsigned I=0;I<7;I++){lv_obj_update_layout(DisplayItems[I].DataObj);   /* left of the divider at x=72 */
+        for(unsigned I=0;I<8;I++){lv_obj_update_layout(DisplayItems[I].DataObj);   /* left of the divider at x=72 */
             assert(lv_obj_get_x(DisplayItems[I].DataObj)+lv_obj_get_width(DisplayItems[I].DataObj)<=71);}
         /* The last row stays inside the menu frame, like System's eight rows. */
         assert(!FindText(Screen,"STREAMING"));
-        assert(lv_obj_get_y(DisplayItems[6].DataObj)+lv_obj_get_height(DisplayItems[6].DataObj)<=7+35+8*11);
+        assert(lv_obj_get_y(DisplayItems[7].DataObj)+lv_obj_get_height(DisplayItems[7].DataObj)<=7+35+8*11);
         Menu.fnOnTransition(NULL);
-        /* GB SCREEN is in the list only in original Game Boy games and GG SCREEN only in
+        /* GB SCREEN and COLOR TEMP are in the list only in original Game Boy games and GG SCREEN only in
          * Game Gear games: never both, no gap, and Up and Down pass over the missing one. */
         assert(!GgScreen_IsShown());
-        DisplayItems[3].fnIsShown=GgScreen_IsShown;DisplayItems[5].fnIsShown=PaletteActive;GgScreen_RegisterIsGameGearCb(GameGearGame);
+        DisplayItems[3].fnIsShown=GgScreen_IsShown;DisplayItems[5].fnIsShown=DisplayItems[6].fnIsShown=PaletteActive;GgScreen_RegisterIsGameGearCb(GameGearGame);
         static const struct{bool Color,GameGear;const char *Name;unsigned Rows,Step;}Kinds[]={
-            {false,false,"display-gb",6,11},{true,true,"display-gg",6,11},{true,false,"display-other",5,13}};
+            {false,false,"display-gb",7,11},{true,true,"display-gg",6,11},{true,false,"display-other",5,13}};
         for(unsigned K=0;K<3;K++){
             ColorGame=Kinds[K].Color;IsGameGearGame=Kinds[K].GameGear;DisplayList.pCurrent=&DisplayItems[0];
             DrawScreen(&Menu,Screen);Snapshot(Kinds[K].Name);
             lv_obj_update_layout(Screen);assert(lv_obj_get_y(DisplayList.pSelectedObj)==lv_obj_get_y(DisplayList.pCurrent->DataObj)-2);
             assert((FindText(Screen,"GB SCREEN")!=NULL)==!Kinds[K].Color && (FindText(Screen,"GG SCREEN")!=NULL)==Kinds[K].GameGear);
-            for(unsigned I=0,Row=0;I<7;I++){
+            assert((FindText(Screen,"COLOR TEMP")!=NULL)==!Kinds[K].Color);
+            for(unsigned I=0,Row=0;I<8;I++){
                 if(!Tab_IsShown(&DisplayItems[I]))continue;
                 assert(DisplayList.pCurrent==&DisplayItems[I]);lv_obj_update_layout(DisplayItems[I].DataObj);
                 assert(lv_obj_get_y(DisplayItems[I].DataObj)-lv_obj_get_y(DisplayItems[0].DataObj)==(int)(Row++*Kinds[K].Step));
                 Menu.fnOnButton(kButton_Down,kButtonState_Pressed,NULL);DrawScreen(&Menu,Screen);
-                if(I==6)assert(Row==Kinds[K].Rows);
+                if(I==7)assert(Row==Kinds[K].Rows);
             }
             assert(DisplayList.pCurrent==&DisplayItems[0]);
             Menu.fnOnButton(kButton_Up,kButtonState_Pressed,NULL);Menu.fnOnButton(kButton_Up,kButtonState_Pressed,NULL);
-            assert(DisplayList.pCurrent==&DisplayItems[Kinds[K].Color?4:5]);DrawScreen(&Menu,Screen);
+            assert(DisplayList.pCurrent==&DisplayItems[Kinds[K].Color?4:6]);DrawScreen(&Menu,Screen);
         }
         /* The game changes while a row that only the old one has is selected. */
         ColorGame=false;DisplayList.pCurrent=&DisplayItems[5];DrawScreen(&Menu,Screen);
-        ColorGame=true;DrawScreen(&Menu,Screen);assert(DisplayList.pCurrent==&DisplayItems[6] && !FindText(Screen,"GB SCREEN"));
+        ColorGame=true;DrawScreen(&Menu,Screen);assert(DisplayList.pCurrent==&DisplayItems[7] && !FindText(Screen,"GB SCREEN"));
         ColorGame=false;DrawScreen(&Menu,Screen);lv_obj_update_layout(Screen);assert(lv_obj_get_y(DisplayList.pSelectedObj)==lv_obj_get_y(DisplayList.pCurrent->DataObj)-2);   /* GAME LIST moved down */
         ColorGame=true;DrawScreen(&Menu,Screen);lv_obj_update_layout(Screen);assert(lv_obj_get_y(DisplayList.pSelectedObj)==lv_obj_get_y(DisplayList.pCurrent->DataObj)-2);
-        ColorGame=false;DisplayItems[3].fnIsShown=DisplayItems[5].fnIsShown=NULL;Menu.fnOnTransition(NULL);
+        ColorGame=false;DisplayItems[3].fnIsShown=DisplayItems[5].fnIsShown=DisplayItems[6].fnIsShown=NULL;Menu.fnOnTransition(NULL);
         /* GG SCREEN: FULL by default, saved and sent when changed; SCREEN FIT has
          * no say in a Game Gear game, and GG SCREEN none in any other. */
         unsigned Sent=PictureUpdates;GgScreen_RegisterOnUpdateCb(PictureUpdated);
@@ -1134,6 +1135,63 @@ int main(void) {
         static const uint8_t NotOn[]={0,3,4,0x81,77};
         for(unsigned I=0;I<sizeof(NotOn);I++){Look.U8=NotOn[I];assert(GbLook_ApplySetting(&Look)==kOSD_Result_Ok && !GbLook_IsOn());}
         GbLook_Set(false);Menu.fnOnTransition(NULL);
+        /* CROSSTALK: on unless switched off, in the second sprite palette's message and only with a look. */
+        {
+            static TabItem_t Crosstalk={.Widget={.Name="CROSSTALK",.fnDraw=GbLook_DrawCrosstalk,.fnOnButton=GbLook_OnCrosstalkButton,.fnOnTransition=GbLook_OnCrosstalkTransition},.fnIsShown=GbLook_IsOn};
+            assert(Tab_AddItem(&DisplayList,&Crosstalk,Screen)==kOSD_Result_Ok);
+            /* eight rows, as in an original Game Boy game: GG SCREEN is not there */
+            DisplayItems[3].fnIsShown=GgScreen_IsShown;IsGameGearGame=false;DisplayList.pCurrent=&DisplayItems[5];
+            DrawScreen(&Menu,Screen);assert(!FindText(Screen,"CROSSTALK") && GbLook_Object1(User)==User);
+            GbLook_Set(true);const uint64_t On=GbLook_Object(User);
+            DrawScreen(&Menu,Screen);assert(FindText(Screen,"CROSSTALK") && GbLook_Object1(User)==On && (On&Spare)==0);
+            DisplayList.pCurrent->Widget.fnOnTransition(NULL);DisplayList.pCurrent=&Crosstalk;DrawScreen(&Menu,Screen);Snapshot("crosstalk-on");
+            assert(VisibleText(Screen,"OFF") && VisibleText(Screen,"ON") && !VisibleText(Screen,"1989"));
+            lv_obj_update_layout(Screen);assert(lv_obj_get_x(Crosstalk.DataObj)+lv_obj_get_width(Crosstalk.DataObj)<=71);
+            assert(lv_obj_get_y(Crosstalk.DataObj)+lv_obj_get_height(Crosstalk.DataObj)<=7+35+8*11);
+            Sent=PictureUpdates;
+            assert(GbLook_OnCrosstalkButton(kButton_Start,kButtonState_Pressed,NULL)==kOSD_Result_Ok && PictureUpdates==Sent);
+            assert(GbLook_OnCrosstalkButton(kButton_A,kButtonState_Pressed,NULL)==kOSD_Result_Ok && PictureUpdates==Sent+1);
+            assert(SavedKey==kSettingKey_Crosstalk && SavedValue==0 && GbLook_Object1(User)==(On|0x8000ull) && GbLook_Object(User)==On && GbLook_IsOn());
+            DrawScreen(&Menu,Screen);Snapshot("crosstalk-off");
+            GbLook_Set(false);assert(GbLook_Object1(User)==User);DrawScreen(&Menu,Screen);assert(!FindText(Screen,"CROSSTALK"));
+            GbLook_Set(true);assert(GbLook_Object1(User)==(On|0x8000ull));      /* remembered */
+            assert(GbLook_OnCrosstalkButton(kButton_B,kButtonState_Pressed,NULL)==kOSD_Result_Ok && SavedValue==1 && GbLook_Object1(User)==On);
+            SettingValue_t X={.eType=kSettingDataType_U8,.U8=0};
+            assert(GbLook_ApplyCrosstalk(NULL)!=kOSD_Result_Ok && GbLook_ApplyCrosstalk(&X)==kOSD_Result_Ok && GbLook_Object1(User)==(On|0x8000ull));
+            X.U8=1;assert(GbLook_ApplyCrosstalk(&X)==kOSD_Result_Ok && GbLook_Object1(User)==On);
+            GbLook_Set(false);DisplayItems[3].fnIsShown=NULL;Menu.fnOnTransition(NULL);
+        }
+        /* COLOR TEMP for original games: NEUTRAL to WARM 5, saved apart from the color games' level,
+         * sent in spare bits of the first sprite palette and never with GB SCREEN's colors. */
+        DisplayItems[6].Widget.fnDraw=GBColorTemp_Draw;DisplayItems[6].Widget.fnOnButton=GBColorTemp_OnButton;DisplayItems[6].Widget.fnOnTransition=GBColorTemp_OnTransition;
+        DisplayList.pCurrent=&DisplayItems[6];Sent=PictureUpdates;GBColorTemp_RegisterOnUpdateCb(PictureUpdated);
+        {
+            static const uint64_t Warmth[]={0,0x8000ull,0x80000000ull,0x80008000ull,0x800000000000ull,0x800000008000ull};
+            const uint64_t Default=1ull<<63,Other=GBCColorTemp_GetLevel();
+            #define OBJ0(P) GBColorTemp_Object0(GbLook_Object(P))
+            /* DEFAULT's own top bit would send the message to the other sprite palette. */
+            assert(OBJ0(Default)==0 && OBJ0(User|Spare|Default)==Own);
+            DrawScreen(&Menu,Screen);Snapshot("gb-color-temp-neutral");assert(VisibleText(Screen,"NEUTRAL"));
+            for(unsigned L=1;L<=6;L++){
+                const unsigned Want=L<5?L:5;char Name[8];snprintf(Name,sizeof(Name),"WARM %u",Want);
+                assert(GBColorTemp_OnButton(kButton_A,kButtonState_Pressed,NULL)==kOSD_Result_Ok);
+                assert(SavedKey==kSettingKey_GBColorTemp && SavedValue==(int)Want && PictureUpdates==Sent+Want);
+                assert(OBJ0(User)==(Own|Warmth[Want]) && OBJ0(Default)==Warmth[Want]);
+                DrawScreen(&Menu,Screen);assert(VisibleText(Screen,Name));if(L==3)Snapshot("gb-color-temp-warm3");
+            }
+            assert(GBCColorTemp_GetLevel()==Other);
+            /* GB SCREEN on: no warmth, and it comes back afterwards. A or B here leaves GB SCREEN. */
+            GbLook_Set(true);assert((OBJ0(User)&Spare)==0);
+            GbLook_Set(false);assert(OBJ0(User)==(Own|Warmth[5]));
+            GbLook_Set(true);assert(GBColorTemp_OnButton(kButton_Start,kButtonState_Pressed,NULL)==kOSD_Result_Ok && GbLook_IsOn());
+            assert(GBColorTemp_OnButton(kButton_B,kButtonState_Pressed,NULL)==kOSD_Result_Ok && !GbLook_IsOn() && OBJ0(User)==(Own|Warmth[4]));
+            for(unsigned L=4;L-->0;)assert(GBColorTemp_OnButton(kButton_B,kButtonState_Pressed,NULL)==kOSD_Result_Ok && SavedValue==(int)L && OBJ0(User)==(Own|Warmth[L]));
+            SettingValue_t Level={.eType=kSettingDataType_U8,.U8=200};
+            assert(GBColorTemp_ApplySetting(NULL)!=kOSD_Result_Ok && GBColorTemp_ApplySetting(&Level)==kOSD_Result_Ok && OBJ0(User)==(Own|Warmth[5]));
+            Level.U8=0;assert(GBColorTemp_ApplySetting(&Level)==kOSD_Result_Ok && OBJ0(User)==Own);
+            #undef OBJ0
+        }
+        Menu.fnOnTransition(NULL);
         /* DEAD LINES, in the Home tab: the amount, and LINE PATTERN under it. */
         {
             static TabCollection_t StatusList={0};sys_dlist_init(&StatusList.WidgetList);

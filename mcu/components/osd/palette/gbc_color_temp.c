@@ -1,8 +1,10 @@
 /* Color temperature level (0 neutral .. 5 warmest). From ModRetro's
  * oss-chromatic-console-mcu v4.6 (components/osd/palette/gbc_color_temp.c,
- * GPL-3.0), unchanged except this note: Magic Trick applies the level to
- * Game Boy Color and Game Gear games. */
+ * GPL-3.0). Magic Trick applies the level to Game Boy Color and Game Gear
+ * games, and has a second one for original Game Boy games (GBColorTemp_...),
+ * shown the same way in the Display tab. */
 #include "gbc_color_temp.h"
+#include "../display/gb_look.h"
 
 #include "line.h"
 #include "lvgl.h"
@@ -54,22 +56,22 @@ typedef struct GBCColorTempCtx {
     GBCColorTempLevel_t PrevDrawnLevel;
     fnOnUpdateCb_t fnOnUpdateCb;
     bool HasPrevDrawnLevel;
+    SettingKey_t eKey;
 } GBCColorTempCtx_t;
 
-static GBCColorTempCtx_t _Ctx = {
-    // Default until persist_storage_init() applies kSettingKey_GBCColorTemp.
-    .Level = kGBCColorTemp_MinLevel,
-};
+// Neutral until persist_storage_init() applies the saved levels.
+static GBCColorTempCtx_t _Color = { .eKey = kSettingKey_GBCColorTemp };
+static GBCColorTempCtx_t _Original = { .eKey = kSettingKey_GBColorTemp };
 
 static GBCColorTempLevel_t NormalizeStoredLevel(uint32_t raw)
 {
     return (GBCColorTempLevel_t)MIN(raw, kGBCColorTemp_MaxLevel);
 }
 
-static void SaveToSettings(GBCColorTempLevel_t level);
-static void DrawBars(lv_obj_t* pScreen, bool recalc);
+static void SaveToSettings(const GBCColorTempCtx_t* pCtx);
+static void DrawBars(GBCColorTempCtx_t* pCtx, lv_obj_t* pScreen, bool recalc);
 
-OSD_Result_t GBCColorTemp_Draw(void* arg)
+static OSD_Result_t Draw(GBCColorTempCtx_t* pCtx, void* arg)
 {
     if (arg == NULL)
     {
@@ -78,27 +80,27 @@ OSD_Result_t GBCColorTemp_Draw(void* arg)
 
     lv_obj_t* const pScreen = (lv_obj_t *const)arg;
 
-    if (_Ctx.pLabel == NULL)
+    if (pCtx->pLabel == NULL)
     {
-        _Ctx.pLabel = lv_label_create(pScreen);
-        lv_obj_add_style(_Ctx.pLabel, OSD_GetStyleTextWhite(), 0);
+        pCtx->pLabel = lv_label_create(pScreen);
+        lv_obj_add_style(pCtx->pLabel, OSD_GetStyleTextWhite(), 0);
     }
 
-    if (_Ctx.pLabelB == NULL)
+    if (pCtx->pLabelB == NULL)
     {
-        _Ctx.pLabelB = lv_label_create(pScreen);
-        lv_obj_add_style(_Ctx.pLabelB, OSD_GetStyleTextWhite(), 0);
-        lv_label_set_text_static(_Ctx.pLabelB, "B");
+        pCtx->pLabelB = lv_label_create(pScreen);
+        lv_obj_add_style(pCtx->pLabelB, OSD_GetStyleTextWhite(), 0);
+        lv_label_set_text_static(pCtx->pLabelB, "B");
     }
 
-    if (_Ctx.pLabelA == NULL)
+    if (pCtx->pLabelA == NULL)
     {
-        _Ctx.pLabelA = lv_label_create(pScreen);
-        lv_obj_add_style(_Ctx.pLabelA, OSD_GetStyleTextWhite(), 0);
-        lv_label_set_text_static(_Ctx.pLabelA, "A");
+        pCtx->pLabelA = lv_label_create(pScreen);
+        lv_obj_add_style(pCtx->pLabelA, OSD_GetStyleTextWhite(), 0);
+        lv_label_set_text_static(pCtx->pLabelA, "A");
     }
 
-    lv_label_set_text_static(_Ctx.pLabel, kTempLabels[_Ctx.Level]);
+    lv_label_set_text_static(pCtx->pLabel, kTempLabels[pCtx->Level]);
 
     const int32_t barHalfWidth_px = kBarWidth_px / 2;
     const int32_t barsLeftEdgeX_px = kBarOffsetX_px - barHalfWidth_px;
@@ -107,38 +109,36 @@ OSD_Result_t GBCColorTemp_Draw(void* arg)
         barHalfWidth_px;
     const int32_t barsCenterX_px = (barsLeftEdgeX_px + barsRightEdgeX_px) / 2;
     const int32_t barsCenterY_px = kBarOffsetY_px + (kBarHeight_px / 2);
-    lv_obj_update_layout(_Ctx.pLabel);
-    lv_obj_update_layout(_Ctx.pLabelB);
-    lv_obj_update_layout(_Ctx.pLabelA);
+    lv_obj_update_layout(pCtx->pLabel);
+    lv_obj_update_layout(pCtx->pLabelB);
+    lv_obj_update_layout(pCtx->pLabelA);
     lv_obj_set_pos(
-        _Ctx.pLabel,
-        barsCenterX_px - ((int32_t)lv_obj_get_width(_Ctx.pLabel) / 2),
+        pCtx->pLabel,
+        barsCenterX_px - ((int32_t)lv_obj_get_width(pCtx->pLabel) / 2),
         kBarOffsetY_px - 10
     );
 
     lv_obj_set_pos(
-        _Ctx.pLabelB,
-        barsLeftEdgeX_px - kHintGap_px - (int32_t)lv_obj_get_width(_Ctx.pLabelB),
-        barsCenterY_px - ((int32_t)lv_obj_get_height(_Ctx.pLabelB) / 2)
+        pCtx->pLabelB,
+        barsLeftEdgeX_px - kHintGap_px - (int32_t)lv_obj_get_width(pCtx->pLabelB),
+        barsCenterY_px - ((int32_t)lv_obj_get_height(pCtx->pLabelB) / 2)
     );
     lv_obj_set_pos(
-        _Ctx.pLabelA,
+        pCtx->pLabelA,
         barsRightEdgeX_px + kHintGap_px,
-        barsCenterY_px - ((int32_t)lv_obj_get_height(_Ctx.pLabelA) / 2)
+        barsCenterY_px - ((int32_t)lv_obj_get_height(pCtx->pLabelA) / 2)
     );
 
-    const bool recalc = (!_Ctx.HasPrevDrawnLevel || (_Ctx.PrevDrawnLevel != _Ctx.Level));
-    _Ctx.PrevDrawnLevel = _Ctx.Level;
-    _Ctx.HasPrevDrawnLevel = true;
+    const bool recalc = (!pCtx->HasPrevDrawnLevel || (pCtx->PrevDrawnLevel != pCtx->Level));
+    pCtx->PrevDrawnLevel = pCtx->Level;
+    pCtx->HasPrevDrawnLevel = true;
 
-    DrawBars(pScreen, recalc);
+    DrawBars(pCtx, pScreen, recalc);
     return kOSD_Result_Ok;
 }
 
-OSD_Result_t GBCColorTemp_OnButton(const Button_t Button, const ButtonState_t State, void* arg)
+static OSD_Result_t OnButton(GBCColorTempCtx_t* pCtx, const Button_t Button, const ButtonState_t State)
 {
-    (void)arg;
-
     if (State != kButtonState_Pressed)
     {
         return kOSD_Result_Ok;
@@ -147,24 +147,24 @@ OSD_Result_t GBCColorTemp_OnButton(const Button_t Button, const ButtonState_t St
     switch (Button)
     {
         case kButton_A:
-            if (_Ctx.Level < kGBCColorTemp_MaxLevel)
+            if (pCtx->Level < kGBCColorTemp_MaxLevel)
             {
-                _Ctx.Level++;
-                SaveToSettings(_Ctx.Level);
-                if (_Ctx.fnOnUpdateCb != NULL)
+                pCtx->Level++;
+                SaveToSettings(pCtx);
+                if (pCtx->fnOnUpdateCb != NULL)
                 {
-                    _Ctx.fnOnUpdateCb();
+                    pCtx->fnOnUpdateCb();
                 }
             }
             break;
         case kButton_B:
-            if (_Ctx.Level > kGBCColorTemp_MinLevel)
+            if (pCtx->Level > kGBCColorTemp_MinLevel)
             {
-                _Ctx.Level--;
-                SaveToSettings(_Ctx.Level);
-                if (_Ctx.fnOnUpdateCb != NULL)
+                pCtx->Level--;
+                SaveToSettings(pCtx);
+                if (pCtx->fnOnUpdateCb != NULL)
                 {
-                    _Ctx.fnOnUpdateCb();
+                    pCtx->fnOnUpdateCb();
                 }
             }
             break;
@@ -175,69 +175,41 @@ OSD_Result_t GBCColorTemp_OnButton(const Button_t Button, const ButtonState_t St
     return kOSD_Result_Ok;
 }
 
-OSD_Result_t GBCColorTemp_OnTransition(void* arg)
+static OSD_Result_t OnTransition(GBCColorTempCtx_t* pCtx)
 {
-    (void)arg;
-
-    if (_Ctx.pLabel != NULL)
+    if (pCtx->pLabel != NULL)
     {
-        lv_obj_del(_Ctx.pLabel);
-        _Ctx.pLabel = NULL;
+        lv_obj_del(pCtx->pLabel);
+        pCtx->pLabel = NULL;
     }
 
-    if (_Ctx.pLabelA != NULL)
+    if (pCtx->pLabelA != NULL)
     {
-        lv_obj_del(_Ctx.pLabelA);
-        _Ctx.pLabelA = NULL;
+        lv_obj_del(pCtx->pLabelA);
+        pCtx->pLabelA = NULL;
     }
 
-    if (_Ctx.pLabelB != NULL)
+    if (pCtx->pLabelB != NULL)
     {
-        lv_obj_del(_Ctx.pLabelB);
-        _Ctx.pLabelB = NULL;
+        lv_obj_del(pCtx->pLabelB);
+        pCtx->pLabelB = NULL;
     }
 
-    for (size_t i = 0; i < ARRAY_SIZE(_Ctx.Bars); i++)
+    for (size_t i = 0; i < ARRAY_SIZE(pCtx->Bars); i++)
     {
-        if (_Ctx.Bars[i].pObj != NULL)
+        if (pCtx->Bars[i].pObj != NULL)
         {
-            lv_obj_del(_Ctx.Bars[i].pObj);
-            _Ctx.Bars[i].pObj = NULL;
+            lv_obj_del(pCtx->Bars[i].pObj);
+            pCtx->Bars[i].pObj = NULL;
         }
     }
 
-    _Ctx.HasPrevDrawnLevel = false;
+    pCtx->HasPrevDrawnLevel = false;
 
     return kOSD_Result_Ok;
 }
 
-GBCColorTempLevel_t GBCColorTemp_GetLevel(void)
-{
-    return _Ctx.Level;
-}
-
-void GBCColorTemp_RegisterOnUpdateCb(fnOnUpdateCb_t fnOnUpdate)
-{
-    _Ctx.fnOnUpdateCb = fnOnUpdate;
-}
-
-void GBCColorTemp_Update(GBCColorTempLevel_t level)
-{
-    const GBCColorTempLevel_t normalized = NormalizeStoredLevel(level);
-
-    if (_Ctx.Level == normalized)
-    {
-        return;
-    }
-
-    _Ctx.Level = normalized;
-    SaveToSettings(_Ctx.Level);
-    // This path is fed by FPGA status messages. Persist it locally, but do not
-    // trigger the update callback here to avoid immediately echoing the same
-    // value back to the FPGA over UART.
-}
-
-OSD_Result_t GBCColorTemp_ApplySetting(const SettingValue_t* pValue)
+static OSD_Result_t ApplySetting(GBCColorTempCtx_t* pCtx, const SettingValue_t* pValue)
 {
     if (pValue == NULL)
     {
@@ -249,24 +221,109 @@ OSD_Result_t GBCColorTemp_ApplySetting(const SettingValue_t* pValue)
         return kOSD_Result_Err_UnexpectedSettingDataType;
     }
 
-    _Ctx.Level = NormalizeStoredLevel(pValue->U8);
+    pCtx->Level = NormalizeStoredLevel(pValue->U8);
     return kOSD_Result_Ok;
 }
 
-static void DrawBars(lv_obj_t* pScreen, bool recalc)
+OSD_Result_t GBCColorTemp_Draw(void* arg)
 {
-    for (size_t i = 0; i < ARRAY_SIZE(_Ctx.Bars); i++)
+    return Draw(&_Color, arg);
+}
+
+OSD_Result_t GBCColorTemp_OnButton(const Button_t Button, const ButtonState_t State, void* arg)
+{
+    (void)arg;
+    return OnButton(&_Color, Button, State);
+}
+
+OSD_Result_t GBCColorTemp_OnTransition(void* arg)
+{
+    (void)arg;
+    return OnTransition(&_Color);
+}
+
+GBCColorTempLevel_t GBCColorTemp_GetLevel(void)
+{
+    return _Color.Level;
+}
+
+void GBCColorTemp_RegisterOnUpdateCb(fnOnUpdateCb_t fnOnUpdate)
+{
+    _Color.fnOnUpdateCb = fnOnUpdate;
+}
+
+void GBCColorTemp_Update(GBCColorTempLevel_t level)
+{
+    const GBCColorTempLevel_t normalized = NormalizeStoredLevel(level);
+
+    if (_Color.Level == normalized)
     {
-        if (recalc && (_Ctx.Bars[i].pObj != NULL))
+        return;
+    }
+
+    _Color.Level = normalized;
+    SaveToSettings(&_Color);
+    // This path is fed by FPGA status messages. Persist it locally, but do not
+    // trigger the update callback here to avoid immediately echoing the same
+    // value back to the FPGA over UART.
+}
+
+OSD_Result_t GBCColorTemp_ApplySetting(const SettingValue_t* pValue)
+{
+    return ApplySetting(&_Color, pValue);
+}
+
+OSD_Result_t GBColorTemp_Draw(void* arg)
+{
+    return Draw(&_Original, arg);
+}
+
+OSD_Result_t GBColorTemp_OnButton(const Button_t Button, const ButtonState_t State, void* arg)
+{
+    (void)arg;
+    /* GB SCREEN has its own colors: a change here shows the warm ones, as choosing a palette does. */
+    if (State == kButtonState_Pressed && (Button == kButton_A || Button == kButton_B)) GbLook_Leave();
+    return OnButton(&_Original, Button, State);
+}
+
+OSD_Result_t GBColorTemp_OnTransition(void* arg)
+{
+    (void)arg;
+    return OnTransition(&_Original);
+}
+
+void GBColorTemp_RegisterOnUpdateCb(fnOnUpdateCb_t fnOnUpdate)
+{
+    _Original.fnOnUpdateCb = fnOnUpdate;
+}
+
+OSD_Result_t GBColorTemp_ApplySetting(const SettingValue_t* pValue)
+{
+    return ApplySetting(&_Original, pValue);
+}
+
+uint64_t GBColorTemp_Object0(uint64_t Palette)
+{
+    const uint64_t Level = GbLook_IsOn() ? 0 : _Original.Level;
+    /* Bit 63 would send the message to the second sprite palette; DEFAULT has it set. */
+    Palette &= ~0x8000800080008000ull;
+    return Palette | (Level & 1) << 15 | (Level >> 1 & 1) << 31 | (Level >> 2 & 1) << 47;   /* colorTempLevel in the core's top.v */
+}
+
+static void DrawBars(GBCColorTempCtx_t* pCtx, lv_obj_t* pScreen, bool recalc)
+{
+    for (size_t i = 0; i < ARRAY_SIZE(pCtx->Bars); i++)
+    {
+        if (recalc && (pCtx->Bars[i].pObj != NULL))
         {
-            lv_obj_del(_Ctx.Bars[i].pObj);
-            _Ctx.Bars[i].pObj = NULL;
+            lv_obj_del(pCtx->Bars[i].pObj);
+            pCtx->Bars[i].pObj = NULL;
         }
 
-        if (_Ctx.Bars[i].pObj == NULL)
+        if (pCtx->Bars[i].pObj == NULL)
         {
-            _Ctx.Bars[i].pObj = lv_line_create(pScreen);
-            if (_Ctx.Bars[i].pObj == NULL)
+            pCtx->Bars[i].pObj = lv_line_create(pScreen);
+            if (pCtx->Bars[i].pObj == NULL)
             {
                 ESP_LOGE(TAG, "Failed to create color temp bar object %u", (unsigned)i);
                 return;
@@ -277,24 +334,24 @@ static void DrawBars(lv_obj_t* pScreen, bool recalc)
             { .x = kBarOffsetX_px + (int32_t)i * (kBarWidth_px + kBarGap_px), .y = kBarOffsetY_px },
             { .x = kBarOffsetX_px + (int32_t)i * (kBarWidth_px + kBarGap_px), .y = kBarOffsetY_px + kBarHeight_px },
         };
-        memcpy(_Ctx.Bars[i].points, pts, sizeof(pts));
+        memcpy(pCtx->Bars[i].points, pts, sizeof(pts));
 
-        lv_line_set_points(_Ctx.Bars[i].pObj, _Ctx.Bars[i].points, kLineConst_NumPoints);
-        lv_obj_set_style_line_width(_Ctx.Bars[i].pObj, kBarWidth_px, LV_PART_MAIN);
-        lv_obj_set_style_line_color(_Ctx.Bars[i].pObj, lv_color_hex(kTempColors[i]), LV_PART_MAIN);
+        lv_line_set_points(pCtx->Bars[i].pObj, pCtx->Bars[i].points, kLineConst_NumPoints);
+        lv_obj_set_style_line_width(pCtx->Bars[i].pObj, kBarWidth_px, LV_PART_MAIN);
+        lv_obj_set_style_line_color(pCtx->Bars[i].pObj, lv_color_hex(kTempColors[i]), LV_PART_MAIN);
 
-        if (i > _Ctx.Level)
+        if (i > pCtx->Level)
         {
-            lv_obj_set_style_opa(_Ctx.Bars[i].pObj, LV_OPA_40, LV_PART_MAIN);
+            lv_obj_set_style_opa(pCtx->Bars[i].pObj, LV_OPA_40, LV_PART_MAIN);
         }
         else
         {
-            lv_obj_set_style_opa(_Ctx.Bars[i].pObj, LV_OPA_COVER, LV_PART_MAIN);
+            lv_obj_set_style_opa(pCtx->Bars[i].pObj, LV_OPA_COVER, LV_PART_MAIN);
         }
     }
 }
 
-static void SaveToSettings(GBCColorTempLevel_t level)
+static void SaveToSettings(const GBCColorTempCtx_t* pCtx)
 {
-    (void)Settings_Update(kSettingKey_GBCColorTemp, level);
+    (void)Settings_Update(pCtx->eKey, pCtx->Level);
 }

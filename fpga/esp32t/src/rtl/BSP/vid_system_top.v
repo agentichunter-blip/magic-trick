@@ -35,7 +35,8 @@ module vid_system_top #(parameter ISSIMU=0, parameter DMG_EFFECTS=0)
     input               colorCorrectionEnableUVC,
     // Color temperature 0 (neutral) to 5 (warmest), as in ModRetro's stock
     // firmware v4.6 (oss-chromatic-console-fpga video.v, GPL-3.0). Applied to
-    // the game picture only when colorTempApply is high.
+    // the game picture only when colorTempApply is high, and always with
+    // DMG_EFFECTS (that core picks the level: color and original games have their own).
     input       [2:0]   colorTempLevel,
     input               colorTempApply,
     input       [1:0]   deadLines,          // DMG_EFFECTS only
@@ -45,6 +46,7 @@ module vid_system_top #(parameter ISSIMU=0, parameter DMG_EFFECTS=0)
     input   [8:0]       dead_line_address,
     input   [31:0]      dead_line_cells,
     input               dmgLook,            // DMG_EFFECTS only
+    input               crosstalkOff,       // DMG_EFFECTS only: dmgLook without the crosstalk
     input               voltageLow,
     input [1:0]         lowBattDispMode,
     input               showTimer,
@@ -146,17 +148,18 @@ module vid_system_top #(parameter ISSIMU=0, parameter DMG_EFFECTS=0)
             sat_sub5 = (val < {2'b0, delta}) ? 5'd0 : (val - {2'b0, delta});
         end
     endfunction
-    wire [4:0] ct_r = gb_lcd_data_in[4:0];
-    wire [4:0] ct_g = gb_lcd_data_in[9:5];
-    wire [4:0] ct_b = gb_lcd_data_in[14:10];
     wire [2:0] color_temp_level = (colorTempLevel > 3'd5) ? 3'd5 : colorTempLevel;
-    wire ct_bright_hi  = ct_r[4] & ct_g[4] & ct_b[4];
-    wire ct_bright_mid = (ct_r[4] & ct_g[4]) | (ct_r[4] & ct_b[4]) | (ct_g[4] & ct_b[4]);
-    wire [2:0] ct_delta = ct_bright_hi  ? color_temp_level :
-                          ct_bright_mid ? {1'b0, color_temp_level[2:1]} : 3'd0;
-    wire [2:0] ct_green_delta = {1'b0, ct_delta[2:1]};
-    wire [14:0] gb_lcd_data = colorTempApply ?
-        {sat_sub5(ct_b, ct_delta), sat_add5(ct_g, ct_green_delta), sat_add5(ct_r, ct_delta)} : gb_lcd_data_in;
+    function [14:0] warmer;
+        input [14:0] c;
+        input [2:0]  level;
+        reg   [2:0]  delta;
+        begin
+            delta = (c[4] & c[9] & c[14]) ? level :
+                    ((c[4] & c[9]) | (c[4] & c[14]) | (c[9] & c[14])) ? {1'b0, level[2:1]} : 3'd0;
+            warmer = {sat_sub5(c[14:10], delta), sat_add5(c[9:5], {1'b0, delta[2:1]}), sat_add5(c[4:0], delta)};
+        end
+    endfunction
+    wire [14:0] gb_lcd_data = (colorTempApply || DMG_EFFECTS != 0) ? warmer(gb_lcd_data_in, color_temp_level) : gb_lcd_data_in;
 
 
     reg [7:0] screenX;
@@ -181,12 +184,12 @@ module vid_system_top #(parameter ISSIMU=0, parameter DMG_EFFECTS=0)
     //   11 strong: new + previous, that is 1/2 + 1/2; what a game shows every
     //              other frame becomes a steady shade
     //   10 trails: the framebuffer keeps a slowly following picture instead of
-    //              the new pixel: it moves half of the way per frame, and the
+    //              the new pixel: it moves 3/4 of the way per frame, and the
     //              kept pictures before and after are shown 1:1. Steady like
-    //              strong, and moving things fade out over several frames. Half is
-    //              the fast end of what a 60 fps video of an original Game Boy
-    //              allows (1/2 when scrolling starts, 1/5 when it stops); 3/8
-    //              looked too blurry on the device.
+    //              strong, and moving things fade out over a few frames. A 60 fps
+    //              video of an original Game Boy gave 1/2 when scrolling starts and
+    //              1/5 when it stops, but 3/8 and then 1/2 looked too blurry on the
+    //              device, so this is a little sharper than the original.
     // The step rounds toward the new pixel, so a trail always fades out completely.
     wire look      = (DMG_EFFECTS != 0) && !colorTempApply && dmgLook;
     reg  blendOn   = 1'b0, trails = 1'b0;      // they only change from the menu
@@ -202,13 +205,13 @@ module vid_system_top #(parameter ISSIMU=0, parameter DMG_EFFECTS=0)
         input       blend_keep;
         reg   [5:0] sum;
         reg   [5:0] diff;
-        reg   [5:0] half;
+        reg   [6:0] near;
         reg   [4:0] kept;
         begin
             sum  = {1'b0, cur} + {1'b0, prev};
             diff = {1'b0, cur} - {1'b0, prev};
-            half = sum + {5'd0, ~diff[5]};
-            kept = blend_keep ? half[5:1] : cur;
+            near = {1'b0, cur, ~diff[5]} + {1'b0, sum} + {6'd0, ~diff[5]};     // 3 cur + prev, and 2 to round up
+            kept = blend_keep ? near[6:2] : cur;
             blend6 = {kept, {1'b0, (blend_keep | (blend_on & blend_half)) ? prev : cur}
                           + {1'b0, blend_keep ? kept : (blend_on & ~blend_half) ? sum[5:1] : cur}};
         end
@@ -219,6 +222,44 @@ module vid_system_top #(parameter ISSIMU=0, parameter DMG_EFFECTS=0)
     assign {keep_g, game_g} = blend6(gb_lcd_data[9:5],   hWrBurstQ[9:5],   blendOn, frameBlendStrong, trails);
     assign {keep_b, game_b} = blend6(gb_lcd_data[14:10], hWrBurstQ[14:10], blendOn, frameBlendStrong, trails);
     assign  hGBData     = {1'd0, keep_b, keep_g, keep_r};
+
+    // Crosstalk: dark dots also pull down the rest of their column. Every column keeps a running
+    // total of the darkness above, which loses 1/16 per row; the picture gets up to 4 steps (of
+    // 63) darker, about 10%. Downward only, and only with the 1989 / POCKET look. The idea and
+    // the strength follow brickboy-dmg-fpgacore by kathoc (CREDITS.md); the circuit is ours.
+    wire [17:0] game;
+    generate if (DMG_EFFECTS != 0) begin : g_crosstalk
+        wire [10:0] above;                  // 0 in the first row and without the look or with crosstalkOff
+        reg         firstRow = 1'b0;
+        reg  [4:0]  dark;                   // 16 x (darkness of the dot, black = 1) squared
+        reg  [2:0]  pull = 3'd0;
+        always@(*) begin
+            case (keep_g)                   // the look's greens: 24 or 23 is light, 12 is black
+                5'd21:             dark = 5'd1;
+                5'd20:             dark = 5'd2;
+                5'd19:             dark = 5'd3;
+                5'd18:             dark = 5'd4;
+                5'd17:             dark = 5'd5;
+                5'd16:             dark = 5'd7;
+                5'd15:             dark = 5'd9;
+                5'd14:             dark = 5'd11;
+                5'd13:             dark = 5'd13;
+                default:           dark = (keep_g > 5'd21) ? 5'd0 : 5'd16;
+            endcase
+        end
+        crosstalk_ram u_crosstalk_ram(
+            .clk(hClk), .clear(firstRow | ~look | crosstalkOff), .we(gb_lcd_clkena), .column(screenX),
+            .d(above - {4'd0, above[10:4]} + {4'd0, dark, 2'd0}), .q(above)
+        );
+        always@(posedge hClk) begin
+            if (hVsync)                     firstRow <= 1'b1;
+            else if (~hHsync & hHsync_r1)   firstRow <= 1'b0;
+            pull <= ({1'b0, above[10:7]} + {4'd0, screenY[0]}) >> 1;    // half steps: every other row
+        end
+        assign game = {game_b - {4'd0, pull[2:1]}, game_g - {3'd0, pull}, game_r - {3'd0, pull}};
+    end else begin : g_no_crosstalk
+        assign game = {game_b, game_g, game_r};
+    end endgenerate
 
     // Dead lines: columns and rows whose ribbon contact failed. An undriven line is a little
     // lighter than the lightest shade, so it shows on a blank screen too. The firmware draws
@@ -262,17 +303,19 @@ module vid_system_top #(parameter ISSIMU=0, parameter DMG_EFFECTS=0)
                 mix = q[2] ? line : q == 3'd2 ? avg[6:1] : q == 3'd0 ? pix : two[6:1];
             end
         endfunction
+        wire        deadDark = (deadNow[3:2] == 2'b11);
+        wire [14:0] deadBase = warmer(deadDark ? deadInk : deadShade, color_temp_level);   // as the picture
         always@(posedge hClk) begin
             if (hVsync & ~hVsync_r1) deadFrame <= deadFrame + 1'd1;
             if (~hHsync_r1) deadRow <= deadCell;
             // odd rows round up: eighths from quarters
             deadMix   <= (~colorTempApply && deadLines != 2'd0) ? (deadLevel + {3'd0, screenY[0]}) >> 1 : 3'd0;
-            deadColor <= (deadNow[3:2] == 2'b11) ? {deadInk[14:10], 1'b0, deadInk[9:5], 1'b0, deadInk[4:0], 1'b0} :
-                         {lighter(deadShade[14:10]), lighter(deadShade[9:5]), lighter(deadShade[4:0])};
+            deadColor <= deadDark ? {deadBase[14:10], 1'b0, deadBase[9:5], 1'b0, deadBase[4:0], 1'b0} :
+                         {lighter(deadBase[14:10]), lighter(deadBase[9:5]), lighter(deadBase[4:0])};
         end
-        assign psel = {mix(game_b, deadColor[17:12], deadMix), mix(game_g, deadColor[11:6], deadMix), mix(game_r, deadColor[5:0], deadMix)};
+        assign psel = {mix(game[17:12], deadColor[17:12], deadMix), mix(game[11:6], deadColor[11:6], deadMix), mix(game[5:0], deadColor[5:0], deadMix)};
     end else begin : g_no_dead
-        assign psel = {game_b, game_g, game_r};
+        assign psel = game;
     end endgenerate
 
     // OSD and overlay
@@ -583,6 +626,21 @@ module dead_line_ram(
         .DO({unused, rdata}), .DI(wdata), .BLKSELA(3'b000), .BLKSELB(3'b000),
         .ADA({waddr, 1'b0, 4'b1111}), .ADB({raddr, 2'b00}),
         .CLKA(wclk), .CLKB(rclk), .CEA(we), .CEB(1'b1), .OCE(1'b1), .RESET(1'b0)
+    );
+endmodule
+
+// One running total per column of the screen.
+module crosstalk_ram(
+    input         clk, clear, we,
+    input  [7:0]  column,
+    input  [10:0] d,
+    output [10:0] q
+);
+    wire [20:0] unused;
+    SDPB #(.READ_MODE(1'b0), .BIT_WIDTH_0(16), .BIT_WIDTH_1(16), .BLK_SEL_0(3'b000), .BLK_SEL_1(3'b000), .RESET_MODE("SYNC")) u_ram(
+        .DO({unused, q}), .DI({21'd0, d}), .BLKSELA(3'b000), .BLKSELB(3'b000),
+        .ADA({2'd0, column, 4'b0011}), .ADB({2'd0, column, 4'b0000}),
+        .CLKA(clk), .CLKB(clk), .CEA(we), .CEB(1'b1), .OCE(1'b1), .RESET(clear)
     );
 endmodule
 

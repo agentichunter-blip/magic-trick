@@ -222,13 +222,13 @@ void FPGA_TxTask(void *arg)
             (void) uart_write_bytes(UART_NUM_1, TxBuffer, Size);
 
             // Sprite - Obj0
-            const uint64_t ColorObj0 = GbLook_Object(Pal_GetColor(ID, kPalette_Obj0));
+            const uint64_t ColorObj0 = GBColorTemp_Object0(GbLook_Object(Pal_GetColor(ID, kPalette_Obj0)));
             const uint64_t PayloadObj0 = __builtin_bswap64(ColorObj0);
             const size_t Size2 = SetupTxBuffer(TxBuffer, kTxCmd_SpritePaletteCtl, sizeof(PayloadObj0), (void*)&PayloadObj0);
             (void)uart_write_bytes(UART_NUM_1, TxBuffer, Size2);
 
             // Sprite - Obj1
-            const uint64_t ColorObj1 = GbLook_Object(Pal_GetColor(ID, kPalette_Obj1));
+            const uint64_t ColorObj1 = GbLook_Object1(Pal_GetColor(ID, kPalette_Obj1));
             const uint64_t PayloadObj1 = __builtin_bswap64(ColorObj1 | ((uint64_t)1 << kCustomPaletteObjSel));
             const size_t Size3 = SetupTxBuffer(TxBuffer, kTxCmd_SpritePaletteCtl, sizeof(PayloadObj1), (void*)&PayloadObj1);
             (void)uart_write_bytes(UART_NUM_1, TxBuffer, Size3);

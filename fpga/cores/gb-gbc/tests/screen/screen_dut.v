@@ -4,11 +4,12 @@ module screen_dut #(parameter DMG_EFFECTS = 1)
     input         gClk, uart_rx_val,        // the firmware's messages, byte by byte
     input  [7:0]  uart_rx_data,
     input         hClk, hVsync, hHsync, gb_lcd_clkena,
-    input  [14:0] gb_lcd_data,
+    input  [14:0] gb_lcd_data_in,
+    input  [2:0]  colorTempLevel,
     input  [15:0] hWrBurstQ,
     input  [1:0]  deadLines,
     input  [14:0] deadShade, deadInk,
-    input         dmgLook, colorTempApply, frameBlendEnable, frameBlendStrong,
+    input         crosstalkOff, dmgLook, colorTempApply, frameBlendEnable, frameBlendStrong,
     output [15:0] hGBData,
     output [17:0] shown
 );

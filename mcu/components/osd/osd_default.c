@@ -51,6 +51,7 @@ static void CreateMenuControls(lv_obj_t *const pScreen);
 static void CreateMenuPalette(lv_obj_t *const pScreen);
 static void CreateMenuColorTemp(lv_obj_t *const pScreen);
 static bool IsPaletteTabActive(void);
+static bool IsCrosstalkShown(void);
 static bool IsColorTempTabActive(void);
 static void CreateMenuSystem(lv_obj_t *const pScreen);
 static void CreateMenuBackups(void);
@@ -91,6 +92,11 @@ void OSD_Default_Init(lv_obj_t *const pScreen)
     OSD_AddWidget(&Battery);
 
     ESP_LOGI(TAG, "Default OSD init OK");
+}
+
+static bool IsCrosstalkShown(void)
+{
+    return IsPaletteTabActive() && GbLook_IsOn();
 }
 
 static void CreateMenuStatus(lv_obj_t *const pScreen)
@@ -303,6 +309,29 @@ static void CreateMenuDisplay(lv_obj_t *const pScreen)
         .fnIsShown = IsPaletteTabActive,   /* only in original Game Boy games, as the palettes */
     };
     if (Tab_AddItem(pList, &GbLook, pScreen) != kOSD_Result_Ok) return;
+
+    static TabItem_t Crosstalk = {
+        .Widget = {
+            .Name = "CROSSTALK",
+            .fnDraw = GbLook_DrawCrosstalk,
+            .fnOnButton = GbLook_OnCrosstalkButton,
+            .fnOnTransition = GbLook_OnCrosstalkTransition,
+        },
+        .fnIsShown = IsCrosstalkShown,
+    };
+    if (Tab_AddItem(pList, &Crosstalk, pScreen) != kOSD_Result_Ok) return;
+
+    /* In color games this is a tab of its own, in the place of Palette. */
+    static TabItem_t GbColorTemp = {
+        .Widget = {
+            .Name = "COLOR TEMP",
+            .fnDraw = GBColorTemp_Draw,
+            .fnOnButton = GBColorTemp_OnButton,
+            .fnOnTransition = GBColorTemp_OnTransition,
+        },
+        .fnIsShown = IsPaletteTabActive,
+    };
+    if (Tab_AddItem(pList, &GbColorTemp, pScreen) != kOSD_Result_Ok) return;
 
     /* GAME LIST is here, not in System: a ninth System item ran past the menu frame. */
     static TabItem_t GameList = {

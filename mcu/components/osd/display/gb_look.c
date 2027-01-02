@@ -12,15 +12,18 @@ enum { kSaved_OffAfterPocket = 3 };
 
 static const char *TAG = "GbLook";
 static const char *const kNames[kNumGbLooks] = {"OFF", "1989", "POCKET"};
+static const char *const kOffOn[2] = {"OFF", "ON"};
 
 static struct {
-    lv_obj_t *pRows[kNumGbLooks];
+    lv_obj_t *pRows[kNumGbLooks], *pCrosstalk[2];
     uint8_t Look;           /* GbLook_t */
     uint8_t Last;           /* the look Menu+A+B brings back */
+    bool Crosstalk;
     uint16_t Shades[kNumGbLooks][4];    /* RGB555 as the palettes: red in the low bits, lightest first */
     fnOnUpdateCb_t fnOnUpdateCb;
 } _Ctx = {
     .Last = kGbLook_1989,
+    .Crosstalk = true,
     .Shades = {
         /* Measured from photos and video of original Game Boys, with the gray case as the reference:
          * #9CC442 at rest, #356545 for black (it turns blue-green, never gray). The two between are
@@ -63,6 +66,39 @@ OSD_Result_t GbLook_OnButton(const Button_t Button, const ButtonState_t State, v
     (void)arg;
     if (State != kButtonState_Pressed) return kOSD_Result_Ok;
     if (Button == kButton_A || Button == kButton_B) Pick((uint8_t)((_Ctx.Look + (Button == kButton_A ? 1 : kNumGbLooks - 1)) % kNumGbLooks));
+    return kOSD_Result_Ok;
+}
+
+OSD_Result_t GbLook_DrawCrosstalk(void *arg)
+{
+    if (arg == NULL) return kOSD_Result_Err_NullDataPtr;
+    OptionRows_Draw((lv_obj_t *)arg, _Ctx.pCrosstalk, kOffOn, 2, _Ctx.Crosstalk);
+    return kOSD_Result_Ok;
+}
+
+OSD_Result_t GbLook_OnCrosstalkTransition(void *arg)
+{
+    (void)arg;
+    OptionRows_Delete(_Ctx.pCrosstalk, 2);
+    return kOSD_Result_Ok;
+}
+
+OSD_Result_t GbLook_OnCrosstalkButton(const Button_t Button, const ButtonState_t State, void *arg)
+{
+    (void)arg;
+    if (State != kButtonState_Pressed || (Button != kButton_A && Button != kButton_B)) return kOSD_Result_Ok;
+    _Ctx.Crosstalk = !_Ctx.Crosstalk;
+    const OSD_Result_t eResult = Settings_Update(kSettingKey_Crosstalk, _Ctx.Crosstalk);
+    if (eResult != kOSD_Result_Ok) ESP_LOGE(TAG, "save failed: %d", eResult);
+    if (_Ctx.fnOnUpdateCb != NULL) _Ctx.fnOnUpdateCb();
+    return kOSD_Result_Ok;
+}
+
+OSD_Result_t GbLook_ApplyCrosstalk(SettingValue_t const *const pValue)
+{
+    if (pValue == NULL) return kOSD_Result_Err_NullDataPtr;
+    if (pValue->eType != kSettingDataType_U8) return kOSD_Result_Err_UnexpectedSettingDataType;
+    _Ctx.Crosstalk = pValue->U8 != 0;
     return kOSD_Result_Ok;
 }
 
@@ -113,6 +149,11 @@ uint64_t GbLook_Background(uint64_t Palette)
 uint64_t GbLook_Object(uint64_t Palette)
 {
     return GbLook_IsOn() ? Shades() : Palette;
+}
+
+uint64_t GbLook_Object1(uint64_t Palette)
+{
+    return GbLook_Object(Palette) | (uint64_t)(GbLook_IsOn() && !_Ctx.Crosstalk) << 15;     /* crosstalkOff in the core's top.v */
 }
 
 int GbLook_Console(int argc, char **argv)

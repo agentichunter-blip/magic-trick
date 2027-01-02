@@ -369,6 +369,8 @@ module top #(parameter ISSIMU=0)
 
     wire gbc_mode;   // GBC game running (color temperature applies)
     wire [63:0] paletteBGIn;
+    wire [63:0] paletteOBJ0In;
+    wire [63:0] paletteOBJ1In;
     wire        dead_line_write;
     wire [8:0]  dead_line_address;
     wire [31:0] dead_line_cells;
@@ -403,9 +405,11 @@ module top #(parameter ISSIMU=0)
         .frameBlendStrong(system_control[15]), // FRAME BLEND: STRONG
         .colorCorrectionEnableLCD(system_control[2]),
         .colorCorrectionEnableUVC(system_control[3]),
-        // system_control[10:8]: color temperature level (0 neutral .. 5).
-        .colorTempLevel(system_control[10:8]),
-        .colorTempApply(gbc_mode), // Game Boy Color games only, as in ModRetro's firmware
+        // Color temperature level (0 neutral .. 5). Original games have their own, in
+        // spare bits of the first sprite palette.
+        .colorTempLevel(gbc_mode ? system_control[10:8] : {paletteOBJ0In[47], paletteOBJ0In[31], paletteOBJ0In[15]}),
+        .colorTempApply(gbc_mode),
+        .crosstalkOff(paletteOBJ1In[15]),
         .dmgLook(paletteBGIn[15]),     // spare bits of the palette colors
         .deadLines({paletteBGIn[47], paletteBGIn[31]}),
         .deadShade(paletteBGIn[63] ? paletteBGIn[14:0] : 15'h7FFF),
@@ -621,8 +625,6 @@ module top #(parameter ISSIMU=0)
     button_debouncer debouncer_SEL       (gClk, BTN_SEL       , BTN_SEL_filtered       );
     button_debouncer debouncer_START     (gClk, BTN_START     , BTN_START_filtered     );
 
-    wire [63:0] paletteOBJ0In;
-    wire [63:0] paletteOBJ1In;
     wire [63:0] gpd;
 
     wire [15:0] core_cart_address;

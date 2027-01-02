@@ -23,6 +23,12 @@ void GbLook_RegisterOnUpdateCb(fnOnUpdateCb_t fnOnUpdate);
 
 bool GbLook_IsOn(void);
 void GbLook_Set(bool On);    /* on: the last look used */
+/* CROSSTALK, a row of its own while a look is on: the faint shadow below dark areas. */
+OSD_Result_t GbLook_DrawCrosstalk(void *arg);
+OSD_Result_t GbLook_OnCrosstalkButton(const Button_t Button, const ButtonState_t State, void *arg);
+OSD_Result_t GbLook_OnCrosstalkTransition(void *arg);
+OSD_Result_t GbLook_ApplyCrosstalk(SettingValue_t const *const pValue);
+
 void GbLook_Leave(void);    /* the user picked a palette or a blend: show that */
 
 /* True once when Menu+A+B was pressed with the menu closed and everything is released again.
@@ -32,6 +38,7 @@ bool GbLook_Keys(GbLookKeys_t *pKeys, uint16_t Raw, uint32_t Now_ms);
 /* The palette message (bits as Pal_GetColor) with the look in a spare bit. */
 uint64_t GbLook_Background(uint64_t Palette);
 uint64_t GbLook_Object(uint64_t Palette);
+uint64_t GbLook_Object1(uint64_t Palette);   /* the second sprite palette: also carries CROSSTALK OFF */
 
 /* Test command: gblook 0|1|2 | gblook pal C0 C1 C2 C3 (RGB888, lightest first). */
 int GbLook_Console(int argc, char **argv);
